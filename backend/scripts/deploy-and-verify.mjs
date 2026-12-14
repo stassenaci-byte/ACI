@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { runRemoteSqliteMasterVerification } from "./verify-d1-schema.mjs";
 import { verifyDeployment } from "./verify-deployment.mjs";
 
 function parseArgs(argv) {
@@ -84,6 +85,20 @@ async function main() {
       console.error("Remote D1 migration failed.");
       process.exit(migrateRes.status ?? 1);
     }
+    const schemaReport = runRemoteSqliteMasterVerification({
+      databaseName: "aci-core-db",
+      config: opts.config,
+      remote: true,
+    });
+    if (!schemaReport.passed) {
+      console.error(
+        `Remote D1 schema incomplete: missingTables=${schemaReport.missingTables.join(",")}, missingIndexes=${schemaReport.missingIndexes.join(",")}`
+      );
+      process.exit(1);
+    }
+    console.log(
+      `Verified remote D1 schema via sqlite_master: ${schemaReport.presentTables.length} tables, ${schemaReport.presentIndexes.length} indexes.`
+    );
   }
 
   const report = await verifyDeployment({

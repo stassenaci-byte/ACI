@@ -66,21 +66,23 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
       - name: Deploy & verify live Worker (when CLOUDFLARE_API_TOKEN is configured)
-        if: ${{ env.HAS_CF_TOKEN == 'true' }}
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
         env:
-          HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ACI_WORKER_URL: ${{ inputs.worker_url || vars.ACI_WORKER_URL || 'https://aci.stassenaci.workers.dev' }}
+          DEPLOY_STORAGE: ${{ inputs.deploy_with_storage }}
+          APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
+          STRICT_HEALTH: ${{ inputs.strict_health }}
         run: |
           ARGS="--url $ACI_WORKER_URL"
-          if [ "${{ inputs.deploy_with_storage }}" = "true" ]; then
+          if [ "$DEPLOY_STORAGE" = "true" ]; then
             ARGS="$ARGS --storage"
           fi
-          if [ "${{ inputs.apply_migrations }}" = "true" ]; then
+          if [ "$APPLY_MIGRATIONS" = "true" ]; then
             ARGS="$ARGS --migrate"
           fi
-          if [ "${{ inputs.strict_health }}" = "true" ]; then
+          if [ "$STRICT_HEALTH" = "true" ]; then
             ARGS="$ARGS --strict"
           else
             ARGS="$ARGS --allow-degraded"
@@ -90,9 +92,10 @@ jobs:
         if: ${{ secrets.CLOUDFLARE_API_TOKEN == '' }}
         env:
           ACI_WORKER_URL: ${{ inputs.worker_url || vars.ACI_WORKER_URL || 'https://aci.stassenaci.workers.dev' }}
+          STRICT_HEALTH: ${{ inputs.strict_health }}
         run: |
           FLAG="--allow-degraded"
-          if [ "${{ inputs.strict_health }}" = "true" ]; then
+          if [ "$STRICT_HEALTH" = "true" ]; then
             FLAG="--strict"
           fi
           node scripts/verify-deployment.mjs --url "$ACI_WORKER_URL" $FLAG

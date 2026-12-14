@@ -1,0 +1,68 @@
+name: ACI Apply & Verify Remote D1 Migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      database_name:
+        description: "Cloudflare D1 database name"
+        required: true
+        default: "aci-core-db"
+      expected_database_id:
+        description: "Expected D1 database UUID in backend/wrangler.toml"
+        required: true
+        default: "7a4cdb16-fc7b-42cf-b7a9-f904aaf4a34c"
+
+jobs:
+  apply-and-verify-d1:
+    name: Apply 0001_initial_schema.sql & Verify sqlite_master
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required GitHub Actions secrets
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN == '' || secrets.CLOUDFLARE_ACCOUNT_ID == '' }}
+        run: |
+          echo "::error::Missing required GitHub repository secrets: CLOUDFLARE_API_TOKEN and/or CLOUDFLARE_ACCOUNT_ID."
+          echo "Add both under GitHub -> Settings -> Secrets and variables -> Actions, then re-run this workflow."
+          exit 1
+
+      - name: Verify wrangler.toml references exact D1 database ID
+        env:
+          DB_NAME: ${{ inputs.database_name }}
+          EXPECTED_DB_ID: ${{ inputs.expected_database_id }}
+        run: |
+          grep -Fq "database_name = \"$DB_NAME\"" wrangler.toml
+          grep -Fq "database_id = \"$EXPECTED_DB_ID\"" wrangler.toml
+          test -f migrations/0001_initial_schema.sql
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - run: npm ci
+
+      - name: Verify Cloudflare authentication (wrangler whoami)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler whoami
+
+      - name: Apply existing remote D1 migration (0001_initial_schema.sql)
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DB_NAME: ${{ inputs.database_name }}
+        run: npx wrangler d1 migrations apply "$DB_NAME" --remote --config wrangler.toml
+
+      - name: Verify remote D1 tables and indexes via sqlite_master
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DB_NAME: ${{ inputs.database_name }}
+        run: node scripts/verify-d1-schema.mjs --remote --db "$DB_NAME" --config wrangler.toml

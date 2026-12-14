@@ -17,5 +17,5 @@
     "allowJs": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/verify-deployment.mjs"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/verify-deployment.mjs", "scripts/verify-d1-schema.mjs"]
 }

@@ -19,7 +19,8 @@
     "verify:live:strict": "node scripts/verify-deployment.mjs --strict",
     "cf:deploy": "wrangler deploy && wrangler d1 migrations apply aci-core-db --remote",
     "d1:migrate:local": "wrangler d1 migrations apply aci-core-db --local",
-    "d1:migrate:remote": "wrangler d1 migrations apply aci-core-db --remote"
+    "d1:migrate:remote": "wrangler d1 migrations apply aci-core-db --remote",
+    "d1:verify:remote": "node scripts/verify-d1-schema.mjs --remote"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250503.0",
