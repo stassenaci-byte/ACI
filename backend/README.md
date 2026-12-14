@@ -37,7 +37,7 @@ Independent TypeScript backend for **ACI (Artificial Cognitive Intelligence)** b
 | `POST /v1/files/presign` | `501 NOT_IMPLEMENTED` | Explicit stub until R2 SigV4 upload signing is configured |
 | `POST /v1/chat/turns` | `501 NOT_IMPLEMENTED` | Explicit stub until cognitive inference provider is wired |
 
-## Local Development & Verification (Node 20+)
+## Local Development & Verification (Node 22+)
 
 ```bash
 cd backend
@@ -46,48 +46,35 @@ npm run typecheck
 npm test
 ```
 
-## Cloudflare Free-Tier Deployment Guide (Manual — Not Auto-Deployed)
+## Deploying via AI Studio -> GitHub -> Cloudflare Workers Builds (No Local CLI Needed)
 
-1. **Authenticate Wrangler** (free Cloudflare account):
-   ```bash
-   npx wrangler login
-   ```
-2. **Create the D1 Database** (Free tier: 5 GB):
-   ```bash
-   npx wrangler d1 create aci-core-db
-   ```
-   Copy the returned `database_id` into `backend/wrangler.toml`.
-3. **Apply D1 Migrations**:
-   ```bash
-   npm run d1:migrate:remote
-   ```
-4. **Create the Three R2 Buckets** (Free tier: 10 GB/month total):
-   ```bash
-   npx wrangler r2 bucket create aci-original-files
-   npx wrangler r2 bucket create aci-derived-files
-   npx wrangler r2 bucket create aci-creations
-   ```
-5. **Generate & Upload Required Secrets** (never commit secrets):
-   - Generate a 32-byte base64 key locally:
-     ```bash
-     node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-     ```
-   - Upload secrets to Cloudflare:
-     ```bash
-     npx wrangler secret put TOKEN_ENCRYPTION_KEY
-     npx wrangler secret put GOOGLE_OAUTH_CLIENT_ID
-     npx wrangler secret put GOOGLE_OAUTH_CLIENT_SECRET
-     npx wrangler secret put ACI_BOOTSTRAP_SECRET
-     ```
-6. **Configure Google Cloud OAuth Redirect URI**:
-   - In Google Cloud Console (OAuth 2.0 Web Client), add `https://<your-worker>.workers.dev/v1/drive/oauth/callback` as an authorized redirect URI, and update `GOOGLE_OAUTH_REDIRECT_URI` in `wrangler.toml`.
-7. **Deploy Worker** (only when authorized by owner):
-   ```bash
-   npx wrangler deploy
-   ```
-8. **Claim Single Owner Account** (once after deployment):
+Both repository root (`/wrangler.toml` + `/.nvmrc`) and `backend/` (`backend/wrangler.toml` + `backend/.nvmrc`) are pre-configured so Cloudflare Workers Builds succeeds with either layout:
+
+1. **Push from Google AI Studio to GitHub.**
+2. In **Cloudflare Dashboard -> Workers & Pages -> Create -> Import a repository**, select your GitHub repo and set:
+   - **Worker name:** `aci-core-worker` (must match `name` in `wrangler.toml`)
+   - **Root directory:** `backend` *(recommended; leaving `/` also works via root `wrangler.toml`)*
+   - **Build command:** `npm run typecheck && npm test` *(when Root directory is `backend`; leave blank if using `/`)*
+   - **Deploy command:** `npx wrangler deploy` *(or `npm run cf:deploy` when Root directory is `backend` to deploy and apply D1 migrations)*
+3. In Cloudflare **Workers & Pages -> aci-core-worker -> Settings -> Variables and Secrets**, add the four encrypted secrets:
+   - `TOKEN_ENCRYPTION_KEY` (base64-encoded 32-byte key)
+   - `GOOGLE_OAUTH_CLIENT_ID`
+   - `GOOGLE_OAUTH_CLIENT_SECRET`
+   - `ACI_BOOTSTRAP_SECRET`
+   - Update `GOOGLE_OAUTH_REDIRECT_URI` to `https://<your-worker>.workers.dev/v1/drive/oauth/callback` (and add it in Google Cloud Console).
+4. If Wrangler's CI token does not have permission to auto-create D1/R2 resources on your account, create D1 database `aci-core-db` and R2 buckets `aci-original-files`, `aci-derived-files`, `aci-creations` once in the Cloudflare Dashboard, then apply `backend/migrations/0001_initial_schema.sql` in the D1 Console (or via `npm run d1:migrate:remote`).
+
+## Cloudflare Free-Tier CLI Deployment (Optional)
+
+1. `npx wrangler login`
+2. `npx wrangler d1 create aci-core-db` and create R2 buckets `aci-original-files`, `aci-derived-files`, `aci-creations`
+3. `npm run d1:migrate:remote`
+4. Set secrets via `npx wrangler secret put <NAME>` (`TOKEN_ENCRYPTION_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `ACI_BOOTSTRAP_SECRET`)
+5. `npx wrangler deploy` (only when authorized by owner)
+6. Claim owner account once:
    ```bash
    curl -X POST https://<your-worker>.workers.dev/v1/owner/bootstrap \
      -H "Content-Type: application/json" \
      -d '{"email":"owner@example.com","password":"your-strong-passphrase","bootstrap_secret":"<your-secret>"}'
    ```
+

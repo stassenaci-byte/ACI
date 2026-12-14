@@ -1,0 +1,31 @@
+# Root Wrangler configuration so Cloudflare Workers Builds succeeds even when
+# Root directory is left at "/" (the default after pushing from AI Studio to GitHub).
+# If Root directory is set to "backend", Cloudflare uses backend/wrangler.toml instead.
+name = "aci-core-worker"
+main = "backend/src/index.ts"
+compatibility_date = "2025-05-01"
+workers_dev = true
+
+[vars]
+ACI_VERSION = "0.1.0"
+ACI_ENVIRONMENT = "production"
+GOOGLE_OAUTH_REDIRECT_URI = "https://aci-core-worker.example.workers.dev/v1/drive/oauth/callback"
+
+# Omit database_id so Wrangler 4 automatically resolves an existing `aci-core-db`
+# by name or provisions it on first deploy (no hardcoded placeholder failures).
+[[d1_databases]]
+binding = "DB"
+database_name = "aci-core-db"
+migrations_dir = "backend/migrations"
+
+[[r2_buckets]]
+binding = "ORIGINAL_FILES"
+bucket_name = "aci-original-files"
+
+[[r2_buckets]]
+binding = "DERIVED_FILES"
+bucket_name = "aci-derived-files"
+
+[[r2_buckets]]
+binding = "CREATIONS_BUCKET"
+bucket_name = "aci-creations"

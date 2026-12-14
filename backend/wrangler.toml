@@ -8,11 +8,11 @@ ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
 GOOGLE_OAUTH_REDIRECT_URI = "https://aci-core-worker.example.workers.dev/v1/drive/oauth/callback"
 
-# D1 Database Binding (create via: npx wrangler d1 create aci-core-db)
+# D1 Database Binding (Wrangler 4 resolves `aci-core-db` by name or auto-provisions it;
+# you can also pin `database_id = "<uuid>"` after creation if desired.)
 [[d1_databases]]
 binding = "DB"
 database_name = "aci-core-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
 # R2 Bucket Bindings (create via: npx wrangler r2 bucket create <name>)
