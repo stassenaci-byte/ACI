@@ -1,0 +1,414 @@
+package com.example.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.ui.components.AciTopBar
+import com.example.ui.components.ActiveTaskBanner
+import com.example.ui.screens.CreationsScreen
+import com.example.ui.screens.FilesScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.KnowledgeScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StorageScreen
+import com.example.ui.theme.AciBlueBright
+import com.example.ui.theme.AciBlueContainer
+import com.example.ui.theme.CharcoalBase
+import com.example.ui.theme.CharcoalHairlineSubtle
+
+object AciRoutes {
+    const val ROUTE_HOME = "home"
+    const val ROUTE_FILES = "files"
+    const val ROUTE_CREATIONS = "creations"
+    const val ROUTE_MEMORY = "memory"
+    const val ROUTE_STORAGE = "storage"
+    const val ROUTE_SETTINGS = "settings"
+}
+
+private data class TopLevelDestination(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val topLevelDestinations = listOf(
+    TopLevelDestination(
+        route = AciRoutes.ROUTE_HOME,
+        labelRes = R.string.nav_home,
+        selectedIcon = Icons.Filled.ChatBubble,
+        unselectedIcon = Icons.Outlined.ChatBubbleOutline,
+        testTag = "nav_tab_home"
+    ),
+    TopLevelDestination(
+        route = AciRoutes.ROUTE_FILES,
+        labelRes = R.string.nav_files,
+        selectedIcon = Icons.Filled.Folder,
+        unselectedIcon = Icons.Outlined.FolderOpen,
+        testTag = "nav_tab_files"
+    ),
+    TopLevelDestination(
+        route = AciRoutes.ROUTE_CREATIONS,
+        labelRes = R.string.nav_creations,
+        selectedIcon = Icons.Filled.AutoAwesomeMosaic,
+        unselectedIcon = Icons.Outlined.AutoAwesomeMosaic,
+        testTag = "nav_tab_creations"
+    ),
+    TopLevelDestination(
+        route = AciRoutes.ROUTE_MEMORY,
+        labelRes = R.string.nav_memory,
+        selectedIcon = Icons.Filled.Memory,
+        unselectedIcon = Icons.Outlined.Memory,
+        testTag = "nav_tab_memory"
+    ),
+    TopLevelDestination(
+        route = AciRoutes.ROUTE_STORAGE,
+        labelRes = R.string.nav_storage,
+        selectedIcon = Icons.Filled.CloudQueue,
+        unselectedIcon = Icons.Outlined.CloudQueue,
+        testTag = "nav_tab_storage"
+    )
+)
+
+@Composable
+fun AciAppShell(viewModel: AciViewModel) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+    val currentRoute = currentDestination?.route ?: AciRoutes.ROUTE_HOME
+    val isSettingsRoute = currentRoute == AciRoutes.ROUTE_SETTINGS
+
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val deviceNetworkStatus by viewModel.deviceNetworkStatus.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+    val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
+    val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
+    val turns by viewModel.conversationTurns.collectAsStateWithLifecycle()
+    val promptDraft by viewModel.promptDraft.collectAsStateWithLifecycle()
+    val attachedFileIds by viewModel.attachedFileIds.collectAsStateWithLifecycle()
+    val isSendingTurn by viewModel.isSendingTurn.collectAsStateWithLifecycle()
+    val creationsState by viewModel.creationsState.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCreationCategory.collectAsStateWithLifecycle()
+    val memoryState by viewModel.memoryState.collectAsStateWithLifecycle()
+    val driveSlots by viewModel.driveSlots.collectAsStateWithLifecycle()
+    val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
+    val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uiNotice) {
+        val message = uiNotice
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+            viewModel.dismissNotice()
+        }
+    }
+
+    LaunchedEffect(pendingOAuthUrl) {
+        val url = pendingOAuthUrl
+        if (url != null) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }.onFailure {
+                snackbarHostState.showSnackbar("No browser available to open OAuth URL.")
+            }
+            viewModel.consumePendingOAuthUrl()
+        }
+    }
+
+    fun navigateTopLevel(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun openSettings() {
+        navController.navigate(AciRoutes.ROUTE_SETTINGS) {
+            launchSingleTop = true
+        }
+    }
+
+    val topTitle = when (currentRoute) {
+        AciRoutes.ROUTE_HOME -> "ACI"
+        AciRoutes.ROUTE_FILES -> stringResource(R.string.nav_files)
+        AciRoutes.ROUTE_CREATIONS -> stringResource(R.string.nav_creations)
+        AciRoutes.ROUTE_MEMORY -> stringResource(R.string.nav_memory)
+        AciRoutes.ROUTE_STORAGE -> stringResource(R.string.nav_storage)
+        AciRoutes.ROUTE_SETTINGS -> stringResource(R.string.nav_settings)
+        else -> "ACI"
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                Column {
+                    AciTopBar(
+                        title = topTitle,
+                        connectionState = connectionState,
+                        networkStatus = deviceNetworkStatus,
+                        onStatusClick = {
+                            if (settings.workerBaseUrl.isNotBlank()) {
+                                viewModel.probeBackendHealth()
+                            } else {
+                                openSettings()
+                            }
+                        },
+                        onSettingsClick = { openSettings() },
+                        showSettingsButton = !isSettingsRoute,
+                        navigationIcon = if (isSettingsRoute) {
+                            {
+                                IconButton(
+                                    onClick = { navController.popBackStack() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("settings_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.cd_back),
+                                        tint = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+                        } else null
+                    )
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    ActiveTaskBanner(tasks = backgroundTasks)
+                }
+            },
+            bottomBar = {
+                if (!useNavigationRail && !isSettingsRoute) {
+                    Column {
+                        HorizontalDivider(color = CharcoalHairlineSubtle)
+                        NavigationBar(
+                            containerColor = CharcoalBase,
+                            tonalElevation = 0.dp
+                        ) {
+                            topLevelDestinations.forEach { dest ->
+                                val selected = currentDestination?.hierarchy?.any {
+                                    it.route == dest.route
+                                } == true
+                                val label = stringResource(dest.labelRes)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(dest.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = AciBlueBright,
+                                        selectedTextColor = AciBlueBright,
+                                        indicatorColor = AciBlueContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag(dest.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavigationRail && !isSettingsRoute) {
+                    NavigationRail(
+                        containerColor = CharcoalBase,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        topLevelDestinations.forEach { dest ->
+                            val selected = currentDestination?.hierarchy?.any {
+                                it.route == dest.route
+                            } == true
+                            val label = stringResource(dest.labelRes)
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = AciBlueBright,
+                                    selectedTextColor = AciBlueBright,
+                                    indicatorColor = AciBlueContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                    VerticalDivider(color = CharcoalHairlineSubtle)
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = AciRoutes.ROUTE_HOME
+                    ) {
+                        composable(AciRoutes.ROUTE_HOME) {
+                            HomeScreen(
+                                connectionState = connectionState,
+                                networkStatus = deviceNetworkStatus,
+                                turns = turns,
+                                promptDraft = promptDraft,
+                                stagedFiles = stagedFiles,
+                                attachedFileIds = attachedFileIds,
+                                isSendingTurn = isSendingTurn,
+                                onPromptChange = viewModel::updatePromptDraft,
+                                onSendPrompt = viewModel::submitPrompt,
+                                onStageUris = { uris -> viewModel.stagePickedFiles(uris, attachToPrompt = true) },
+                                onToggleAttachFile = viewModel::toggleAttachFile,
+                                onClearConversation = viewModel::clearConversation,
+                                onNavigateToSettings = { openSettings() },
+                                onNavigateToFiles = { navigateTopLevel(AciRoutes.ROUTE_FILES) }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_FILES) {
+                            FilesScreen(
+                                stagedFiles = stagedFiles,
+                                attachedFileIds = attachedFileIds,
+                                connectionState = connectionState,
+                                onStageUris = { uris -> viewModel.stagePickedFiles(uris, attachToPrompt = false) },
+                                onToggleAttachToPrompt = viewModel::toggleAttachFile,
+                                onRemoveFile = viewModel::removeStagedFile,
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_CREATIONS) {
+                            CreationsScreen(
+                                creationsState = creationsState,
+                                selectedCategory = selectedCategory,
+                                connectionState = connectionState,
+                                onSelectCategory = viewModel::selectCreationCategory,
+                                onRefreshCreations = viewModel::refreshCreations,
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_MEMORY) {
+                            KnowledgeScreen(
+                                connectionState = connectionState,
+                                memoryState = memoryState,
+                                stagedFileCount = stagedFiles.size,
+                                sessionTurnCount = turns.size,
+                                onRefreshMemory = viewModel::refreshMemorySummary,
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_STORAGE) {
+                            StorageScreen(
+                                driveSlots = driveSlots,
+                                connectionState = connectionState,
+                                onInitiateSlotLink = viewModel::initiateDriveSlotLink,
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_SETTINGS) {
+                            SettingsScreen(
+                                settings = settings,
+                                connectionState = connectionState,
+                                networkStatus = deviceNetworkStatus,
+                                backgroundTasks = backgroundTasks,
+                                stagedFileCount = stagedFiles.size,
+                                onSaveWorkerUrl = { url -> viewModel.saveWorkerUrl(url, runProbeAfterSave = true) },
+                                onTestConnection = { url -> viewModel.probeBackendHealth(overrideUrl = url) },
+                                onUpdateTimeout = viewModel::updateTimeoutSeconds,
+                                onToggleAutoProbe = viewModel::updateAutoProbeOnLaunch,
+                                onToggleDiagnosticLogs = viewModel::updateDiagnosticLogsEnabled,
+                                onClearCompletedTasks = viewModel::clearCompletedTasks,
+                                onClearStagedFiles = viewModel::clearAllStagedFiles
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

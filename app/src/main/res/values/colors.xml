@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="aci_charcoal_bg">#0B0D10</color>
+    <color name="aci_charcoal_surface">#12151B</color>
+    <color name="aci_blue_accent">#4C8DFF</color>
+</resources>

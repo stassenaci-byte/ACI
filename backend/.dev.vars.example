@@ -1,0 +1,9 @@
+# Local development secrets for `wrangler dev` only.
+# Copy to `.dev.vars` (which is gitignored) and supply local values.
+# NEVER commit `.dev.vars` or put real production secrets in source control.
+
+TOKEN_ENCRYPTION_KEY=
+GOOGLE_OAUTH_CLIENT_ID=
+GOOGLE_OAUTH_CLIENT_SECRET=
+GOOGLE_OAUTH_REDIRECT_URI=http://127.0.0.1:8787/v1/drive/oauth/callback
+ACI_BOOTSTRAP_SECRET=

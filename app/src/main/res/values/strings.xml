@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">ACI</string>
+    <string name="aci_subtitle">Artificial Cognitive Intelligence</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_creations">Creations</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_storage">Storage</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_settings">Open settings and backend controls</string>
+    <string name="cd_connection_status">Backend connection status</string>
+    <string name="cd_attach_file">Attach device file</string>
+    <string name="cd_send_prompt">Send cognitive prompt</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_remove_file">Remove staged file</string>
+    <string name="cd_refresh_status">Refresh backend status</string>
+    <string name="cd_task_indicator">Active background task</string>
+</resources>

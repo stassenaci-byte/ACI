@@ -1,0 +1,303 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddLink
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.core.model.BackendConnectionState
+import com.example.core.model.DriveAccountSlot
+import com.example.core.model.DriveSlotStatus
+import com.example.ui.components.AciCard
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.AciBlueBright
+import com.example.ui.theme.AciBlueContainer
+import com.example.ui.theme.AciBluePrimary
+import com.example.ui.theme.CharcoalElevated
+import com.example.ui.theme.CharcoalHairline
+import com.example.ui.theme.CharcoalSurface
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusErrorContainer
+import com.example.ui.theme.StatusIdle
+import com.example.ui.theme.StatusIdleContainer
+import com.example.ui.theme.StatusVerified
+import com.example.ui.theme.StatusVerifiedContainer
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningContainer
+
+@Composable
+fun StorageScreen(
+    driveSlots: List<DriveAccountSlot>,
+    connectionState: BackendConnectionState,
+    onInitiateSlotLink: (Int) -> Unit,
+    onNavigateToSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val linkedCount = remember(driveSlots) {
+        driveSlots.count { it.status == DriveSlotStatus.Linked }
+    }
+    var brokerDialogSlot by remember { mutableStateOf<Int?>(null) }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize()
+        ) {
+            item(key = "storage_overview") {
+                AciCard(elevated = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Connected Drive Storage",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Multi-account architecture supporting five independent Google Drive pools.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StatusPill(
+                            label = "$linkedCount / 5 LINKED",
+                            dotColor = if (linkedCount > 0) StatusVerified else StatusIdle,
+                            containerColor = if (linkedCount > 0) StatusVerifiedContainer else StatusIdleContainer,
+                            contentColor = if (linkedCount > 0) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        color = CharcoalSurface,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, CharcoalHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = AciBlueBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Zero-secret mobile posture: OAuth 2.0 client secrets and refresh tokens are brokered exclusively by your Cloudflare Worker backend.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(driveSlots, key = { it.slotIndex }) { slot ->
+                DriveSlotCard(
+                    slot = slot,
+                    onLinkClick = {
+                        if (connectionState is BackendConnectionState.NotConfigured) {
+                            onInitiateSlotLink(slot.slotIndex)
+                            brokerDialogSlot = slot.slotIndex
+                        } else {
+                            onInitiateSlotLink(slot.slotIndex)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    if (brokerDialogSlot != null) {
+        AlertDialog(
+            onDismissRequest = { brokerDialogSlot = null },
+            containerColor = CharcoalElevated,
+            titleContentColor = MaterialTheme.colorScheme.onBackground,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = {
+                Text("Google Drive OAuth Broker Required")
+            },
+            text = {
+                Text(
+                    "To keep OAuth client secrets and Drive refresh tokens off this device, linking Slot 0${brokerDialogSlot} calls POST /v1/drive/slots/${brokerDialogSlot}/oauth/start on your Cloudflare Worker.\n\nConfigure your Worker HTTPS URL in Settings first."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        brokerDialogSlot = null
+                        onNavigateToSettings()
+                    },
+                    modifier = Modifier.testTag("dialog_go_settings")
+                ) {
+                    Text("Open Settings", color = AciBlueBright)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { brokerDialogSlot = null }) {
+                    Text("Dismiss", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+}
+
+private data class DriveSlotBadgeStyle(
+    val label: String,
+    val dotColor: androidx.compose.ui.graphics.Color,
+    val containerColor: androidx.compose.ui.graphics.Color,
+    val textColor: androidx.compose.ui.graphics.Color
+)
+
+@Composable
+private fun DriveSlotCard(
+    slot: DriveAccountSlot,
+    onLinkClick: () -> Unit
+) {
+    val badgeStyle = when (slot.status) {
+        DriveSlotStatus.Unlinked -> DriveSlotBadgeStyle(
+            "UNLINKED",
+            StatusIdle,
+            StatusIdleContainer,
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        DriveSlotStatus.WorkerBrokerRequired -> DriveSlotBadgeStyle(
+            "BROKER REQ",
+            StatusWarning,
+            StatusWarningContainer,
+            StatusWarning
+        )
+        DriveSlotStatus.Linked -> DriveSlotBadgeStyle(
+            "LINKED",
+            StatusVerified,
+            StatusVerifiedContainer,
+            StatusVerified
+        )
+        DriveSlotStatus.Error -> DriveSlotBadgeStyle(
+            "ERROR",
+            StatusError,
+            StatusErrorContainer,
+            StatusError
+        )
+    }
+
+    AciCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AciBlueContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CloudQueue,
+                    contentDescription = null,
+                    tint = AciBlueBright,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = slot.slotCode,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AciBlueBright
+                    )
+                    Text(
+                        text = slot.linkedEmail ?: (slot.displayLabel ?: "Drive Slot ${slot.slotIndex}"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = slot.statusNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                StatusPill(
+                    label = badgeStyle.label,
+                    dotColor = badgeStyle.dotColor,
+                    containerColor = badgeStyle.containerColor,
+                    contentColor = badgeStyle.textColor
+                )
+            }
+
+            OutlinedButton(
+                onClick = onLinkClick,
+                border = BorderStroke(1.dp, AciBluePrimary.copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = AciBlueBright),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("drive_slot_link_${slot.slotIndex}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AddLink,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.size(4.dp))
+                Text("Link")
+            }
+        }
+    }
+}

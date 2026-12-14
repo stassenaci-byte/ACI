@@ -1,0 +1,6 @@
+{
+  "name": "ACI",
+  "description": "Artificial Cognitive Intelligence — modular native Android workspace for conversational cognition, file staging, creations, knowledge memory, and multi-account Drive storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
