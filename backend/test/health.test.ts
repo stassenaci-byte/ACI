@@ -76,3 +76,30 @@ test("GET /v1/health returns 503 degraded when an R2 bucket check fails", async 
   assert.equal(body.d1_ready, true);
   assert.equal(body.r2_ready, false);
 });
+
+test("Unbound D1/R2 returns 503 degraded on health and 503 D1_NOT_CONFIGURED on DB routes", async () => {
+  const unboundEnv = {} as Parameters<typeof handleWorkerRequest>[1];
+
+  const healthRes = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/health"),
+    unboundEnv
+  );
+  assert.equal(healthRes.status, 503);
+  const healthBody = (await healthRes.json()) as {
+    status: string;
+    d1_ready: boolean;
+    r2_ready: boolean;
+  };
+  assert.equal(healthBody.status, "degraded");
+  assert.equal(healthBody.d1_ready, false);
+  assert.equal(healthBody.r2_ready, false);
+
+  const slotsRes = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/drive/slots"),
+    unboundEnv
+  );
+  assert.equal(slotsRes.status, 503);
+  const slotsBody = (await slotsRes.json()) as { code: string };
+  assert.equal(slotsBody.code, "D1_NOT_CONFIGURED");
+});
+

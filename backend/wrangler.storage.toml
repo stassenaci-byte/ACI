@@ -1,0 +1,29 @@
+# Full Storage-Bound Wrangler Configuration (D1 + R2)
+# Use this configuration once you have created the D1 database (`aci-core-db`)
+# and R2 buckets (`aci-original-files`, `aci-derived-files`, `aci-creations`) in Cloudflare.
+name = "aci"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+workers_dev = true
+
+[vars]
+ACI_VERSION = "0.1.0"
+ACI_ENVIRONMENT = "production"
+GOOGLE_OAUTH_REDIRECT_URI = "https://aci.example.workers.dev/v1/drive/oauth/callback"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aci-core-db"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "ORIGINAL_FILES"
+bucket_name = "aci-original-files"
+
+[[r2_buckets]]
+binding = "DERIVED_FILES"
+bucket_name = "aci-derived-files"
+
+[[r2_buckets]]
+binding = "CREATIONS_BUCKET"
+bucket_name = "aci-creations"

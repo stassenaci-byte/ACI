@@ -62,7 +62,9 @@ Both repository root (`/wrangler.toml` + `/.nvmrc`) and `backend/` (`backend/wra
    - `GOOGLE_OAUTH_CLIENT_SECRET`
    - `ACI_BOOTSTRAP_SECRET`
    - Update `GOOGLE_OAUTH_REDIRECT_URI` to `https://<your-worker>.workers.dev/v1/drive/oauth/callback` (and add it in Google Cloud Console).
-4. If Wrangler's CI token does not have permission to auto-create D1/R2 resources on your account, create D1 database `aci-core-db` and R2 buckets `aci-original-files`, `aci-derived-files`, `aci-creations` once in the Cloudflare Dashboard, then apply `backend/migrations/0001_initial_schema.sql` in the D1 Console (or via `npm run d1:migrate:remote`).
+4. **Initial Deploy vs. Full Storage (`wrangler.storage.toml`):**
+   - `/wrangler.toml` and `backend/wrangler.toml` deploy cleanly out of the box even before you create D1/R2 resources in your Cloudflare account (`/v1/health` reports `503 degraded` until bindings are attached).
+   - Once you activate R2 and create `aci-core-db` + `aci-original-files`, `aci-derived-files`, and `aci-creations` in the Cloudflare Dashboard, uncomment the `[[d1_databases]]` / `[[r2_buckets]]` blocks in `wrangler.toml` (copied from `backend/wrangler.storage.toml`) and run `backend/migrations/0001_initial_schema.sql` in the D1 Console (or `npm run d1:migrate:remote`).
 
 ## Cloudflare Free-Tier CLI Deployment (Optional)
 

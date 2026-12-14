@@ -1,3 +1,7 @@
+# Backend Wrangler configuration (used when Cloudflare Root directory = "backend").
+# Full D1 + R2 bindings are preserved in `backend/wrangler.storage.toml`.
+# Uncomment the D1/R2 blocks below once `aci-core-db` and the three R2 buckets
+# exist in your Cloudflare account.
 name = "aci"
 main = "src/index.ts"
 compatibility_date = "2025-05-01"
@@ -6,29 +10,26 @@ workers_dev = true
 [vars]
 ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
-GOOGLE_OAUTH_REDIRECT_URI = "https://aci-core-worker.example.workers.dev/v1/drive/oauth/callback"
+GOOGLE_OAUTH_REDIRECT_URI = "https://aci.example.workers.dev/v1/drive/oauth/callback"
 
-# D1 Database Binding (Wrangler 4 resolves `aci-core-db` by name or auto-provisions it;
-# you can also pin `database_id = "<uuid>"` after creation if desired.)
-[[d1_databases]]
-binding = "DB"
-database_name = "aci-core-db"
-migrations_dir = "migrations"
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "aci-core-db"
+# migrations_dir = "migrations"
+#
+# [[r2_buckets]]
+# binding = "ORIGINAL_FILES"
+# bucket_name = "aci-original-files"
+#
+# [[r2_buckets]]
+# binding = "DERIVED_FILES"
+# bucket_name = "aci-derived-files"
+#
+# [[r2_buckets]]
+# binding = "CREATIONS_BUCKET"
+# bucket_name = "aci-creations"
 
-# R2 Bucket Bindings (create via: npx wrangler r2 bucket create <name>)
-[[r2_buckets]]
-binding = "ORIGINAL_FILES"
-bucket_name = "aci-original-files"
-
-[[r2_buckets]]
-binding = "DERIVED_FILES"
-bucket_name = "aci-derived-files"
-
-[[r2_buckets]]
-binding = "CREATIONS_BUCKET"
-bucket_name = "aci-creations"
-
-# Required Cloudflare Secrets (configure with `npx wrangler secret put <NAME>`, never hardcode):
+# Required Cloudflare Secrets (set via Dashboard Variables & Secrets or `wrangler secret put`):
 # - TOKEN_ENCRYPTION_KEY      (base64-encoded 32-byte AES-256-GCM key)
 # - GOOGLE_OAUTH_CLIENT_ID    (Google Cloud OAuth 2.0 Web Client ID)
 # - GOOGLE_OAUTH_CLIENT_SECRET (Google Cloud OAuth 2.0 Web Client Secret)

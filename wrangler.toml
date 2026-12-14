@@ -1,6 +1,11 @@
-# Root Wrangler configuration so Cloudflare Workers Builds succeeds even when
-# Root directory is left at "/" (the default after pushing from AI Studio to GitHub).
-# If Root directory is set to "backend", Cloudflare uses backend/wrangler.toml instead.
+# Root Wrangler configuration so Cloudflare Workers Builds succeeds immediately
+# after pushing from Google AI Studio to GitHub (Root directory "/" or "backend").
+#
+# Full D1 + R2 bindings are preserved in `backend/wrangler.storage.toml`.
+# Once you activate R2 and create `aci-core-db`, `aci-original-files`,
+# `aci-derived-files`, and `aci-creations` in the Cloudflare Dashboard,
+# copy the [[d1_databases]] / [[r2_buckets]] blocks below (or from
+# `backend/wrangler.storage.toml`) to attach storage to live deploys.
 name = "aci"
 main = "backend/src/index.ts"
 compatibility_date = "2025-05-01"
@@ -9,23 +14,21 @@ workers_dev = true
 [vars]
 ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
-GOOGLE_OAUTH_REDIRECT_URI = "https://aci-core-worker.example.workers.dev/v1/drive/oauth/callback"
+GOOGLE_OAUTH_REDIRECT_URI = "https://aci.example.workers.dev/v1/drive/oauth/callback"
 
-# Omit database_id so Wrangler 4 automatically resolves an existing `aci-core-db`
-# by name or provisions it on first deploy (no hardcoded placeholder failures).
-[[d1_databases]]
-binding = "DB"
-database_name = "aci-core-db"
-migrations_dir = "backend/migrations"
-
-[[r2_buckets]]
-binding = "ORIGINAL_FILES"
-bucket_name = "aci-original-files"
-
-[[r2_buckets]]
-binding = "DERIVED_FILES"
-bucket_name = "aci-derived-files"
-
-[[r2_buckets]]
-binding = "CREATIONS_BUCKET"
-bucket_name = "aci-creations"
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "aci-core-db"
+# migrations_dir = "backend/migrations"
+#
+# [[r2_buckets]]
+# binding = "ORIGINAL_FILES"
+# bucket_name = "aci-original-files"
+#
+# [[r2_buckets]]
+# binding = "DERIVED_FILES"
+# bucket_name = "aci-derived-files"
+#
+# [[r2_buckets]]
+# binding = "CREATIONS_BUCKET"
+# bucket_name = "aci-creations"

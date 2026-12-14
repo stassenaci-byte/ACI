@@ -18,17 +18,22 @@ export async function runDatabaseAndStorageHealthCheck(env: Env): Promise<Health
   let d1TableCount = 0;
   let d1Error: string | null = null;
 
-  try {
-    const ping = await env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
-    const tables = await env.DB.prepare(
-      "SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-    ).first<{ table_count: number }>();
-
-    d1Ready = ping?.ok === 1;
-    d1TableCount = Number(tables?.table_count ?? 0);
-  } catch (err) {
+  if (!env.DB || typeof env.DB.prepare !== "function") {
     d1Ready = false;
-    d1Error = err instanceof Error ? err.message : "D1 query failed";
+    d1Error = "D1 database binding (DB) is not configured yet in Cloudflare Worker settings.";
+  } else {
+    try {
+      const ping = await env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
+      const tables = await env.DB.prepare(
+        "SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+      ).first<{ table_count: number }>();
+
+      d1Ready = ping?.ok === 1;
+      d1TableCount = Number(tables?.table_count ?? 0);
+    } catch (err) {
+      d1Ready = false;
+      d1Error = err instanceof Error ? err.message : "D1 query failed";
+    }
   }
 
   let originalFilesOk = false;
@@ -54,6 +59,9 @@ export async function runDatabaseAndStorageHealthCheck(env: Env): Promise<Health
   }
 
   const r2Ready = originalFilesOk && derivedFilesOk && creationsBucketOk;
+  if (!r2Ready && !r2Error) {
+    r2Error = "One or more R2 bucket bindings (ORIGINAL_FILES, DERIVED_FILES, CREATIONS_BUCKET) are not configured yet.";
+  }
 
   return {
     d1Ready,
