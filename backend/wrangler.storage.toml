@@ -9,7 +9,7 @@ workers_dev = true
 [vars]
 ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
-GOOGLE_OAUTH_REDIRECT_URI = "https://aci.example.workers.dev/v1/drive/oauth/callback"
+GOOGLE_OAUTH_REDIRECT_URI = "https://aci.stassenaci.workers.dev/v1/drive/oauth/callback"
 
 [[d1_databases]]
 binding = "DB"

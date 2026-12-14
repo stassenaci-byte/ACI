@@ -1,0 +1,98 @@
+name: ACI Backend Verify & Deploy
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "backend/**"
+      - "wrangler.toml"
+      - ".nvmrc"
+      - ".github/workflows/aci-deploy-verify.yml"
+  workflow_dispatch:
+    inputs:
+      worker_url:
+        description: "Live Worker URL to verify"
+        required: true
+        default: "https://aci.stassenaci.workers.dev"
+      strict_health:
+        description: "Require D1, all 3 R2 buckets, and secrets to be ready (HTTP 200)"
+        type: boolean
+        default: true
+      deploy_with_storage:
+        description: "Deploy using backend/wrangler.storage.toml (D1 + R2)"
+        type: boolean
+        default: false
+      apply_migrations:
+        description: "Apply D1 migrations (0001_initial_schema.sql) after deploy"
+        type: boolean
+        default: false
+
+jobs:
+  backend-ci-checks:
+    name: Typecheck, Unit Tests & Wrangler Dry-Run
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx wrangler deploy --config wrangler.toml --dry-run
+      - run: npx wrangler deploy --config wrangler.storage.toml --dry-run
+
+  deploy-and-verify-cloudflare:
+    name: Deploy & Post-Deploy Verification (with Safe Rollback)
+    needs: backend-ci-checks
+    if: ${{ (github.event_name == 'workflow_dispatch' || vars.ACI_ENABLE_GH_DEPLOY == 'true') }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Deploy & verify live Worker (when CLOUDFLARE_API_TOKEN is configured)
+        if: ${{ env.HAS_CF_TOKEN == 'true' }}
+        env:
+          HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACI_WORKER_URL: ${{ inputs.worker_url || vars.ACI_WORKER_URL || 'https://aci.stassenaci.workers.dev' }}
+        run: |
+          ARGS="--url $ACI_WORKER_URL"
+          if [ "${{ inputs.deploy_with_storage }}" = "true" ]; then
+            ARGS="$ARGS --storage"
+          fi
+          if [ "${{ inputs.apply_migrations }}" = "true" ]; then
+            ARGS="$ARGS --migrate"
+          fi
+          if [ "${{ inputs.strict_health }}" = "true" ]; then
+            ARGS="$ARGS --strict"
+          else
+            ARGS="$ARGS --allow-degraded"
+          fi
+          node scripts/deploy-and-verify.mjs $ARGS
+      - name: Verify live Worker URL only (when Cloudflare Workers Builds handles deployment)
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN == '' }}
+        env:
+          ACI_WORKER_URL: ${{ inputs.worker_url || vars.ACI_WORKER_URL || 'https://aci.stassenaci.workers.dev' }}
+        run: |
+          FLAG="--allow-degraded"
+          if [ "${{ inputs.strict_health }}" = "true" ]; then
+            FLAG="--strict"
+          fi
+          node scripts/verify-deployment.mjs --url "$ACI_WORKER_URL" $FLAG

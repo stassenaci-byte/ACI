@@ -66,6 +66,22 @@ Both repository root (`/wrangler.toml` + `/.nvmrc`) and `backend/` (`backend/wra
    - `/wrangler.toml` and `backend/wrangler.toml` deploy cleanly out of the box even before you create D1/R2 resources in your Cloudflare account (`/v1/health` reports `503 degraded` until bindings are attached).
    - Once you activate R2 and create `aci-core-db` + `aci-original-files`, `aci-derived-files`, and `aci-creations` in the Cloudflare Dashboard, uncomment the `[[d1_databases]]` / `[[r2_buckets]]` blocks in `wrangler.toml` (copied from `backend/wrangler.storage.toml`) and run `backend/migrations/0001_initial_schema.sql` in the D1 Console (or `npm run d1:migrate:remote`).
 
+## Automated Post-Deployment Verification & Recovery
+
+- **Verify live deployment (allows degraded mode before D1/R2 are attached):**
+  ```bash
+  npm --prefix backend run verify:live
+  ```
+- **Strict verification (requires D1 `>=12` tables, all 3 R2 buckets, secrets, and HTTP `401` auth gate):**
+  ```bash
+  npm --prefix backend run verify:live:strict
+  ```
+- **Deploy + migrate + verify + automatic non-destructive Worker rollback on failure:**
+  ```bash
+  npm --prefix backend run deploy:verify:strict
+  ```
+- **GitHub Actions (`.github/workflows/aci-deploy-verify.yml`):** Automatically runs `typecheck`, unit tests, and Wrangler `--dry-run` on push, and supports manual/CI live verification and safe Worker rollback when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets are configured.
+
 ## Cloudflare Free-Tier CLI Deployment (Optional)
 
 1. `npx wrangler login`
