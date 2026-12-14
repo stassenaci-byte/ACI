@@ -14,6 +14,7 @@ GOOGLE_OAUTH_REDIRECT_URI = "https://aci.stassenaci.workers.dev/v1/drive/oauth/c
 [[d1_databases]]
 binding = "DB"
 database_name = "aci-core-db"
+database_id = "7a4cdb16-fc7b-42cf-b7a9-f904aaf4a34c"
 migrations_dir = "migrations"
 
 [[r2_buckets]]

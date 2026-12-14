@@ -16,10 +16,11 @@ ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
 GOOGLE_OAUTH_REDIRECT_URI = "https://aci.stassenaci.workers.dev/v1/drive/oauth/callback"
 
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "aci-core-db"
-# migrations_dir = "backend/migrations"
+[[d1_databases]]
+binding = "DB"
+database_name = "aci-core-db"
+database_id = "7a4cdb16-fc7b-42cf-b7a9-f904aaf4a34c"
+migrations_dir = "backend/migrations"
 #
 # [[r2_buckets]]
 # binding = "ORIGINAL_FILES"
