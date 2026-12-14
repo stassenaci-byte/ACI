@@ -1,7 +1,7 @@
 # Root Wrangler configuration so Cloudflare Workers Builds succeeds even when
 # Root directory is left at "/" (the default after pushing from AI Studio to GitHub).
 # If Root directory is set to "backend", Cloudflare uses backend/wrangler.toml instead.
-name = "aci-core-worker"
+name = "aci"
 main = "backend/src/index.ts"
 compatibility_date = "2025-05-01"
 workers_dev = true

@@ -52,11 +52,11 @@ Both repository root (`/wrangler.toml` + `/.nvmrc`) and `backend/` (`backend/wra
 
 1. **Push from Google AI Studio to GitHub.**
 2. In **Cloudflare Dashboard -> Workers & Pages -> Create -> Import a repository**, select your GitHub repo and set:
-   - **Worker name:** `aci-core-worker` (must match `name` in `wrangler.toml`)
+   - **Worker name:** `aci` (must match `name` in `wrangler.toml`)
    - **Root directory:** `backend` *(recommended; leaving `/` also works via root `wrangler.toml`)*
    - **Build command:** `npm run typecheck && npm test` *(when Root directory is `backend`; leave blank if using `/`)*
    - **Deploy command:** `npx wrangler deploy` *(or `npm run cf:deploy` when Root directory is `backend` to deploy and apply D1 migrations)*
-3. In Cloudflare **Workers & Pages -> aci-core-worker -> Settings -> Variables and Secrets**, add the four encrypted secrets:
+3. In Cloudflare **Workers & Pages -> aci -> Settings -> Variables and Secrets**, add the four encrypted secrets:
    - `TOKEN_ENCRYPTION_KEY` (base64-encoded 32-byte key)
    - `GOOGLE_OAUTH_CLIENT_ID`
    - `GOOGLE_OAUTH_CLIENT_SECRET`

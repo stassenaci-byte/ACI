@@ -1,4 +1,4 @@
-name = "aci-core-worker"
+name = "aci"
 main = "src/index.ts"
 compatibility_date = "2025-05-01"
 workers_dev = true
