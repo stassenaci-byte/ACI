@@ -1,11 +1,6 @@
-# Root Wrangler configuration so Cloudflare Workers Builds succeeds immediately
-# after pushing from Google AI Studio to GitHub (Root directory "/" or "backend").
-#
-# Full D1 + R2 bindings are preserved in `backend/wrangler.storage.toml`.
-# Once you activate R2 and create `aci-core-db`, `aci-original-files`,
-# `aci-derived-files`, and `aci-creations` in the Cloudflare Dashboard,
-# copy the [[d1_databases]] / [[r2_buckets]] blocks below (or from
-# `backend/wrangler.storage.toml`) to attach storage to live deploys.
+# Root Wrangler configuration (D1-only default for Root directory "/" or "backend").
+# D1 (`aci-core-db`) is mandatory structured storage; Google Drive is the primary file archive.
+# Optional future R2 bindings are preserved in `backend/wrangler.storage.toml` and commented below.
 name = "aci"
 main = "backend/src/index.ts"
 compatibility_date = "2025-05-01"

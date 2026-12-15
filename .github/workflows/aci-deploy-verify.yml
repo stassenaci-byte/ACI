@@ -17,15 +17,19 @@ on:
         required: true
         default: "https://aci.stassenaci.workers.dev"
       strict_health:
-        description: "Require D1, all 3 R2 buckets, and secrets to be ready (HTTP 200)"
+        description: "Enforce mandatory services (D1 schema, secrets, 401 auth gate) to pass"
         type: boolean
         default: true
+      require_r2:
+        description: "Require optional R2 buckets (only when deploy_with_storage is true)"
+        type: boolean
+        default: false
       deploy_with_storage:
-        description: "Deploy using backend/wrangler.storage.toml (D1 + R2)"
+        description: "Deploy using backend/wrangler.storage.toml (D1 + optional R2)"
         type: boolean
         default: false
       apply_migrations:
-        description: "Apply D1 migrations (0001_initial_schema.sql) after deploy"
+        description: "Apply D1 migrations (only needed when new migrations exist)"
         type: boolean
         default: false
 
@@ -71,6 +75,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ACI_WORKER_URL: ${{ inputs.worker_url || vars.ACI_WORKER_URL || 'https://aci.stassenaci.workers.dev' }}
           DEPLOY_STORAGE: ${{ inputs.deploy_with_storage }}
+          REQUIRE_R2: ${{ inputs.require_r2 }}
           APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
           STRICT_HEALTH: ${{ inputs.strict_health }}
         run: |
@@ -83,19 +88,27 @@ jobs:
             if [ "$DEPLOY_STORAGE" = "true" ]; then
               set -- "$@" --storage
             fi
+            if [ "$REQUIRE_R2" = "true" ]; then
+              set -- "$@" --require-r2
+            fi
             if [ "$APPLY_MIGRATIONS" = "true" ]; then
               set -- "$@" --migrate
             fi
-            if [ "$STRICT_HEALTH" = "true" ]; then
-              set -- "$@" --strict
-            else
+            if [ "$STRICT_HEALTH" = "false" ]; then
               set -- "$@" --allow-degraded
+            else
+              set -- "$@" --strict
             fi
             node scripts/deploy-and-verify.mjs "$@"
           else
-            FLAG="--allow-degraded"
-            if [ "$STRICT_HEALTH" = "true" ]; then
-              FLAG="--strict"
+            set -- --url "$ACI_WORKER_URL"
+            if [ "$REQUIRE_R2" = "true" ]; then
+              set -- "$@" --require-r2
             fi
-            node scripts/verify-deployment.mjs --url "$ACI_WORKER_URL" "$FLAG"
+            if [ "$STRICT_HEALTH" = "false" ]; then
+              set -- "$@" --allow-degraded
+            else
+              set -- "$@" --strict
+            fi
+            node scripts/verify-deployment.mjs "$@"
           fi

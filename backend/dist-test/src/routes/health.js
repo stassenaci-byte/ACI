@@ -4,13 +4,15 @@ import { jsonOk } from "../http/response.js";
 export async function handleHealthCheck(ctx) {
     const report = await runDatabaseAndStorageHealthCheck(ctx.env);
     const secrets = inspectSecretStatus(ctx.env);
-    const healthy = report.d1Ready && report.r2Ready;
+    const r2Healthy = !report.r2Configured || report.r2Ready;
+    const healthy = report.d1Ready && r2Healthy;
     return jsonOk({
         status: healthy ? "ok" : "degraded",
         version: ctx.env.ACI_VERSION ?? "0.1.0",
         environment: ctx.env.ACI_ENVIRONMENT ?? "development",
         d1_ready: report.d1Ready,
         r2_ready: report.r2Ready,
+        r2_optional: report.r2Optional,
         checks: {
             d1: {
                 ready: report.d1Ready,
@@ -18,7 +20,11 @@ export async function handleHealthCheck(ctx) {
                 error: report.d1Error,
             },
             r2: {
+                optional: report.r2Optional,
+                configured: report.r2Configured,
                 ready: report.r2Ready,
+                status: report.r2Status,
+                note: report.r2Note,
                 buckets: report.r2Buckets,
                 error: report.r2Error,
             },

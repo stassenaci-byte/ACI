@@ -50,6 +50,25 @@ test("GET /v1/health returns 503 degraded when an R2 bucket check fails", async 
     assert.equal(body.d1_ready, true);
     assert.equal(body.r2_ready, false);
 });
+test("GET /v1/health returns 200 ok when D1 is healthy and optional R2 bindings are unconfigured", async () => {
+    const { env } = createTestEnv({
+        ORIGINAL_FILES: undefined,
+        DERIVED_FILES: undefined,
+        CREATIONS_BUCKET: undefined,
+    });
+    const res = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/health"), env);
+    assert.equal(res.status, 200);
+    const body = (await res.json());
+    assert.equal(body.status, "ok");
+    assert.equal(body.d1_ready, true);
+    assert.equal(body.r2_ready, false);
+    assert.equal(body.r2_optional, true);
+    assert.ok(body.checks.d1.table_count >= 12);
+    assert.equal(body.checks.r2.optional, true);
+    assert.equal(body.checks.r2.configured, false);
+    assert.equal(body.checks.r2.ready, false);
+    assert.equal(body.checks.r2.status, "unconfigured");
+});
 test("Unbound D1/R2 returns 503 degraded on health and 503 D1_NOT_CONFIGURED on DB routes", async () => {
     const unboundEnv = {};
     const healthRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/health"), unboundEnv);

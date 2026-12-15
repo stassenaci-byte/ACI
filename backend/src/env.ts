@@ -1,8 +1,8 @@
 export interface Env {
   DB: D1Database;
-  ORIGINAL_FILES: R2Bucket;
-  DERIVED_FILES: R2Bucket;
-  CREATIONS_BUCKET: R2Bucket;
+  ORIGINAL_FILES?: R2Bucket;
+  DERIVED_FILES?: R2Bucket;
+  CREATIONS_BUCKET?: R2Bucket;
 
   // Non-secret config variables
   ACI_VERSION?: string;

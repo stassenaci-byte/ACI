@@ -29,6 +29,7 @@ function record(results, status, name, detail) {
 export async function verifyDeployment(options = {}) {
     const baseUrl = (options.baseUrl ?? process.env.ACI_WORKER_URL ?? DEFAULT_WORKER_URL).replace(/\/+$/, "");
     const strict = options.strict ?? true;
+    const requireR2 = options.requireR2 ?? false;
     const expectedVersion = options.expectedVersion ?? null;
     const retries = Number.isFinite(options.retries) ? options.retries : 3;
     const retryDelayMs = Number.isFinite(options.retryDelayMs) ? options.retryDelayMs : 2000;
@@ -103,17 +104,22 @@ export async function verifyDeployment(options = {}) {
         }
         d1Ready = body.d1_ready === true;
         r2Ready = body.r2_ready === true;
+        const r2Configured = body.checks?.r2?.configured === true || r2Ready;
         const tableCount = Number(body.checks?.d1?.table_count ?? 0);
-        if (healthRes.status === 200 && body.status === "ok" && d1Ready && r2Ready) {
-            record(results, "VERIFIED", "Health endpoint GET /v1/health", `HTTP 200 ok (version=${body.version}, environment=${body.environment})`);
+        if (healthRes.status === 200 &&
+            body.status === "ok" &&
+            d1Ready &&
+            (!requireR2 || r2Ready) &&
+            (!r2Configured || r2Ready)) {
+            record(results, "VERIFIED", "Health endpoint GET /v1/health", `HTTP 200 ok (version=${body.version}, environment=${body.environment}, r2_configured=${r2Configured})`);
         }
         else if (!strict && healthRes.status === 503 && body.status === "degraded") {
             record(results, "VERIFIED", "Health endpoint GET /v1/health (degraded mode allowed)", `HTTP 503 degraded reported honestly (d1_ready=${d1Ready}, r2_ready=${r2Ready})`);
         }
         else {
-            record(results, "FAILED", "Health endpoint GET /v1/health", `HTTP ${healthRes.status} status="${body.status}" (d1_ready=${d1Ready}, r2_ready=${r2Ready})`);
+            record(results, "FAILED", "Health endpoint GET /v1/health", `HTTP ${healthRes.status} status="${body.status}" (d1_ready=${d1Ready}, r2_ready=${r2Ready}, r2_configured=${r2Configured})`);
         }
-        // D1 check
+        // D1 check (mandatory)
         if (d1Ready && tableCount >= 12) {
             record(results, "VERIFIED", "D1 connection & schema", `Ready with ${tableCount} tables`);
         }
@@ -123,7 +129,7 @@ export async function verifyDeployment(options = {}) {
         else {
             record(results, strict ? "FAILED" : "NOT TESTED", "D1 connection & schema", body.checks?.d1?.error ?? "D1 database binding (DB) is not ready");
         }
-        // R2 checks (3 buckets)
+        // R2 checks (3 buckets — optional unless --require-r2 or R2 bindings are attached)
         const buckets = body.checks?.r2?.buckets ?? {};
         const bucketEntries = [
             ["ORIGINAL_FILES (aci-original-files)", buckets.originalFiles === true],
@@ -134,8 +140,12 @@ export async function verifyDeployment(options = {}) {
             if (ok) {
                 record(results, "VERIFIED", `R2 bucket ${label}`, "Bound and reachable via non-mutating head probe");
             }
+            else if (!requireR2 && !r2Configured) {
+                record(results, "NOT TESTED", `R2 bucket ${label}`, body.checks?.r2?.note ??
+                    "Optional R2 storage is unconfigured (Google Drive is primary archive)");
+            }
             else {
-                record(results, strict ? "FAILED" : "NOT TESTED", `R2 bucket ${label}`, body.checks?.r2?.error ?? "Bucket binding not ready");
+                record(results, strict || r2Configured ? "FAILED" : "NOT TESTED", `R2 bucket ${label}`, body.checks?.r2?.error ?? "Bucket binding not ready");
             }
         }
         // Secrets configuration flags
@@ -251,12 +261,13 @@ export async function verifyDeployment(options = {}) {
         record(results, "NOT TESTED", "Authenticated owner session smoke test", d1Ready ? "No ACI_BEARER_TOKEN supplied" : "D1 is not attached yet");
     }
     const passed = results.every((r) => r.status !== "FAILED");
-    return { baseUrl, strict, passed, results };
+    return { baseUrl, strict, requireR2, passed, results };
 }
 function parseCliArgs(argv) {
     const args = {
         baseUrl: process.env.ACI_WORKER_URL ?? DEFAULT_WORKER_URL,
         strict: true,
+        requireR2: false,
         expectedVersion: null,
         retries: 3,
         retryDelayMs: 2000,
@@ -272,6 +283,12 @@ function parseCliArgs(argv) {
         }
         else if (token === "--strict") {
             args.strict = true;
+        }
+        else if (token === "--require-r2") {
+            args.requireR2 = true;
+        }
+        else if (token === "--optional-r2") {
+            args.requireR2 = false;
         }
         else if (token === "--expected-version" && argv[i + 1]) {
             args.expectedVersion = argv[++i];
@@ -295,7 +312,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             console.log(JSON.stringify(report, null, 2));
         }
         else {
-            console.log(`ACI Post-Deployment Verification -> ${report.baseUrl} (strict=${report.strict})`);
+            console.log(`ACI Post-Deployment Verification -> ${report.baseUrl} (strict=${report.strict}, requireR2=${report.requireR2})`);
             for (const item of report.results) {
                 console.log(`[${item.status}] ${item.name}: ${item.detail}`);
             }

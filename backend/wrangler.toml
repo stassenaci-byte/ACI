@@ -1,7 +1,6 @@
-# Backend Wrangler configuration (used when Cloudflare Root directory = "backend").
-# Full D1 + R2 bindings are preserved in `backend/wrangler.storage.toml`.
-# Uncomment the D1/R2 blocks below once `aci-core-db` and the three R2 buckets
-# exist in your Cloudflare account.
+# Backend Wrangler configuration (D1-only default, used when Cloudflare Root directory = "backend").
+# D1 (`aci-core-db`) is mandatory structured storage; Google Drive is the primary file archive.
+# Optional future R2 bindings are preserved in `backend/wrangler.storage.toml` and commented below.
 name = "aci"
 main = "src/index.ts"
 compatibility_date = "2025-05-01"
