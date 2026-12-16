@@ -29,7 +29,7 @@ on:
         type: boolean
         default: false
       apply_migrations:
-        description: "Apply D1 migrations (only needed when new migrations exist)"
+        description: "Apply pending remote D1 migrations BEFORE deploying"
         type: boolean
         default: false
 
@@ -54,9 +54,9 @@ jobs:
       - run: npx wrangler deploy --config wrangler.storage.toml --dry-run
 
   deploy-and-verify-cloudflare:
-    name: Deploy & Post-Deploy Verification (with Safe Rollback)
+    name: Manual Deploy & Post-Deploy Verification (with Safe Rollback)
     needs: backend-ci-checks
-    if: ${{ (github.event_name == 'workflow_dispatch' || vars.ACI_ENABLE_GH_DEPLOY == 'true') }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -69,8 +69,28 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - name: Deploy & verify live Worker (or verify URL only when token is absent)
+
+      - name: Preflight — Verify Cloudflare credentials and D1 config
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEPLOY_STORAGE: ${{ inputs.deploy_with_storage }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN and/or CLOUDFLARE_ACCOUNT_ID repository secrets."
+            exit 1
+          fi
+          CONFIG_FILE="wrangler.toml"
+          if [ "$DEPLOY_STORAGE" = "true" ]; then
+            CONFIG_FILE="wrangler.storage.toml"
+          fi
+          grep -Fq 'database_name = "aci-core-db"' "$CONFIG_FILE"
+          grep -Fq 'database_id = "7a4cdb16-fc7b-42cf-b7a9-f904aaf4a34c"' "$CONFIG_FILE"
+          npx wrangler whoami
+
+      - name: Migrate/Verify D1, Deploy Worker & Run Post-Deploy Verification
+        env:
+          CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ACI_WORKER_URL: ${{ inputs.worker_url || vars.ACI_WORKER_URL || 'https://aci.stassenaci.workers.dev' }}
@@ -79,36 +99,19 @@ jobs:
           APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
           STRICT_HEALTH: ${{ inputs.strict_health }}
         run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-            if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-              echo "::error::CLOUDFLARE_API_TOKEN is set, but CLOUDFLARE_ACCOUNT_ID secret is missing."
-              exit 1
-            fi
-            set -- --url "$ACI_WORKER_URL"
-            if [ "$DEPLOY_STORAGE" = "true" ]; then
-              set -- "$@" --storage
-            fi
-            if [ "$REQUIRE_R2" = "true" ]; then
-              set -- "$@" --require-r2
-            fi
-            if [ "$APPLY_MIGRATIONS" = "true" ]; then
-              set -- "$@" --migrate
-            fi
-            if [ "$STRICT_HEALTH" = "false" ]; then
-              set -- "$@" --allow-degraded
-            else
-              set -- "$@" --strict
-            fi
-            node scripts/deploy-and-verify.mjs "$@"
-          else
-            set -- --url "$ACI_WORKER_URL"
-            if [ "$REQUIRE_R2" = "true" ]; then
-              set -- "$@" --require-r2
-            fi
-            if [ "$STRICT_HEALTH" = "false" ]; then
-              set -- "$@" --allow-degraded
-            else
-              set -- "$@" --strict
-            fi
-            node scripts/verify-deployment.mjs "$@"
+          set -- --url "$ACI_WORKER_URL"
+          if [ "$DEPLOY_STORAGE" = "true" ]; then
+            set -- "$@" --storage
           fi
+          if [ "$REQUIRE_R2" = "true" ]; then
+            set -- "$@" --require-r2
+          fi
+          if [ "$APPLY_MIGRATIONS" = "true" ]; then
+            set -- "$@" --migrate
+          fi
+          if [ "$STRICT_HEALTH" = "false" ]; then
+            set -- "$@" --allow-degraded
+          else
+            set -- "$@" --strict
+          fi
+          node scripts/deploy-and-verify.mjs "$@"

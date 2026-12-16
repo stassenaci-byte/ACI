@@ -8,5 +8,11 @@
     "noEmit": false,
     "sourceMap": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/verify-deployment.mjs", "scripts/verify-d1-schema.mjs"]
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "scripts/verify-deployment.mjs",
+    "scripts/verify-d1-schema.mjs",
+    "scripts/deploy-and-verify.mjs"
+  ]
 }
