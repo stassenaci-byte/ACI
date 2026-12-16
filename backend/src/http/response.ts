@@ -5,12 +5,17 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 
-export function jsonResponse(body: unknown, status = 200): Response {
+export function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       ...SECURITY_HEADERS,
+      ...(extraHeaders ?? {}),
     },
   });
 }
@@ -19,14 +24,20 @@ export function jsonOk(body: unknown, status = 200): Response {
   return jsonResponse(body, status);
 }
 
-export function jsonError(status: number, code: string, message: string): Response {
+export function jsonError(
+  status: number,
+  code: string,
+  message: string,
+  extraHeaders?: Record<string, string>
+): Response {
   return jsonResponse(
     {
       error: code,
       code,
       message,
     },
-    status
+    status,
+    extraHeaders
   );
 }
 

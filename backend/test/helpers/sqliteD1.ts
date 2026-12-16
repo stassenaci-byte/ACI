@@ -1,20 +1,25 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Env } from "../../src/env.js";
 
 /**
  * Real SQLite-backed D1Database test adapter using Node 22's built-in `node:sqlite`.
- * Executes the actual `migrations/0001_initial_schema.sql` DDL and parameterized queries.
+ * Executes all `migrations/*.sql` DDL files in lexical order and parameterized queries.
  */
 export class SqliteD1Database {
   public readonly raw: DatabaseSync;
 
   constructor() {
     this.raw = new DatabaseSync(":memory:");
-    const migrationPath = resolve(process.cwd(), "migrations/0001_initial_schema.sql");
-    const ddl = readFileSync(migrationPath, "utf8");
-    this.raw.exec(ddl);
+    const migrationsDir = resolve(process.cwd(), "migrations");
+    const files = readdirSync(migrationsDir)
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+    for (const file of files) {
+      const ddl = readFileSync(resolve(migrationsDir, file), "utf8");
+      this.raw.exec(ddl);
+    }
   }
 
   prepare(query: string): D1PreparedStatement {

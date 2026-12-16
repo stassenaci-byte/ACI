@@ -84,6 +84,13 @@ export async function consumeValidOAuthState(db, stateHash, now) {
     }
     return row;
 }
+export async function cleanupExpiredOAuthStates(db, now = Date.now()) {
+    const res = await db
+        .prepare("DELETE FROM oauth_states WHERE expires_at <= ? OR consumed_at IS NOT NULL")
+        .bind(now)
+        .run();
+    return Number(res.meta?.changes ?? 0);
+}
 export async function upsertDriveTokenMetadata(db, params) {
     await db
         .prepare(`INSERT INTO drive_token_metadata (

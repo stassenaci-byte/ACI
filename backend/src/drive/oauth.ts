@@ -1,6 +1,7 @@
 import type { Env } from "../env.js";
 import { inspectSecretStatus } from "../env.js";
 import {
+  cleanupExpiredOAuthStates,
   consumeValidOAuthState,
   getDriveSlot,
   getDriveTokenMetadataForSlot,
@@ -91,6 +92,7 @@ export async function startDriveOAuthForSlot(
 
   const expiresAt = now + OAUTH_STATE_TTL_MS;
 
+  await cleanupExpiredOAuthStates(env.DB, now);
   await insertOAuthState(env.DB, {
     id: crypto.randomUUID(),
     ownerId,
@@ -156,6 +158,7 @@ export async function handleDriveOAuthCallback(
 
   const stateHash = await sha256Hex(params.state.trim());
   const oauthState = await consumeValidOAuthState(env.DB, stateHash, now);
+  await cleanupExpiredOAuthStates(env.DB, now);
   if (!oauthState) {
     throw new OAuthValidationError("OAuth state is invalid, expired, or already used.");
   }

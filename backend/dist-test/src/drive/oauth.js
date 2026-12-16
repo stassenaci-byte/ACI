@@ -1,5 +1,5 @@
 import { inspectSecretStatus } from "../env.js";
-import { consumeValidOAuthState, getDriveSlot, getDriveTokenMetadataForSlot, insertOAuthState, updateDriveSlotStatus, upsertDriveTokenMetadata, } from "../db/drive.js";
+import { cleanupExpiredOAuthStates, consumeValidOAuthState, getDriveSlot, getDriveTokenMetadataForSlot, insertOAuthState, updateDriveSlotStatus, upsertDriveTokenMetadata, } from "../db/drive.js";
 import { sanitizeRedirectUri } from "../http/validation.js";
 import { decryptSecret, encryptSecret, generateRandomBytes, sha256Base64Url, sha256Hex, toBase64Url, } from "../security/crypto.js";
 const GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -46,6 +46,7 @@ export async function startDriveOAuthForSlot(env, ownerId, slotIndex, now = Date
     const codeChallenge = await sha256Base64Url(codeVerifier);
     const encryptedVerifier = await encryptSecret(codeVerifier, env.TOKEN_ENCRYPTION_KEY);
     const expiresAt = now + OAUTH_STATE_TTL_MS;
+    await cleanupExpiredOAuthStates(env.DB, now);
     await insertOAuthState(env.DB, {
         id: crypto.randomUUID(),
         ownerId,
@@ -96,6 +97,7 @@ export async function handleDriveOAuthCallback(env, params, fetchImpl = fetch, n
     }
     const stateHash = await sha256Hex(params.state.trim());
     const oauthState = await consumeValidOAuthState(env.DB, stateHash, now);
+    await cleanupExpiredOAuthStates(env.DB, now);
     if (!oauthState) {
         throw new OAuthValidationError("OAuth state is invalid, expired, or already used.");
     }

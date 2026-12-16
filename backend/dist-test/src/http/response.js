@@ -4,24 +4,25 @@ const SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 };
-export function jsonResponse(body, status = 200) {
+export function jsonResponse(body, status = 200, extraHeaders) {
     return new Response(JSON.stringify(body), {
         status,
         headers: {
             "Content-Type": "application/json; charset=utf-8",
             ...SECURITY_HEADERS,
+            ...(extraHeaders ?? {}),
         },
     });
 }
 export function jsonOk(body, status = 200) {
     return jsonResponse(body, status);
 }
-export function jsonError(status, code, message) {
+export function jsonError(status, code, message, extraHeaders) {
     return jsonResponse({
         error: code,
         code,
         message,
-    }, status);
+    }, status, extraHeaders);
 }
 export function jsonNotImplemented(feature, detail) {
     return jsonResponse({
