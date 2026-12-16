@@ -1,20 +1,39 @@
 package com.example.core.di
 
 import android.content.Context
+import android.net.Uri
 import com.example.core.data.LocalFileRepository
 import com.example.core.data.SettingsRepository
 import com.example.core.data.TaskTracker
+import com.example.core.model.DeviceNetworkStatus
+import com.example.core.model.StagedFile
 import com.example.core.network.BackendGateway
 import com.example.core.network.NetworkMonitor
+import com.example.core.security.OwnerSessionStore
+import kotlinx.coroutines.flow.Flow
+
+interface AciDependencies {
+    val settingsRepository: SettingsRepository
+    val stagedFilesFlow: Flow<List<StagedFile>>
+    val networkStatusFlow: Flow<DeviceNetworkStatus>
+    val ownerSessionStore: OwnerSessionStore
+    val backendGateway: BackendGateway
+    val taskTracker: TaskTracker
+    suspend fun stageUris(uris: List<Uri>): Result<List<StagedFile>>
+    suspend fun removeStagedFile(id: String)
+    suspend fun clearAllStagedFiles()
+}
 
 /**
  * Lightweight dependency container preserving clean modular boundaries
  * as ACI grows into a multi-module cognitive system.
  */
-class AciAppContainer(context: Context) {
+class AciAppContainer(
+    context: Context
+) : AciDependencies {
     private val appContext = context.applicationContext
 
-    val settingsRepository: SettingsRepository by lazy {
+    override val settingsRepository: SettingsRepository by lazy {
         SettingsRepository(appContext)
     }
 
@@ -26,11 +45,30 @@ class AciAppContainer(context: Context) {
         NetworkMonitor(appContext)
     }
 
-    val backendGateway: BackendGateway by lazy {
-        BackendGateway()
+    override val ownerSessionStore: OwnerSessionStore by lazy {
+        OwnerSessionStore.create(appContext)
     }
 
-    val taskTracker: TaskTracker by lazy {
+    override val backendGateway: BackendGateway by lazy {
+        BackendGateway(sessionStore = ownerSessionStore)
+    }
+
+    override val taskTracker: TaskTracker by lazy {
         TaskTracker()
     }
+
+    override val stagedFilesFlow: Flow<List<StagedFile>>
+        get() = localFileRepository.stagedFilesFlow
+
+    override val networkStatusFlow: Flow<DeviceNetworkStatus>
+        get() = networkMonitor.observeStatus()
+
+    override suspend fun stageUris(uris: List<Uri>): Result<List<StagedFile>> =
+        localFileRepository.stageUris(uris)
+
+    override suspend fun removeStagedFile(id: String) =
+        localFileRepository.removeFile(id)
+
+    override suspend fun clearAllStagedFiles() =
+        localFileRepository.clearAll()
 }

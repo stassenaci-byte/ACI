@@ -81,14 +81,74 @@ data class PresignUploadResponse(
     @Json(name = "r2_key") val r2Key: String
 )
 
+@JsonClass(generateAdapter = true)
+data class OwnerBootstrapRequest(
+    val email: String,
+    val password: String,
+    @Json(name = "bootstrap_secret") val bootstrapSecret: String,
+    @Json(name = "display_name") val displayName: String? = null,
+    @Json(name = "device_label") val deviceLabel: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerLoginRequest(
+    val email: String,
+    val password: String,
+    @Json(name = "device_label") val deviceLabel: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerDto(
+    val id: String,
+    val email: String,
+    @Json(name = "display_name") val displayName: String
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerAuthResponse(
+    val owner: OwnerDto,
+    @Json(name = "session_token") val sessionToken: String,
+    @Json(name = "expires_at") val expiresAt: Long
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerSessionStatusResponse(
+    val owner: OwnerDto,
+    @Json(name = "session_id") val sessionId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerLogoutResponse(
+    val revoked: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendErrorResponse(
+    val error: String? = null,
+    val code: String? = null,
+    val message: String? = null
+)
+
 /**
- * Retrofit contract for ACI's future Cloudflare Workers + D1 + R2 backend.
+ * Retrofit contract for ACI's Cloudflare Workers + D1 + R2 backend.
  * Authentication and OAuth token exchanges are brokered server-side by the Worker;
  * no secrets or client credentials are embedded in the Android client.
  */
 interface AciBackendApi {
     @GET("v1/health")
     suspend fun getHealth(): Response<HealthResponse>
+
+    @POST("v1/owner/bootstrap")
+    suspend fun bootstrapOwner(@Body request: OwnerBootstrapRequest): Response<OwnerAuthResponse>
+
+    @POST("v1/owner/login")
+    suspend fun loginOwner(@Body request: OwnerLoginRequest): Response<OwnerAuthResponse>
+
+    @GET("v1/owner/session")
+    suspend fun getOwnerSession(): Response<OwnerSessionStatusResponse>
+
+    @POST("v1/owner/logout")
+    suspend fun logoutOwner(): Response<OwnerLogoutResponse>
 
     @POST("v1/chat/turns")
     suspend fun postChatTurn(@Body request: ChatTurnRequest): Response<ChatTurnResponse>

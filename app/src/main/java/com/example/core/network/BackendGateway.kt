@@ -1,26 +1,56 @@
 package com.example.core.network
 
-import android.os.SystemClock
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
+import com.example.core.model.OwnerProfile
+import com.example.core.model.OwnerSessionRecord
+import com.example.core.security.OwnerSessionStore
+import com.example.core.security.SessionExpiryException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class BackendGateway {
+class BackendApiException(
+    val httpCode: Int,
+    val code: String?,
+    val backendMessage: String?,
+    val retryAfterSeconds: Long? = null,
+    displayMessage: String
+) : IllegalStateException(displayMessage)
+
+class BackendGateway(
+    private val sessionStore: OwnerSessionStore? = null,
+    private val httpLogger: HttpLoggingInterceptor.Logger? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clientBuilderCustomizer: ((OkHttpClient.Builder) -> Unit)? = null
+) {
 
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
+
+    private val errorAdapter by lazy {
+        moshi.adapter(BackendErrorResponse::class.java)
+    }
+
+    private val _sessionInvalidatedEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val sessionInvalidatedEvents: SharedFlow<String> = _sessionInvalidatedEvents.asSharedFlow()
 
     fun validateWorkerUrl(rawUrl: String): Result<String> {
         val trimmed = rawUrl.trim()
@@ -28,7 +58,7 @@ class BackendGateway {
             return Result.failure(IllegalArgumentException("Backend URL is empty."))
         }
         val parsed = trimmed.toHttpUrlOrNull()
-            ?: return Result.failure(IllegalArgumentException("Enter a valid HTTPS URL (e.g. https://aci-worker.example.workers.dev)."))
+            ?: return Result.failure(IllegalArgumentException("Enter a valid HTTPS URL (e.g. https://aci.stassenaci.workers.dev)."))
         if (!parsed.isHttps) {
             return Result.failure(IllegalArgumentException("Only HTTPS Worker endpoints are permitted for secure communication."))
         }
@@ -36,16 +66,54 @@ class BackendGateway {
         return Result.success(normalized)
     }
 
+    internal fun shouldAttachBearerToken(encodedPath: String): Boolean {
+        val normalized = encodedPath.trimEnd('/').ifEmpty { "/" }
+        return normalized != "/" &&
+            normalized != "/v1/health" &&
+            normalized != "/v1/owner/bootstrap" &&
+            normalized != "/v1/owner/login"
+    }
+
+    internal fun createLoggingInterceptor(
+        level: HttpLoggingInterceptor.Level = HttpLoggingInterceptor.Level.BASIC
+    ): HttpLoggingInterceptor = HttpLoggingInterceptor(
+        httpLogger ?: HttpLoggingInterceptor.Logger.DEFAULT
+    ).apply {
+        this.level = level
+        redactHeader("Authorization")
+        redactHeader("Cookie")
+    }
+
     private fun createApi(normalizedBaseUrl: String, timeoutSeconds: Int): AciBackendApi {
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BASIC
-        }
-        val client = OkHttpClient.Builder()
+        val logging = createLoggingInterceptor()
+
+        val clientBuilder = OkHttpClient.Builder()
             .connectTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
             .readTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
             .writeTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val attachToken = shouldAttachBearerToken(original.url.encodedPath)
+                val token = if (attachToken) sessionStore?.getCachedValidToken() else null
+                val request = if (attachToken && !token.isNullOrBlank()) {
+                    original.newBuilder()
+                        .header("Authorization", "Bearer $token")
+                        .build()
+                } else {
+                    original
+                }
+                val networkResponse = chain.proceed(request)
+                if (networkResponse.request.url.isHttps) {
+                    networkResponse.headers.getDate("Date")?.let { serverDate ->
+                        sessionStore?.updateServerTimeMillis(serverDate.time)
+                    }
+                }
+                networkResponse
+            }
             .addInterceptor(logging)
-            .build()
+
+        clientBuilderCustomizer?.invoke(clientBuilder)
+        val client = clientBuilder.build()
 
         return Retrofit.Builder()
             .baseUrl(normalizedBaseUrl)
@@ -55,8 +123,105 @@ class BackendGateway {
             .create(AciBackendApi::class.java)
     }
 
+    internal fun parseBackendApiException(response: Response<*>): BackendApiException {
+        val httpCode = response.code()
+        val retryAfterSeconds = response.headers()["Retry-After"]?.trim()?.toLongOrNull()
+        val rawError = runCatching { response.errorBody()?.string() }.getOrNull()
+        val parsed = if (!rawError.isNullOrBlank()) {
+            runCatching { errorAdapter.fromJson(rawError) }.getOrNull()
+        } else {
+            null
+        }
+        val code = parsed?.code?.trim()?.ifEmpty { null }
+            ?: parsed?.error?.trim()?.ifEmpty { null }
+        val backendMessage = parsed?.message?.trim()?.ifEmpty { null }
+        val displayMessage = formatBackendErrorMessage(
+            httpCode = httpCode,
+            code = code,
+            backendMessage = backendMessage,
+            retryAfterSeconds = retryAfterSeconds
+        )
+        return BackendApiException(
+            httpCode = httpCode,
+            code = code,
+            backendMessage = backendMessage,
+            retryAfterSeconds = retryAfterSeconds,
+            displayMessage = displayMessage
+        )
+    }
+
+    private fun formatBackendErrorMessage(
+        httpCode: Int,
+        code: String?,
+        backendMessage: String?,
+        retryAfterSeconds: Long?
+    ): String {
+        return when (code) {
+            "INVALID_REQUEST" -> backendMessage ?: "Invalid request payload sent to Worker."
+            "INVALID_EMAIL" -> backendMessage ?: "Please provide a valid email address."
+            "WEAK_PASSWORD" -> backendMessage ?: "Password must be at least 12 characters."
+            "INVALID_CREDENTIALS" -> backendMessage ?: "Invalid email or password."
+            "UNAUTHORIZED" -> "Session expired or invalid. Please sign in again."
+            "FORBIDDEN" -> backendMessage ?: "Invalid bootstrap secret."
+            "OWNER_ALREADY_EXISTS" -> "Owner account is already initialized. Switch to Sign In."
+            "RATE_LIMITED" -> if (retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                "Too many failed attempts. Try again in ${retryAfterSeconds}s."
+            } else {
+                backendMessage ?: "Too many failed attempts. Please wait and try again."
+            }
+            "BOOTSTRAP_NOT_CONFIGURED" -> backendMessage
+                ?: "Owner bootstrap is unavailable because ACI_BOOTSTRAP_SECRET is not configured on the Worker."
+            "D1_NOT_CONFIGURED" -> backendMessage
+                ?: "Cloudflare D1 database binding (DB) is not configured on the Worker."
+            "INTERNAL_ERROR" -> backendMessage ?: "Worker encountered an internal error. Please try again."
+            else -> backendMessage ?: "HTTP $httpCode: ${responseFallbackMessage(httpCode)}"
+        }
+    }
+
+    private fun responseFallbackMessage(httpCode: Int): String = when (httpCode) {
+        401 -> "Authentication required"
+        403 -> "Forbidden"
+        409 -> "Conflict"
+        429 -> "Rate limited"
+        503 -> "Service unavailable"
+        else -> "Request failed"
+    }
+
+    private fun extractSentBearerToken(response: Response<*>): String? {
+        val raw = response.raw()
+        val authHeader = raw.request.header("Authorization")
+            ?: raw.priorResponse?.request?.header("Authorization")
+            ?: return null
+        if (!authHeader.startsWith("Bearer ", ignoreCase = true)) return null
+        return authHeader.substring(7).trim().takeIf { it.isNotEmpty() }
+    }
+
+    private suspend fun handleProtectedFailure(response: Response<*>): BackendApiException {
+        val parsed = parseBackendApiException(response)
+        if (response.code() == 401) {
+            val sentToken = extractSentBearerToken(response)
+            val cleared = if (sentToken != null && sessionStore != null) {
+                sessionStore.clearSessionIfMatches(sentToken)
+            } else {
+                false
+            }
+            val notice = "Session expired or revoked. Please sign in again."
+            if (cleared) {
+                _sessionInvalidatedEvents.tryEmit(notice)
+            }
+            return BackendApiException(
+                httpCode = 401,
+                code = parsed.code ?: "UNAUTHORIZED",
+                backendMessage = parsed.backendMessage,
+                retryAfterSeconds = parsed.retryAfterSeconds,
+                displayMessage = notice
+            )
+        }
+        return parsed
+    }
+
     suspend fun probeHealth(rawUrl: String, timeoutSeconds: Int): BackendConnectionState =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val validation = validateWorkerUrl(rawUrl)
             if (validation.isFailure) {
                 return@withContext if (rawUrl.isBlank()) {
@@ -73,10 +238,10 @@ class BackendGateway {
             }
 
             val normalizedUrl = validation.getOrThrow()
-            val startMs = SystemClock.elapsedRealtime()
+            val startNs = System.nanoTime()
             try {
                 val response = createApi(normalizedUrl, timeoutSeconds).getHealth()
-                val latency = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+                val latency = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 if (response.isSuccessful) {
                     val body = response.body()
                     BackendConnectionState.Connected(
@@ -88,11 +253,12 @@ class BackendGateway {
                         checkedAtMillis = System.currentTimeMillis()
                     )
                 } else {
+                    val err = parseBackendApiException(response)
                     BackendConnectionState.Error(
                         endpointUrl = normalizedUrl.trimEnd('/'),
                         httpCode = response.code(),
                         summary = "Worker returned HTTP ${response.code()}",
-                        detail = response.message().ifBlank { "Endpoint did not accept /v1/health probe." },
+                        detail = err.message ?: response.message().ifBlank { "Endpoint did not accept /v1/health probe." },
                         retryable = response.code() >= 500 || response.code() == 429
                     )
                 }
@@ -115,12 +281,15 @@ class BackendGateway {
             }
         }
 
-    suspend fun sendChatTurn(
+    suspend fun bootstrapOwner(
         rawUrl: String,
         timeoutSeconds: Int,
-        prompt: String,
-        attachedFileNames: List<String>
-    ): Result<ChatTurnResponse> = withContext(Dispatchers.IO) {
+        email: String,
+        displayName: String?,
+        password: String,
+        bootstrapSecret: String,
+        deviceLabel: String? = null
+    ): Result<OwnerSessionRecord> = withContext(ioDispatcher) {
         val validation = validateWorkerUrl(rawUrl)
         if (validation.isFailure) {
             return@withContext Result.failure(
@@ -128,16 +297,219 @@ class BackendGateway {
             )
         }
         try {
+            val response = createApi(validation.getOrThrow(), timeoutSeconds).bootstrapOwner(
+                OwnerBootstrapRequest(
+                    email = email.trim(),
+                    password = password,
+                    bootstrapSecret = bootstrapSecret,
+                    displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
+                    deviceLabel = deviceLabel?.trim()?.takeIf { it.isNotEmpty() }
+                )
+            )
+            val body = response.body()
+            if (response.isSuccessful && body != null && body.sessionToken.isNotBlank()) {
+                val record = OwnerSessionRecord(
+                    sessionToken = body.sessionToken,
+                    expiresAtMillis = body.expiresAt,
+                    owner = OwnerProfile(
+                        id = body.owner.id,
+                        email = body.owner.email,
+                        displayName = body.owner.displayName
+                    )
+                )
+                ensureActive()
+                sessionStore?.saveSession(record)
+                Result.success(record)
+            } else {
+                Result.failure(parseBackendApiException(response))
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (expiryEx: SessionExpiryException) {
+            Result.failure(
+                BackendApiException(
+                    httpCode = 401,
+                    code = "SESSION_EXPIRY_UNVERIFIED",
+                    backendMessage = null,
+                    displayMessage = expiryEx.message
+                        ?: "Unable to verify session expiry against device clock."
+                )
+            )
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    suspend fun loginOwner(
+        rawUrl: String,
+        timeoutSeconds: Int,
+        email: String,
+        password: String,
+        deviceLabel: String? = null
+    ): Result<OwnerSessionRecord> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) {
+            return@withContext Result.failure(
+                validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+            )
+        }
+        try {
+            val response = createApi(validation.getOrThrow(), timeoutSeconds).loginOwner(
+                OwnerLoginRequest(
+                    email = email.trim(),
+                    password = password,
+                    deviceLabel = deviceLabel?.trim()?.takeIf { it.isNotEmpty() }
+                )
+            )
+            val body = response.body()
+            if (response.isSuccessful && body != null && body.sessionToken.isNotBlank()) {
+                val record = OwnerSessionRecord(
+                    sessionToken = body.sessionToken,
+                    expiresAtMillis = body.expiresAt,
+                    owner = OwnerProfile(
+                        id = body.owner.id,
+                        email = body.owner.email,
+                        displayName = body.owner.displayName
+                    )
+                )
+                ensureActive()
+                sessionStore?.saveSession(record)
+                Result.success(record)
+            } else {
+                Result.failure(parseBackendApiException(response))
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (expiryEx: SessionExpiryException) {
+            Result.failure(
+                BackendApiException(
+                    httpCode = 401,
+                    code = "SESSION_EXPIRY_UNVERIFIED",
+                    backendMessage = null,
+                    displayMessage = expiryEx.message
+                        ?: "Unable to verify session expiry against device clock."
+                )
+            )
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    suspend fun verifyOwnerSession(
+        rawUrl: String,
+        timeoutSeconds: Int
+    ): Result<OwnerSessionStatusResponse> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) {
+            return@withContext Result.failure(
+                validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+            )
+        }
+        val normalizedUrl = validation.getOrThrow()
+        sessionStore?.hydrateCacheIfNeeded()
+        if (sessionStore != null && sessionStore.getCachedValidToken().isNullOrBlank()) {
+            if (!sessionStore.hasUnverifiedStoredSession()) {
+                return@withContext Result.failure(
+                    BackendApiException(
+                        httpCode = 401,
+                        code = "UNAUTHORIZED",
+                        backendMessage = null,
+                        displayMessage = "No active owner session. Please sign in."
+                    )
+                )
+            }
+            // Cold-start stored session could not be verified locally without server time.
+            // Query public /v1/health (no Bearer token) to sync HTTPS Date safely before authorizing.
+            try {
+                createApi(normalizedUrl, timeoutSeconds).getHealth()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (ex: Exception) {
+                return@withContext Result.failure(ex)
+            }
+            sessionStore.hydrateCacheIfNeeded()
+            if (sessionStore.getCachedValidToken().isNullOrBlank()) {
+                val isUnverifiedExpiry = !sessionStore.hasTrustedServerTime()
+                return@withContext Result.failure(
+                    BackendApiException(
+                        httpCode = 401,
+                        code = if (isUnverifiedExpiry) "SESSION_EXPIRY_UNVERIFIED" else "UNAUTHORIZED",
+                        backendMessage = null,
+                        displayMessage = if (isUnverifiedExpiry) {
+                            "Unable to verify session expiry against server clock."
+                        } else {
+                            "Session expired. Please sign in again."
+                        }
+                    )
+                )
+            }
+        }
+        try {
+            val response = createApi(normalizedUrl, timeoutSeconds).getOwnerSession()
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                Result.success(body)
+            } else {
+                Result.failure(handleProtectedFailure(response))
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    suspend fun logoutOwner(
+        rawUrl: String,
+        timeoutSeconds: Int
+    ): Result<OwnerLogoutResponse> = withContext(ioDispatcher) {
+        sessionStore?.hydrateCacheIfNeeded()
+        val hadToken = sessionStore?.getCachedValidToken().isNullOrBlank().not()
+        val validation = validateWorkerUrl(rawUrl)
+
+        return@withContext try {
+            if (validation.isSuccess && (hadToken || sessionStore == null)) {
+                val response = createApi(validation.getOrThrow(), timeoutSeconds).logoutOwner()
+                val body = response.body()
+                if (response.isSuccessful && body != null) {
+                    Result.success(body)
+                } else {
+                    Result.failure(parseBackendApiException(response))
+                }
+            } else {
+                Result.success(OwnerLogoutResponse(revoked = true))
+            }
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        } finally {
+            sessionStore?.clearSession()
+        }
+    }
+
+    suspend fun sendChatTurn(
+        rawUrl: String,
+        timeoutSeconds: Int,
+        prompt: String,
+        attachedFileNames: List<String>
+    ): Result<ChatTurnResponse> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) {
+            return@withContext Result.failure(
+                validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+            )
+        }
+        sessionStore?.hydrateCacheIfNeeded()
+        try {
             val response = createApi(validation.getOrThrow(), timeoutSeconds)
                 .postChatTurn(ChatTurnRequest(prompt = prompt, attachedFileNames = attachedFileNames))
             val body = response.body()
             if (response.isSuccessful && body != null) {
                 Result.success(body)
             } else {
-                Result.failure(
-                    IllegalStateException("HTTP ${response.code()}: ${response.message().ifBlank { "Request failed" }}")
-                )
+                Result.failure(handleProtectedFailure(response))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ex: Exception) {
             Result.failure(ex)
         }
@@ -146,13 +518,14 @@ class BackendGateway {
     suspend fun fetchCreations(
         rawUrl: String,
         timeoutSeconds: Int
-    ): Result<List<CreationArtifact>> = withContext(Dispatchers.IO) {
+    ): Result<List<CreationArtifact>> = withContext(ioDispatcher) {
         val validation = validateWorkerUrl(rawUrl)
         if (validation.isFailure) {
             return@withContext Result.failure(
                 validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
             )
         }
+        sessionStore?.hydrateCacheIfNeeded()
         try {
             val response = createApi(validation.getOrThrow(), timeoutSeconds).getCreations()
             val body = response.body()
@@ -175,8 +548,10 @@ class BackendGateway {
                 }
                 Result.success(mapped)
             } else {
-                Result.failure(IllegalStateException("HTTP ${response.code()}: ${response.message()}"))
+                Result.failure(handleProtectedFailure(response))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ex: Exception) {
             Result.failure(ex)
         }
@@ -185,21 +560,24 @@ class BackendGateway {
     suspend fun fetchMemorySummary(
         rawUrl: String,
         timeoutSeconds: Int
-    ): Result<MemoryCountsResponse> = withContext(Dispatchers.IO) {
+    ): Result<MemoryCountsResponse> = withContext(ioDispatcher) {
         val validation = validateWorkerUrl(rawUrl)
         if (validation.isFailure) {
             return@withContext Result.failure(
                 validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
             )
         }
+        sessionStore?.hydrateCacheIfNeeded()
         try {
             val response = createApi(validation.getOrThrow(), timeoutSeconds).getMemorySummary()
             val body = response.body()
             if (response.isSuccessful && body != null) {
                 Result.success(body)
             } else {
-                Result.failure(IllegalStateException("HTTP ${response.code()}: ${response.message()}"))
+                Result.failure(handleProtectedFailure(response))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ex: Exception) {
             Result.failure(ex)
         }
@@ -209,21 +587,24 @@ class BackendGateway {
         rawUrl: String,
         timeoutSeconds: Int,
         slotIndex: Int
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<String> = withContext(ioDispatcher) {
         val validation = validateWorkerUrl(rawUrl)
         if (validation.isFailure) {
             return@withContext Result.failure(
                 validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
             )
         }
+        sessionStore?.hydrateCacheIfNeeded()
         try {
             val response = createApi(validation.getOrThrow(), timeoutSeconds).startDriveOAuth(slotIndex)
             val body = response.body()
             if (response.isSuccessful && body != null && body.authorizationUrl.startsWith("https://")) {
                 Result.success(body.authorizationUrl)
             } else {
-                Result.failure(IllegalStateException("HTTP ${response.code()}: OAuth broker endpoint unavailable"))
+                Result.failure(handleProtectedFailure(response))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ex: Exception) {
             Result.failure(ex)
         }

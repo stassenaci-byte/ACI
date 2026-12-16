@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.map
 
 private val Context.aciDataStore: DataStore<Preferences> by preferencesDataStore(name = "aci_settings")
 
-class SettingsRepository(private val context: Context) {
+class SettingsRepository(private val dataStore: DataStore<Preferences>) {
+
+    constructor(context: Context) : this(context.applicationContext.aciDataStore)
 
     private object Keys {
         val WORKER_BASE_URL = stringPreferencesKey("worker_base_url")
@@ -23,7 +25,7 @@ class SettingsRepository(private val context: Context) {
         val DIAGNOSTIC_LOGS_ENABLED = booleanPreferencesKey("diagnostic_logs_enabled")
     }
 
-    val settingsFlow: Flow<AciSettings> = context.aciDataStore.data.map { prefs ->
+    val settingsFlow: Flow<AciSettings> = dataStore.data.map { prefs ->
         AciSettings(
             workerBaseUrl = prefs[Keys.WORKER_BASE_URL].orEmpty(),
             timeoutSeconds = prefs[Keys.TIMEOUT_SECONDS] ?: 15,
@@ -33,25 +35,25 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun updateWorkerBaseUrl(url: String) {
-        context.aciDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.WORKER_BASE_URL] = url.trim()
         }
     }
 
     suspend fun updateTimeoutSeconds(seconds: Int) {
-        context.aciDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.TIMEOUT_SECONDS] = seconds.coerceIn(5, 60)
         }
     }
 
     suspend fun updateAutoProbeOnLaunch(enabled: Boolean) {
-        context.aciDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.AUTO_PROBE_ON_LAUNCH] = enabled
         }
     }
 
     suspend fun updateDiagnosticLogsEnabled(enabled: Boolean) {
-        context.aciDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] = enabled
         }
     }

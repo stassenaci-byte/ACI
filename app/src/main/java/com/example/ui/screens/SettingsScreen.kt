@@ -16,12 +16,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,6 +36,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,11 +58,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.model.AciSettings
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.BackgroundTask
 import com.example.core.model.DeviceNetworkStatus
+import com.example.core.model.OwnerAuthState
 import com.example.core.model.TaskStatus
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
@@ -73,15 +87,26 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class OwnerAuthFormMode {
+    SignIn,
+    FirstTimeSetup
+}
+
 @Composable
 fun SettingsScreen(
     settings: AciSettings,
     connectionState: BackendConnectionState,
+    ownerAuthState: OwnerAuthState = OwnerAuthState.SignedOut,
     networkStatus: DeviceNetworkStatus,
     backgroundTasks: List<BackgroundTask>,
     stagedFileCount: Int,
     onSaveWorkerUrl: (String) -> Unit,
     onTestConnection: (String) -> Unit,
+    onLoginOwner: (email: String, password: String, deviceLabel: String?) -> Unit = { _, _, _ -> },
+    onBootstrapOwner: (email: String, displayName: String, password: String, bootstrapSecret: String) -> Unit = { _, _, _, _ -> },
+    onVerifyOwnerSession: () -> Unit = {},
+    onLogoutOwner: () -> Unit = {},
+    onClearAuthError: () -> Unit = {},
     onUpdateTimeout: (Int) -> Unit,
     onToggleAutoProbe: (Boolean) -> Unit,
     onToggleDiagnosticLogs: (Boolean) -> Unit,
@@ -130,7 +155,7 @@ fun SettingsScreen(
                         value = urlInput,
                         onValueChange = { urlInput = it },
                         label = { Text("Worker HTTPS Base URL") },
-                        placeholder = { Text("https://aci-core.your-subdomain.workers.dev") },
+                        placeholder = { Text("https://aci.stassenaci.workers.dev") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = CharcoalSurface,
@@ -193,6 +218,18 @@ fun SettingsScreen(
                         onRetryProbe = { onTestConnection(urlInput) }
                     )
                 }
+            }
+
+            item(key = "settings_owner_auth") {
+                OwnerAuthenticationCard(
+                    ownerAuthState = ownerAuthState,
+                    workerUrlConfigured = settings.workerBaseUrl.isNotBlank(),
+                    onLoginOwner = onLoginOwner,
+                    onBootstrapOwner = onBootstrapOwner,
+                    onVerifyOwnerSession = onVerifyOwnerSession,
+                    onLogoutOwner = onLogoutOwner,
+                    onClearAuthError = onClearAuthError
+                )
             }
 
             item(key = "settings_controls") {
@@ -319,7 +356,7 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "• No LLM API keys or Google Drive OAuth secrets are bundled in this APK.\n• Only HTTPS endpoints are accepted for Cloudflare Worker routing.\n• Local Room staging stores only Android SAF document URIs and metadata ($stagedFileCount file(s)).",
+                        text = "• No passwords, bootstrap secrets, or OAuth client secrets are stored in this APK.\n• Session tokens are encrypted with Android Keystore AES-256-GCM and excluded from device backups.\n• Only HTTPS endpoints are accepted for Cloudflare Worker routing.\n• Local Room staging stores only Android SAF document URIs and metadata ($stagedFileCount file(s)).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -380,6 +417,610 @@ fun SettingsScreen(
                 } else {
                     items(backgroundTasks, key = { it.id }) { task ->
                         TaskLogRow(task = task)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OwnerAuthenticationCard(
+    ownerAuthState: OwnerAuthState,
+    workerUrlConfigured: Boolean,
+    onLoginOwner: (email: String, password: String, deviceLabel: String?) -> Unit,
+    onBootstrapOwner: (email: String, displayName: String, password: String, bootstrapSecret: String) -> Unit,
+    onVerifyOwnerSession: () -> Unit,
+    onLogoutOwner: () -> Unit,
+    onClearAuthError: () -> Unit
+) {
+    var mode by rememberSaveable { mutableStateOf(OwnerAuthFormMode.SignIn) }
+    var loginEmail by rememberSaveable { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
+    var loginPasswordVisible by remember { mutableStateOf(false) }
+    var deviceLabel by rememberSaveable { mutableStateOf("") }
+
+    var setupEmail by rememberSaveable { mutableStateOf("") }
+    var setupDisplayName by rememberSaveable { mutableStateOf("") }
+    var setupPassword by remember { mutableStateOf("") }
+    var setupPasswordVisible by remember { mutableStateOf(false) }
+    var bootstrapSecret by remember { mutableStateOf("") }
+    var bootstrapSecretVisible by remember { mutableStateOf(false) }
+
+    var awaitingBootstrapResult by remember { mutableStateOf(false) }
+    var sawBootstrapAuthenticating by remember { mutableStateOf(false) }
+    var initialBootstrapStateAtSubmit by remember { mutableStateOf<OwnerAuthState?>(null) }
+
+    var awaitingLoginResult by remember { mutableStateOf(false) }
+    var sawLoginAuthenticating by remember { mutableStateOf(false) }
+    var initialLoginStateAtSubmit by remember { mutableStateOf<OwnerAuthState?>(null) }
+
+    fun clearBootstrapSecrets() {
+        bootstrapSecret = ""
+        bootstrapSecretVisible = false
+        setupPassword = ""
+        setupPasswordVisible = false
+        awaitingBootstrapResult = false
+        sawBootstrapAuthenticating = false
+        initialBootstrapStateAtSubmit = null
+    }
+
+    fun clearLoginSecrets() {
+        loginPassword = ""
+        loginPasswordVisible = false
+        awaitingLoginResult = false
+        sawLoginAuthenticating = false
+        initialLoginStateAtSubmit = null
+    }
+
+    fun clearAllSensitiveInputs() {
+        clearBootstrapSecrets()
+        clearLoginSecrets()
+    }
+
+    val isAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
+
+    LaunchedEffect(ownerAuthState, awaitingBootstrapResult) {
+        if (awaitingBootstrapResult) {
+            when (ownerAuthState) {
+                is OwnerAuthState.Authenticating -> {
+                    sawBootstrapAuthenticating = true
+                }
+                is OwnerAuthState.Authenticated -> {
+                    clearBootstrapSecrets()
+                }
+                is OwnerAuthState.Error,
+                is OwnerAuthState.SignedOut -> {
+                    if (sawBootstrapAuthenticating || ownerAuthState !== initialBootstrapStateAtSubmit) {
+                        clearBootstrapSecrets()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(ownerAuthState, awaitingLoginResult) {
+        if (awaitingLoginResult) {
+            when (ownerAuthState) {
+                is OwnerAuthState.Authenticating -> {
+                    sawLoginAuthenticating = true
+                }
+                is OwnerAuthState.Authenticated -> {
+                    clearLoginSecrets()
+                }
+                is OwnerAuthState.Error,
+                is OwnerAuthState.SignedOut -> {
+                    if (sawLoginAuthenticating || ownerAuthState !== initialLoginStateAtSubmit) {
+                        clearLoginSecrets()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(ownerAuthState) {
+        if (ownerAuthState is OwnerAuthState.Authenticated) {
+            clearAllSensitiveInputs()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            clearAllSensitiveInputs()
+        }
+    }
+
+    val textFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = CharcoalSurface,
+        unfocusedContainerColor = CharcoalSurface,
+        focusedBorderColor = AciBluePrimary,
+        unfocusedBorderColor = CharcoalHairline,
+        focusedTextColor = MaterialTheme.colorScheme.onBackground,
+        unfocusedTextColor = MaterialTheme.colorScheme.onBackground
+    )
+
+    val (pillLabel, dotColor, pillBg, pillFg) = when (ownerAuthState) {
+        is OwnerAuthState.Authenticated -> listOf("SIGNED IN", StatusVerified, StatusVerifiedContainer, StatusVerified)
+        is OwnerAuthState.Authenticating -> listOf("CONNECTING", AciBluePrimary, AciBlueContainer, AciBlueBright)
+        is OwnerAuthState.Error -> listOf("AUTH ERROR", StatusError, StatusErrorContainer, StatusError)
+        is OwnerAuthState.SignedOut -> listOf("SIGNED OUT", StatusIdle, StatusIdleContainer, MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    AciCard(
+        elevated = true,
+        modifier = Modifier.testTag("settings_owner_auth_card")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Owner Authentication",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Single-owner session secured with Android Keystore AES-GCM.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            StatusPill(
+                label = pillLabel as String,
+                dotColor = dotColor as androidx.compose.ui.graphics.Color,
+                containerColor = pillBg as androidx.compose.ui.graphics.Color,
+                contentColor = pillFg as androidx.compose.ui.graphics.Color
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (ownerAuthState is OwnerAuthState.Authenticated) {
+            val expiryText = remember(ownerAuthState.expiresAtMillis) {
+                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    .format(Date(ownerAuthState.expiresAtMillis))
+            }
+
+            Surface(
+                color = CharcoalSurface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, CharcoalHairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = ownerAuthState.owner.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.testTag("auth_owner_display_name")
+                    )
+                    Text(
+                        text = ownerAuthState.owner.email,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AciBlueBright,
+                        modifier = Modifier.testTag("auth_owner_email")
+                    )
+                    Text(
+                        text = "Session expires: $expiryText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("auth_session_expiry")
+                    )
+                    if (!ownerAuthState.sessionId.isNullOrBlank()) {
+                        Text(
+                            text = "Verified session ID: ${ownerAuthState.sessionId}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusVerified,
+                            modifier = Modifier.testTag("auth_session_id")
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onVerifyOwnerSession,
+                    enabled = workerUrlConfigured,
+                    border = BorderStroke(1.dp, CharcoalHairline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("auth_verify_session_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VerifiedUser,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Verify Session")
+                }
+
+                Button(
+                    onClick = onLogoutOwner,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StatusErrorContainer,
+                        contentColor = StatusError
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("auth_logout_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Sign Out")
+                }
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilterChip(
+                    selected = mode == OwnerAuthFormMode.SignIn,
+                    onClick = {
+                        if (mode != OwnerAuthFormMode.SignIn) {
+                            clearAllSensitiveInputs()
+                            mode = OwnerAuthFormMode.SignIn
+                        }
+                        onClearAuthError()
+                    },
+                    label = { Text("Sign In") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AciBlueContainer,
+                        selectedLabelColor = AciBlueBright,
+                        containerColor = CharcoalSurface,
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (mode == OwnerAuthFormMode.SignIn) AciBluePrimary.copy(alpha = 0.6f) else CharcoalHairline
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("auth_mode_login")
+                )
+
+                FilterChip(
+                    selected = mode == OwnerAuthFormMode.FirstTimeSetup,
+                    onClick = {
+                        if (mode != OwnerAuthFormMode.FirstTimeSetup) {
+                            clearAllSensitiveInputs()
+                            mode = OwnerAuthFormMode.FirstTimeSetup
+                        }
+                        onClearAuthError()
+                    },
+                    label = { Text("First-Time Setup") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AciBlueContainer,
+                        selectedLabelColor = AciBlueBright,
+                        containerColor = CharcoalSurface,
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (mode == OwnerAuthFormMode.FirstTimeSetup) AciBluePrimary.copy(alpha = 0.6f) else CharcoalHairline
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("auth_mode_bootstrap")
+                )
+            }
+
+            if (ownerAuthState is OwnerAuthState.Error) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = StatusErrorContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = ownerAuthState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusError
+                        )
+                        if (ownerAuthState.code == "OWNER_ALREADY_EXISTS") {
+                            TextButton(
+                                onClick = {
+                                    if (setupEmail.isNotBlank() && loginEmail.isBlank()) {
+                                        loginEmail = setupEmail.trim()
+                                    }
+                                    clearAllSensitiveInputs()
+                                    mode = OwnerAuthFormMode.SignIn
+                                    onClearAuthError()
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("auth_switch_to_login_button")
+                            ) {
+                                Text("Switch to Sign In", color = AciBlueBright)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (mode == OwnerAuthFormMode.SignIn) {
+                OutlinedTextField(
+                    value = loginEmail,
+                    onValueChange = { loginEmail = it },
+                    label = { Text("Owner Email") },
+                    placeholder = { Text("owner@example.com") },
+                    singleLine = true,
+                    enabled = !isAuthenticating,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next
+                    ),
+                    colors = textFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_login_email_input")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = loginPassword,
+                    onValueChange = { loginPassword = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    enabled = !isAuthenticating,
+                    visualTransformation = if (loginPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Next
+                    ),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { loginPasswordVisible = !loginPasswordVisible },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (loginPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (loginPasswordVisible) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    colors = textFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_login_password_input")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = deviceLabel,
+                    onValueChange = { deviceLabel = it },
+                    label = { Text("Device Label (optional)") },
+                    placeholder = { Text("Pixel 9 Pro") },
+                    singleLine = true,
+                    enabled = !isAuthenticating,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    colors = textFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_login_device_input")
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        initialLoginStateAtSubmit = ownerAuthState
+                        sawLoginAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
+                        awaitingLoginResult = true
+                        onLoginOwner(
+                            loginEmail,
+                            loginPassword,
+                            deviceLabel.trim().takeIf { it.isNotEmpty() }
+                        )
+                    },
+                    enabled = !isAuthenticating && workerUrlConfigured && loginEmail.isNotBlank() && loginPassword.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AciBluePrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("auth_login_submit_button")
+                ) {
+                    if (isAuthenticating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Signing In...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Sign In")
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = setupEmail,
+                    onValueChange = { setupEmail = it },
+                    label = { Text("Owner Email") },
+                    placeholder = { Text("owner@example.com") },
+                    singleLine = true,
+                    enabled = !isAuthenticating,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next
+                    ),
+                    colors = textFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_bootstrap_email_input")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = setupDisplayName,
+                    onValueChange = { setupDisplayName = it },
+                    label = { Text("Display Name") },
+                    placeholder = { Text("ACI Owner") },
+                    singleLine = true,
+                    enabled = !isAuthenticating,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    colors = textFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_bootstrap_display_name_input")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = setupPassword,
+                    onValueChange = { setupPassword = it },
+                    label = { Text("Password (min 12 chars)") },
+                    singleLine = true,
+                    enabled = !isAuthenticating,
+                    visualTransformation = if (setupPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Next
+                    ),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { setupPasswordVisible = !setupPasswordVisible },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (setupPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (setupPasswordVisible) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    colors = textFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_bootstrap_password_input")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = bootstrapSecret,
+                    onValueChange = { bootstrapSecret = it },
+                    label = { Text("Worker Bootstrap Secret") },
+                    supportingText = {
+                        Text(
+                            text = "Held in memory only during setup and cleared immediately after submission.",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    singleLine = true,
+                    enabled = !isAuthenticating,
+                    visualTransformation = if (bootstrapSecretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { bootstrapSecretVisible = !bootstrapSecretVisible },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (bootstrapSecretVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (bootstrapSecretVisible) "Hide bootstrap secret" else "Show bootstrap secret"
+                            )
+                        }
+                    },
+                    colors = textFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_bootstrap_secret_input")
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        initialBootstrapStateAtSubmit = ownerAuthState
+                        sawBootstrapAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
+                        awaitingBootstrapResult = true
+                        onBootstrapOwner(
+                            setupEmail,
+                            setupDisplayName,
+                            setupPassword,
+                            bootstrapSecret
+                        )
+                    },
+                    enabled = !isAuthenticating &&
+                        workerUrlConfigured &&
+                        setupEmail.isNotBlank() &&
+                        setupPassword.length >= 12 &&
+                        bootstrapSecret.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AciBluePrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("auth_bootstrap_submit_button")
+                ) {
+                    if (isAuthenticating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Creating Owner...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Create Owner")
                     }
                 }
             }

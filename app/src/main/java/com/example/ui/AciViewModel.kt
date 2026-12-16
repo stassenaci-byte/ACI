@@ -1,22 +1,26 @@
 package com.example.ui
 
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.core.di.AciAppContainer
+import com.example.core.di.AciDependencies
 import com.example.core.model.AciSettings
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.BackgroundTask
+import com.example.core.model.ConversationTurn
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.DriveAccountSlot
 import com.example.core.model.DriveSlotStatus
+import com.example.core.model.OwnerAuthState
 import com.example.core.model.StagedFile
-import com.example.core.model.ConversationTurn
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
+import com.example.core.network.BackendApiException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface CreationsUiState {
     data object NotConfigured : CreationsUiState
@@ -44,16 +49,16 @@ data class MemoryTelemetryState(
 )
 
 class AciViewModel(
-    private val container: AciAppContainer
+    private val container: AciDependencies
 ) : ViewModel() {
 
     private val settingsRepo = container.settingsRepository
-    private val fileRepo = container.localFileRepository
     private val gateway = container.backendGateway
+    private val sessionStore = container.ownerSessionStore
     private val taskTracker = container.taskTracker
 
     val deviceNetworkStatus: StateFlow<DeviceNetworkStatus> =
-        container.networkMonitor.observeStatus()
+        container.networkStatusFlow
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000),
@@ -68,7 +73,7 @@ class AciViewModel(
         )
 
     val stagedFiles: StateFlow<List<StagedFile>> =
-        fileRepo.stagedFilesFlow.stateIn(
+        container.stagedFilesFlow.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList()
@@ -79,6 +84,9 @@ class AciViewModel(
     private val _connectionState =
         MutableStateFlow<BackendConnectionState>(BackendConnectionState.NotConfigured)
     val connectionState: StateFlow<BackendConnectionState> = _connectionState.asStateFlow()
+
+    private val _ownerAuthState = MutableStateFlow<OwnerAuthState>(OwnerAuthState.SignedOut)
+    val ownerAuthState: StateFlow<OwnerAuthState> = _ownerAuthState.asStateFlow()
 
     private val _conversationTurns = MutableStateFlow<List<ConversationTurn>>(emptyList())
     val conversationTurns: StateFlow<List<ConversationTurn>> = _conversationTurns.asStateFlow()
@@ -111,14 +119,370 @@ class AciViewModel(
     private val _uiNotice = MutableStateFlow<String?>(null)
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
 
+    private val authGeneration = AtomicLong(0L)
+
     init {
         viewModelScope.launch {
+            gateway.sessionInvalidatedEvents.collect { notice ->
+                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                    authGeneration.incrementAndGet()
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                    _uiNotice.value = notice
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            val startupGeneration = authGeneration.get()
+            val restored = sessionStore.hydrateCacheIfNeeded()
+            if (authGeneration.get() == startupGeneration &&
+                _ownerAuthState.value !is OwnerAuthState.Authenticating
+            ) {
+                if (restored != null) {
+                    _ownerAuthState.value = OwnerAuthState.Authenticated(
+                        owner = restored.owner,
+                        expiresAtMillis = restored.expiresAtMillis
+                    )
+                } else {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+            }
+
             val initial = settingsRepo.settingsFlow.first()
-            if (initial.workerBaseUrl.isNotBlank() && initial.autoProbeOnLaunch) {
-                probeBackendHealth()
-            } else if (initial.workerBaseUrl.isNotBlank()) {
-                _connectionState.value = BackendConnectionState.SavedUnverified(initial.workerBaseUrl)
-                _creationsState.value = CreationsUiState.ReadyToSync
+            if (initial.workerBaseUrl.isNotBlank()) {
+                if (initial.autoProbeOnLaunch) {
+                    probeBackendHealth(overrideUrl = initial.workerBaseUrl)
+                } else {
+                    _connectionState.value = BackendConnectionState.SavedUnverified(initial.workerBaseUrl)
+                    _creationsState.value = CreationsUiState.ReadyToSync
+                }
+                if (restored != null && authGeneration.get() == startupGeneration) {
+                    verifyRestoredSessionInternal(
+                        currentSettings = initial,
+                        silentIfOffline = true,
+                        expectedGeneration = startupGeneration
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun effectiveSettings(): AciSettings {
+        val current = settings.value
+        return if (current.workerBaseUrl.isNotBlank()) current else settingsRepo.settingsFlow.first()
+    }
+
+    private fun defaultDeviceLabel(): String? {
+        val model = Build.MODEL?.trim().orEmpty()
+        return model.takeIf { it.isNotEmpty() }?.take(80)
+    }
+
+    fun clearAuthError() {
+        if (_ownerAuthState.value is OwnerAuthState.Error) {
+            _ownerAuthState.value = OwnerAuthState.SignedOut
+        }
+    }
+
+    fun bootstrapOwner(
+        email: String,
+        displayName: String,
+        password: String,
+        bootstrapSecret: String,
+        deviceLabel: String? = null
+    ) {
+        if (_ownerAuthState.value is OwnerAuthState.Authenticating) return
+
+        val opGeneration = authGeneration.incrementAndGet()
+        _ownerAuthState.value = OwnerAuthState.Authenticating
+
+        viewModelScope.launch {
+            try {
+                val currentSettings = effectiveSettings()
+                if (currentSettings.workerBaseUrl.isBlank()) {
+                    if (authGeneration.get() == opGeneration) {
+                        _ownerAuthState.value = OwnerAuthState.Error(
+                            code = null,
+                            message = "Configure your Cloudflare Worker HTTPS URL first."
+                        )
+                    }
+                    return@launch
+                }
+                val trimmedEmail = email.trim()
+                if (trimmedEmail.isEmpty() || password.length < 12 || bootstrapSecret.isBlank()) {
+                    val message = when {
+                        trimmedEmail.isEmpty() -> "Enter an owner email address."
+                        password.length < 12 -> "Password must be at least 12 characters."
+                        else -> "Enter the Worker bootstrap secret."
+                    }
+                    if (authGeneration.get() == opGeneration) {
+                        _ownerAuthState.value = OwnerAuthState.Error(
+                            code = if (password.length < 12 && trimmedEmail.isNotEmpty()) "WEAK_PASSWORD" else "INVALID_REQUEST",
+                            message = message
+                        )
+                    }
+                    return@launch
+                }
+
+                val taskId = taskTracker.startTask(
+                    title = "Owner setup",
+                    detail = "POST /v1/owner/bootstrap"
+                )
+                val result = gateway.bootstrapOwner(
+                    rawUrl = currentSettings.workerBaseUrl,
+                    timeoutSeconds = currentSettings.timeoutSeconds,
+                    email = trimmedEmail,
+                    displayName = displayName,
+                    password = password,
+                    bootstrapSecret = bootstrapSecret,
+                    deviceLabel = deviceLabel?.trim()?.takeIf { it.isNotEmpty() } ?: defaultDeviceLabel()
+                )
+                result.onSuccess { record ->
+                    if (authGeneration.get() != opGeneration) {
+                        sessionStore.clearSessionIfMatches(record.sessionToken)
+                        taskTracker.failTask(taskId, "Superseded by newer authentication state")
+                        return@onSuccess
+                    }
+                    taskTracker.completeTask(taskId, "Owner initialized")
+                    _ownerAuthState.value = OwnerAuthState.Authenticated(
+                        owner = record.owner,
+                        expiresAtMillis = record.expiresAtMillis,
+                        lastVerifiedAtMillis = System.currentTimeMillis()
+                    )
+                    _uiNotice.value = "Owner account initialized and signed in."
+                }.onFailure { err ->
+                    val apiErr = err as? BackendApiException
+                    val msg = apiErr?.message ?: err.localizedMessage ?: "Owner setup failed."
+                    taskTracker.failTask(taskId, msg)
+                    if (authGeneration.get() == opGeneration) {
+                        _ownerAuthState.value = OwnerAuthState.Error(
+                            code = apiErr?.code,
+                            message = msg,
+                            retryAfterSeconds = apiErr?.retryAfterSeconds
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                if (authGeneration.get() == opGeneration &&
+                    _ownerAuthState.value is OwnerAuthState.Authenticating
+                ) {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+                throw ce
+            }
+        }
+    }
+
+    fun loginOwner(
+        email: String,
+        password: String,
+        deviceLabel: String? = null
+    ) {
+        if (_ownerAuthState.value is OwnerAuthState.Authenticating) return
+
+        val opGeneration = authGeneration.incrementAndGet()
+        _ownerAuthState.value = OwnerAuthState.Authenticating
+
+        viewModelScope.launch {
+            try {
+                val currentSettings = effectiveSettings()
+                if (currentSettings.workerBaseUrl.isBlank()) {
+                    if (authGeneration.get() == opGeneration) {
+                        _ownerAuthState.value = OwnerAuthState.Error(
+                            code = null,
+                            message = "Configure your Cloudflare Worker HTTPS URL first."
+                        )
+                    }
+                    return@launch
+                }
+                val trimmedEmail = email.trim()
+                if (trimmedEmail.isEmpty() || password.isEmpty()) {
+                    if (authGeneration.get() == opGeneration) {
+                        _ownerAuthState.value = OwnerAuthState.Error(
+                            code = "INVALID_REQUEST",
+                            message = "Enter both email and password."
+                        )
+                    }
+                    return@launch
+                }
+
+                val taskId = taskTracker.startTask(
+                    title = "Owner sign-in",
+                    detail = "POST /v1/owner/login"
+                )
+                val result = gateway.loginOwner(
+                    rawUrl = currentSettings.workerBaseUrl,
+                    timeoutSeconds = currentSettings.timeoutSeconds,
+                    email = trimmedEmail,
+                    password = password,
+                    deviceLabel = deviceLabel?.trim()?.takeIf { it.isNotEmpty() } ?: defaultDeviceLabel()
+                )
+                result.onSuccess { record ->
+                    if (authGeneration.get() != opGeneration) {
+                        sessionStore.clearSessionIfMatches(record.sessionToken)
+                        taskTracker.failTask(taskId, "Superseded by newer authentication state")
+                        return@onSuccess
+                    }
+                    taskTracker.completeTask(taskId, "Signed in")
+                    _ownerAuthState.value = OwnerAuthState.Authenticated(
+                        owner = record.owner,
+                        expiresAtMillis = record.expiresAtMillis,
+                        lastVerifiedAtMillis = System.currentTimeMillis()
+                    )
+                    _uiNotice.value = "Signed in as ${record.owner.displayName}."
+                }.onFailure { err ->
+                    val apiErr = err as? BackendApiException
+                    val msg = apiErr?.message ?: err.localizedMessage ?: "Sign-in failed."
+                    taskTracker.failTask(taskId, msg)
+                    if (authGeneration.get() == opGeneration) {
+                        _ownerAuthState.value = OwnerAuthState.Error(
+                            code = apiErr?.code,
+                            message = msg,
+                            retryAfterSeconds = apiErr?.retryAfterSeconds
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                if (authGeneration.get() == opGeneration &&
+                    _ownerAuthState.value is OwnerAuthState.Authenticating
+                ) {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+                throw ce
+            }
+        }
+    }
+
+    fun verifyOwnerSession() {
+        if (_ownerAuthState.value is OwnerAuthState.Authenticating) return
+        val expectedGeneration = authGeneration.get()
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank()) {
+                _uiNotice.value = "Configure your Cloudflare Worker HTTPS URL first."
+                return@launch
+            }
+            verifyRestoredSessionInternal(
+                currentSettings = currentSettings,
+                silentIfOffline = false,
+                expectedGeneration = expectedGeneration
+            )
+        }
+    }
+
+    private suspend fun verifyRestoredSessionInternal(
+        currentSettings: AciSettings,
+        silentIfOffline: Boolean = true,
+        expectedGeneration: Long = authGeneration.get()
+    ) {
+        if (authGeneration.get() != expectedGeneration ||
+            _ownerAuthState.value is OwnerAuthState.Authenticating
+        ) {
+            return
+        }
+
+        val currentSession = sessionStore.hydrateCacheIfNeeded()
+        if (authGeneration.get() != expectedGeneration ||
+            _ownerAuthState.value is OwnerAuthState.Authenticating
+        ) {
+            return
+        }
+        val hasUnverifiedStoredSession = sessionStore.hasUnverifiedStoredSession()
+        if (currentSession == null && !hasUnverifiedStoredSession) {
+            if (sessionStore.getCachedValidToken() == null &&
+                _ownerAuthState.value !is OwnerAuthState.Authenticating
+            ) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+                if (!silentIfOffline) {
+                    _uiNotice.value = "No active owner session. Please sign in."
+                }
+            }
+            return
+        }
+        val expectedTokenBeforeVerify = currentSession?.sessionToken
+            ?: sessionStore.peekUnverifiedTokenForVerification()
+
+        val taskId = taskTracker.startTask(
+            title = "Verify owner session",
+            detail = "GET /v1/owner/session"
+        )
+        val result = gateway.verifyOwnerSession(
+            rawUrl = currentSettings.workerBaseUrl,
+            timeoutSeconds = currentSettings.timeoutSeconds
+        )
+        if (authGeneration.get() != expectedGeneration ||
+            _ownerAuthState.value is OwnerAuthState.Authenticating
+        ) {
+            taskTracker.completeTask(taskId, "Ignored stale session verification")
+            return
+        }
+
+        result.onSuccess { status ->
+            val activeSession = sessionStore.hydrateCacheIfNeeded()
+            if (authGeneration.get() != expectedGeneration ||
+                _ownerAuthState.value is OwnerAuthState.Authenticating ||
+                activeSession == null ||
+                (expectedTokenBeforeVerify != null && activeSession.sessionToken != expectedTokenBeforeVerify)
+            ) {
+                taskTracker.completeTask(taskId, "Ignored stale session verification")
+                return@onSuccess
+            }
+            taskTracker.completeTask(taskId, "Session active")
+            _ownerAuthState.value = OwnerAuthState.Authenticated(
+                owner = com.example.core.model.OwnerProfile(
+                    id = status.owner.id,
+                    email = status.owner.email,
+                    displayName = status.owner.displayName
+                ),
+                expiresAtMillis = activeSession.expiresAtMillis,
+                sessionId = status.sessionId,
+                lastVerifiedAtMillis = System.currentTimeMillis()
+            )
+            if (!silentIfOffline) {
+                _uiNotice.value = "Owner session verified."
+            }
+        }.onFailure { err ->
+            val apiErr = err as? BackendApiException
+            val msg = apiErr?.message ?: err.localizedMessage ?: "Session check failed."
+            taskTracker.failTask(taskId, msg)
+            if (authGeneration.get() != expectedGeneration ||
+                _ownerAuthState.value is OwnerAuthState.Authenticating
+            ) {
+                return@onFailure
+            }
+            if (apiErr?.httpCode == 401 && sessionStore.getCachedValidToken() == null) {
+                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+                if (!silentIfOffline && apiErr.code == "SESSION_EXPIRY_UNVERIFIED") {
+                    _uiNotice.value = "Unable to verify session: $msg"
+                }
+            } else if (!silentIfOffline) {
+                _uiNotice.value = "Unable to verify session: $msg"
+            }
+        }
+    }
+
+    fun logoutOwner() {
+        val opGeneration = authGeneration.incrementAndGet()
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            val taskId = taskTracker.startTask(
+                title = "Owner sign-out",
+                detail = "POST /v1/owner/logout"
+            )
+            val result = gateway.logoutOwner(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds
+            )
+            if (authGeneration.get() == opGeneration) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+            result.onSuccess {
+                taskTracker.completeTask(taskId, "Session revoked and cleared")
+                _uiNotice.value = "Signed out."
+            }.onFailure { err ->
+                taskTracker.completeTask(taskId, "Local session cleared")
+                _uiNotice.value = "Signed out locally (${err.localizedMessage ?: "Worker unreachable"})."
             }
         }
     }
@@ -140,7 +504,7 @@ class AciViewModel(
                 title = "Staging local files",
                 detail = "Inspecting ${uris.size} selected item(s) via ContentResolver"
             )
-            val result = fileRepo.stageUris(uris)
+            val result = container.stageUris(uris)
             result.onSuccess { staged ->
                 taskTracker.completeTask(
                     id = taskId,
@@ -160,14 +524,14 @@ class AciViewModel(
     fun removeStagedFile(fileId: String) {
         viewModelScope.launch {
             _attachedFileIds.update { it - fileId }
-            fileRepo.removeFile(fileId)
+            container.removeStagedFile(fileId)
         }
     }
 
     fun clearAllStagedFiles() {
         viewModelScope.launch {
             _attachedFileIds.value = emptySet()
-            fileRepo.clearAll()
+            container.clearAllStagedFiles()
             _uiNotice.value = "Cleared local file staging library."
         }
     }
@@ -180,87 +544,114 @@ class AciViewModel(
             .filter { it.id in _attachedFileIds.value }
             .map { it.displayName }
 
-        val currentSettings = settings.value
-        if (currentSettings.workerBaseUrl.isBlank()) {
-            val userTurn = ConversationTurn(
-                id = UUID.randomUUID().toString(),
-                role = TurnRole.User,
-                content = text,
-                attachedFileNames = attachedNames,
-                timestampMillis = System.currentTimeMillis(),
-                status = TurnStatus.BlockedNotConfigured
-            )
-            val noticeTurn = ConversationTurn(
-                id = UUID.randomUUID().toString(),
-                role = TurnRole.SystemNotice,
-                content = "Cognitive backend is not configured. Connect your Cloudflare Worker URL in Settings before sending turns — ACI will not simulate AI responses locally.",
-                timestampMillis = System.currentTimeMillis(),
-                status = TurnStatus.BlockedNotConfigured
-            )
-            _conversationTurns.update { it + userTurn + noticeTurn }
-            _promptDraft.value = ""
-            _attachedFileIds.value = emptySet()
-            return
-        }
-
-        val userTurnId = UUID.randomUUID().toString()
-        val userTurn = ConversationTurn(
-            id = userTurnId,
-            role = TurnRole.User,
-            content = text,
-            attachedFileNames = attachedNames,
-            timestampMillis = System.currentTimeMillis(),
-            status = TurnStatus.Sending
-        )
-        _conversationTurns.update { it + userTurn }
+        _isSendingTurn.value = true
         _promptDraft.value = ""
         _attachedFileIds.value = emptySet()
-        _isSendingTurn.value = true
 
         viewModelScope.launch {
-            val taskId = taskTracker.startTask(
-                title = "Cognitive turn request",
-                detail = "POST /v1/chat/turns"
-            )
-            val result = gateway.sendChatTurn(
-                rawUrl = currentSettings.workerBaseUrl,
-                timeoutSeconds = currentSettings.timeoutSeconds,
-                prompt = text,
-                attachedFileNames = attachedNames
-            )
-            result.onSuccess { response ->
-                taskTracker.completeTask(taskId, "Received turn ${response.turnId}")
-                _conversationTurns.update { turns ->
-                    turns.map {
-                        if (it.id == userTurnId) it.copy(status = TurnStatus.Delivered) else it
-                    } + ConversationTurn(
-                        id = response.turnId,
-                        role = TurnRole.Assistant,
-                        content = response.reply,
+            try {
+                val currentSettings = effectiveSettings()
+                if (currentSettings.workerBaseUrl.isBlank()) {
+                    val userTurn = ConversationTurn(
+                        id = UUID.randomUUID().toString(),
+                        role = TurnRole.User,
+                        content = text,
+                        attachedFileNames = attachedNames,
                         timestampMillis = System.currentTimeMillis(),
-                        status = TurnStatus.Delivered
+                        status = TurnStatus.BlockedNotConfigured
                     )
-                }
-            }.onFailure { err ->
-                val message = err.localizedMessage ?: "Backend request failed"
-                taskTracker.failTask(taskId, message)
-                _conversationTurns.update { turns ->
-                    turns.map {
-                        if (it.id == userTurnId) {
-                            it.copy(status = TurnStatus.Failed, errorDetail = message)
-                        } else {
-                            it
-                        }
-                    } + ConversationTurn(
+                    val noticeTurn = ConversationTurn(
                         id = UUID.randomUUID().toString(),
                         role = TurnRole.SystemNotice,
-                        content = "Turn failed: $message",
+                        content = "Cognitive backend is not configured. Connect your Cloudflare Worker URL in Settings before sending turns — ACI will not simulate AI responses locally.",
                         timestampMillis = System.currentTimeMillis(),
-                        status = TurnStatus.Failed
+                        status = TurnStatus.BlockedNotConfigured
                     )
+                    _conversationTurns.update { it + userTurn + noticeTurn }
+                    return@launch
                 }
+
+                val session = sessionStore.hydrateCacheIfNeeded()
+                if (session == null) {
+                    if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                        _ownerAuthState.value = OwnerAuthState.SignedOut
+                    }
+                    val userTurn = ConversationTurn(
+                        id = UUID.randomUUID().toString(),
+                        role = TurnRole.User,
+                        content = text,
+                        attachedFileNames = attachedNames,
+                        timestampMillis = System.currentTimeMillis(),
+                        status = TurnStatus.BlockedNotConfigured
+                    )
+                    val noticeTurn = ConversationTurn(
+                        id = UUID.randomUUID().toString(),
+                        role = TurnRole.SystemNotice,
+                        content = "Owner sign-in required. Open Settings and sign in before sending cognitive turns.",
+                        timestampMillis = System.currentTimeMillis(),
+                        status = TurnStatus.BlockedNotConfigured
+                    )
+                    _conversationTurns.update { it + userTurn + noticeTurn }
+                    _uiNotice.value = "Sign in from Settings before sending turns."
+                    return@launch
+                }
+
+                val userTurnId = UUID.randomUUID().toString()
+                val userTurn = ConversationTurn(
+                    id = userTurnId,
+                    role = TurnRole.User,
+                    content = text,
+                    attachedFileNames = attachedNames,
+                    timestampMillis = System.currentTimeMillis(),
+                    status = TurnStatus.Sending
+                )
+                _conversationTurns.update { it + userTurn }
+
+                val taskId = taskTracker.startTask(
+                    title = "Cognitive turn request",
+                    detail = "POST /v1/chat/turns"
+                )
+                val result = gateway.sendChatTurn(
+                    rawUrl = currentSettings.workerBaseUrl,
+                    timeoutSeconds = currentSettings.timeoutSeconds,
+                    prompt = text,
+                    attachedFileNames = attachedNames
+                )
+                result.onSuccess { response ->
+                    taskTracker.completeTask(taskId, "Received turn ${response.turnId}")
+                    _conversationTurns.update { turns ->
+                        turns.map {
+                            if (it.id == userTurnId) it.copy(status = TurnStatus.Delivered) else it
+                        } + ConversationTurn(
+                            id = response.turnId,
+                            role = TurnRole.Assistant,
+                            content = response.reply,
+                            timestampMillis = System.currentTimeMillis(),
+                            status = TurnStatus.Delivered
+                        )
+                    }
+                }.onFailure { err ->
+                    val message = err.localizedMessage ?: "Backend request failed"
+                    taskTracker.failTask(taskId, message)
+                    _conversationTurns.update { turns ->
+                        turns.map {
+                            if (it.id == userTurnId) {
+                                it.copy(status = TurnStatus.Failed, errorDetail = message)
+                            } else {
+                                it
+                            }
+                        } + ConversationTurn(
+                            id = UUID.randomUUID().toString(),
+                            role = TurnRole.SystemNotice,
+                            content = "Turn failed: $message",
+                            timestampMillis = System.currentTimeMillis(),
+                            status = TurnStatus.Failed
+                        )
+                    }
+                }
+            } finally {
+                _isSendingTurn.value = false
             }
-            _isSendingTurn.value = false
         }
     }
 
@@ -286,7 +677,7 @@ class AciViewModel(
 
     fun probeBackendHealth(overrideUrl: String? = null) {
         viewModelScope.launch {
-            val currentSettings = settings.value
+            val currentSettings = effectiveSettings()
             val urlToTest = (overrideUrl ?: currentSettings.workerBaseUrl).trim()
             if (urlToTest.isEmpty()) {
                 _connectionState.value = BackendConnectionState.NotConfigured
@@ -316,6 +707,16 @@ class AciViewModel(
                     taskTracker.completeTask(taskId, "Not configured")
                 }
             }
+            if (sessionStore.hasTrustedServerTime() &&
+                sessionStore.hasUnverifiedStoredSession() &&
+                _ownerAuthState.value !is OwnerAuthState.Authenticating
+            ) {
+                verifyRestoredSessionInternal(
+                    currentSettings = effectiveSettings(),
+                    silentIfOffline = true,
+                    expectedGeneration = authGeneration.get()
+                )
+            }
         }
     }
 
@@ -324,12 +725,23 @@ class AciViewModel(
     }
 
     fun refreshCreations() {
-        val currentSettings = settings.value
-        if (currentSettings.workerBaseUrl.isBlank()) {
-            _creationsState.value = CreationsUiState.NotConfigured
-            return
-        }
         viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank()) {
+                _creationsState.value = CreationsUiState.NotConfigured
+                return@launch
+            }
+            val session = sessionStore.hydrateCacheIfNeeded()
+            if (session == null) {
+                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+                val msg = "Owner sign-in required. Open Settings to sign in before syncing creations."
+                _creationsState.value = CreationsUiState.Error(msg)
+                _uiNotice.value = msg
+                return@launch
+            }
+
             _creationsState.value = CreationsUiState.Loading
             val taskId = taskTracker.startTask(
                 title = "Syncing creations",
@@ -351,14 +763,25 @@ class AciViewModel(
     }
 
     fun refreshMemorySummary() {
-        val currentSettings = settings.value
-        if (currentSettings.workerBaseUrl.isBlank()) {
-            _memoryState.value = MemoryTelemetryState(
-                errorMessage = "Configure your Cloudflare Worker URL in Settings to query D1 memory indices."
-            )
-            return
-        }
         viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank()) {
+                _memoryState.value = MemoryTelemetryState(
+                    errorMessage = "Configure your Cloudflare Worker URL in Settings to query D1 memory indices."
+                )
+                return@launch
+            }
+            val session = sessionStore.hydrateCacheIfNeeded()
+            if (session == null) {
+                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+                val msg = "Owner sign-in required. Open Settings to sign in before querying D1 memory."
+                _memoryState.value = MemoryTelemetryState(errorMessage = msg)
+                _uiNotice.value = msg
+                return@launch
+            }
+
             _memoryState.update { it.copy(isLoading = true, errorMessage = null) }
             val taskId = taskTracker.startTask(
                 title = "Querying D1 memory index",
@@ -388,24 +811,46 @@ class AciViewModel(
     }
 
     fun initiateDriveSlotLink(slotIndex: Int) {
-        val currentSettings = settings.value
-        if (currentSettings.workerBaseUrl.isBlank()) {
-            _driveSlots.update { list ->
-                list.map {
-                    if (it.slotIndex == slotIndex) {
-                        it.copy(
-                            status = DriveSlotStatus.WorkerBrokerRequired,
-                            statusNote = "Configure Cloudflare Worker OAuth broker URL in Settings first."
-                        )
-                    } else {
-                        it
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank()) {
+                _driveSlots.update { list ->
+                    list.map {
+                        if (it.slotIndex == slotIndex) {
+                            it.copy(
+                                status = DriveSlotStatus.WorkerBrokerRequired,
+                                statusNote = "Configure Cloudflare Worker OAuth broker URL in Settings first."
+                            )
+                        } else {
+                            it
+                        }
                     }
                 }
+                return@launch
             }
-            return
-        }
 
-        viewModelScope.launch {
+            val session = sessionStore.hydrateCacheIfNeeded()
+            if (session == null) {
+                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+                val msg = "Owner sign-in required. Open Settings to sign in before linking Google Drive."
+                _driveSlots.update { list ->
+                    list.map {
+                        if (it.slotIndex == slotIndex) {
+                            it.copy(
+                                status = DriveSlotStatus.Error,
+                                statusNote = msg
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+                _uiNotice.value = msg
+                return@launch
+            }
+
             val taskId = taskTracker.startTask(
                 title = "Drive OAuth Slot 0$slotIndex",
                 detail = "POST /v1/drive/slots/$slotIndex/oauth/start"
@@ -479,7 +924,7 @@ class AciViewModel(
             )
         }
 
-    class Factory(private val container: AciAppContainer) : ViewModelProvider.Factory {
+    class Factory(private val container: AciDependencies) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return AciViewModel(container) as T

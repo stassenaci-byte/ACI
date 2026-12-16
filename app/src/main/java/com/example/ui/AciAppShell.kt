@@ -139,6 +139,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val deviceNetworkStatus by viewModel.deviceNetworkStatus.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+    val ownerAuthState by viewModel.ownerAuthState.collectAsStateWithLifecycle()
     val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
     val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
     val turns by viewModel.conversationTurns.collectAsStateWithLifecycle()
@@ -394,11 +395,21 @@ fun AciAppShell(viewModel: AciViewModel) {
                             SettingsScreen(
                                 settings = settings,
                                 connectionState = connectionState,
+                                ownerAuthState = ownerAuthState,
                                 networkStatus = deviceNetworkStatus,
                                 backgroundTasks = backgroundTasks,
                                 stagedFileCount = stagedFiles.size,
                                 onSaveWorkerUrl = { url -> viewModel.saveWorkerUrl(url, runProbeAfterSave = true) },
                                 onTestConnection = { url -> viewModel.probeBackendHealth(overrideUrl = url) },
+                                onLoginOwner = { email, password, deviceLabel ->
+                                    viewModel.loginOwner(email, password, deviceLabel)
+                                },
+                                onBootstrapOwner = { email, displayName, password, bootstrapSecret ->
+                                    viewModel.bootstrapOwner(email, displayName, password, bootstrapSecret)
+                                },
+                                onVerifyOwnerSession = viewModel::verifyOwnerSession,
+                                onLogoutOwner = viewModel::logoutOwner,
+                                onClearAuthError = viewModel::clearAuthError,
                                 onUpdateTimeout = viewModel::updateTimeoutSeconds,
                                 onToggleAutoProbe = viewModel::updateAutoProbeOnLaunch,
                                 onToggleDiagnosticLogs = viewModel::updateDiagnosticLogsEnabled,
