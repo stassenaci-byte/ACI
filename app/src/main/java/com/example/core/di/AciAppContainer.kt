@@ -3,6 +3,7 @@ package com.example.core.di
 import android.content.Context
 import android.net.Uri
 import com.example.core.data.LocalFileRepository
+import com.example.core.data.LocalUploadPayload
 import com.example.core.data.SettingsRepository
 import com.example.core.data.TaskTracker
 import com.example.core.model.DeviceNetworkStatus
@@ -22,6 +23,15 @@ interface AciDependencies {
     suspend fun stageUris(uris: List<Uri>): Result<List<StagedFile>>
     suspend fun removeStagedFile(id: String)
     suspend fun clearAllStagedFiles()
+
+    suspend fun stageDownloadedFile(
+        displayName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Result<StagedFile> = Result.failure(UnsupportedOperationException("Download staging unavailable."))
+
+    suspend fun readUploadPayload(uri: Uri): Result<LocalUploadPayload> =
+        Result.failure(UnsupportedOperationException("File reading unavailable."))
 }
 
 /**
@@ -65,6 +75,15 @@ class AciAppContainer(
 
     override suspend fun stageUris(uris: List<Uri>): Result<List<StagedFile>> =
         localFileRepository.stageUris(uris)
+
+    override suspend fun stageDownloadedFile(
+        displayName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Result<StagedFile> = localFileRepository.stageDownloadedFile(displayName, mimeType, bytes)
+
+    override suspend fun readUploadPayload(uri: Uri): Result<LocalUploadPayload> =
+        localFileRepository.readUploadPayload(uri)
 
     override suspend fun removeStagedFile(id: String) =
         localFileRepository.removeFile(id)

@@ -1,0 +1,269 @@
+name: ACI Test Environment Deploy & Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_test_deployment:
+        description: "Set to true to confirm isolated migration & deployment to aci-test (aci-test-db)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aci-test-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-aci-test:
+    name: Validate, Migrate, Deploy & Verify aci-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+
+    steps:
+      - name: Stage 1 — Confirmation Guard
+        id: guard
+        working-directory: .
+        env:
+          CONFIRM_TEST_DEPLOYMENT: ${{ inputs.confirm_test_deployment }}
+        run: |
+          if [ "${CONFIRM_TEST_DEPLOYMENT:-false}" != "true" ]; then
+            echo "::error::Stopped safely: confirm_test_deployment must be explicitly set to true."
+            exit 1
+          fi
+          echo "Confirmation input confirm_test_deployment=true accepted."
+
+      - name: Checkout repository
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js and npm
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        id: install
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        run: npm ci
+
+      - name: Stage 2 — Validate Isolated Test Config & Resource Targets
+        id: config_validate
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        run: |
+          test -f wrangler.test.toml
+          test -f migrations/0001_initial_schema.sql
+          test -f migrations/0002_owner_singleton_and_auth_limits.sql
+          test -f migrations/0003_google_connector_foundation.sql
+          npm run test:env:validate
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("wrangler.test.toml", "utf8");
+            const required = [
+              "name = \"aci-test\"",
+              "ACI_ENVIRONMENT = \"test\"",
+              "GOOGLE_OAUTH_REDIRECT_URI = \"https://aci-test.stassenaci.workers.dev/v1/drive/oauth/callback\"",
+              "binding = \"DB\"",
+              "database_name = \"aci-test-db\"",
+              "database_id = \"4a51965d-eae0-4413-b360-a07f778849f9\""
+            ];
+            for (const entry of required) {
+              if (!raw.includes(entry)) {
+                console.error("Missing required isolated test setting:", entry);
+                process.exit(1);
+              }
+            }
+            console.log("Verified exact test configuration targets in backend/wrangler.test.toml.");
+          '
+
+      - name: Stage 3 — Wrangler Auth & Read-Only D1 / Worker Identity Verification
+        id: wrangler_identity
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::Missing required GitHub Actions secret CLOUDFLARE_API_TOKEN."
+            exit 1
+          fi
+          if [ -n "${OPTIONAL_CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$OPTIONAL_CF_ACCOUNT_ID"
+            echo "CLOUDFLARE_ACCOUNT_ID secret is configured (value withheld)."
+          else
+            unset CLOUDFLARE_ACCOUNT_ID
+            echo "CLOUDFLARE_ACCOUNT_ID secret is not set; verifying single-account token resolution."
+          fi
+
+          WHOAMI_JSON="$(npx wrangler whoami --json)"
+          WHOAMI_JSON="$WHOAMI_JSON" node -e '
+            const data = JSON.parse(process.env.WHOAMI_JSON || "{}");
+            const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+            if (data.loggedIn === false) {
+              console.error("Wrangler reported not logged in.");
+              process.exit(1);
+            }
+            if (accounts.length === 0) {
+              console.error("No Cloudflare account returned by wrangler whoami --json.");
+              process.exit(1);
+            }
+            if (accounts.length > 1 && !process.env.CLOUDFLARE_ACCOUNT_ID) {
+              console.error("Multiple Cloudflare accounts accessible (" + accounts.length + ") and CLOUDFLARE_ACCOUNT_ID secret is not configured.");
+              process.exit(1);
+            }
+            if (process.env.CLOUDFLARE_ACCOUNT_ID) {
+              const matched = accounts.some((a) => String(a.id || "").trim() === process.env.CLOUDFLARE_ACCOUNT_ID.trim());
+              if (!matched) {
+                console.error("Configured CLOUDFLARE_ACCOUNT_ID does not match any accessible account for CLOUDFLARE_API_TOKEN.");
+                process.exit(1);
+              }
+            }
+            console.log("Cloudflare account authentication verified (accessible accounts=" + accounts.length + ").");
+          '
+          unset WHOAMI_JSON
+
+          D1_INFO_JSON="$(npx wrangler d1 info aci-test-db --config wrangler.test.toml --json)"
+          D1_INFO_JSON="$D1_INFO_JSON" node -e '
+            const info = JSON.parse(process.env.D1_INFO_JSON || "{}");
+            const dbUuid = String(info.uuid || info.database_id || info.id || "").trim();
+            const dbName = String(info.name || info.database_name || "").trim();
+            if (dbName !== "aci-test-db") {
+              console.error("Remote D1 database name mismatch: expected aci-test-db, got", dbName || "<empty>");
+              process.exit(1);
+            }
+            if (dbUuid !== "4a51965d-eae0-4413-b360-a07f778849f9") {
+              console.error("Remote D1 database ID mismatch: expected 4a51965d-eae0-4413-b360-a07f778849f9, got", dbUuid || "<empty>");
+              process.exit(1);
+            }
+            console.log("Verified remote test D1 identity: name=" + dbName + ", uuid=" + dbUuid);
+          '
+          unset D1_INFO_JSON
+
+          DEPLOY_ERR_FILE="$(mktemp)"
+          trap 'rm -f "$DEPLOY_ERR_FILE"' EXIT
+          if DEPLOYMENTS_OUT="$(npx wrangler deployments list --config wrangler.test.toml --json 2>"$DEPLOY_ERR_FILE")"; then
+            DEPLOYMENTS_OUT="$DEPLOYMENTS_OUT" node -e '
+              const parsed = JSON.parse(process.env.DEPLOYMENTS_OUT || "[]");
+              const count = Array.isArray(parsed) ? parsed.length : 0;
+              console.log("Verified Worker aci-test lookup succeeded (recent deployments=" + count + ").");
+            '
+          else
+            DEPLOY_ERR="$(cat "$DEPLOY_ERR_FILE" 2>/dev/null || true)"
+            if echo "$DEPLOY_ERR $DEPLOYMENTS_OUT" | grep -qiE "10007|script_not_found|does not exist|not found"; then
+              echo "Worker aci-test has no existing deployments yet; initial isolated deploy will create/update aci-test."
+            else
+              echo "::error::Worker aci-test identity check failed: $DEPLOY_ERR"
+              exit 1
+            fi
+          fi
+          rm -f "$DEPLOY_ERR_FILE"
+          trap - EXIT
+          unset DEPLOYMENTS_OUT DEPLOY_ERR
+
+      - name: Stage 4 — Backend Typecheck, Unit Tests, Config Check & Dry-Run
+        id: tests_and_dry_run
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        run: |
+          npm run typecheck
+          npm test
+          npm run test:env:validate
+          npm run test:env:dry-run
+
+      - name: Stage 5 — Apply Migrations 0001–0003 to aci-test-db
+        id: d1_migrate
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          if [ -n "${OPTIONAL_CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$OPTIONAL_CF_ACCOUNT_ID"
+          else
+            unset CLOUDFLARE_ACCOUNT_ID
+          fi
+          npx wrangler d1 migrations apply aci-test-db --remote --config wrangler.test.toml --force
+
+      - name: Stage 6 — Verify Remote Test D1 Schema (19 Tables & 21 Indexes)
+        id: d1_verify
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          if [ -n "${OPTIONAL_CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$OPTIONAL_CF_ACCOUNT_ID"
+          else
+            unset CLOUDFLARE_ACCOUNT_ID
+          fi
+          npm run d1:verify:test:remote
+
+      - name: Stage 7 — Deploy Isolated Worker aci-test
+        id: worker_deploy
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          if [ -n "${OPTIONAL_CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$OPTIONAL_CF_ACCOUNT_ID"
+          else
+            unset CLOUDFLARE_ACCOUNT_ID
+          fi
+          npx wrangler deploy --config wrangler.test.toml
+
+      - name: Stage 8 — Verify Live aci-test Endpoints
+        id: live_verify
+        if: ${{ success() && inputs.confirm_test_deployment == true }}
+        run: npm run verify:test:live
+
+      - name: Stage 9 — Publish Step Summary
+        id: summary
+        if: always()
+        working-directory: .
+        env:
+          CONFIRM_TEST_DEPLOYMENT: ${{ inputs.confirm_test_deployment }}
+        run: |
+          map_outcome() {
+            case "$1" in
+              success) echo "PASS" ;;
+              skipped) echo "FAIL (skipped after guard/earlier failure)" ;;
+              *) echo "FAIL" ;;
+            esac
+          }
+
+          {
+            echo "## ACI Isolated Test Deployment Summary"
+            echo ""
+            echo "- **Worker:** \`aci-test\`"
+            echo "- **URL:** \`https://aci-test.stassenaci.workers.dev\`"
+            echo "- **D1 Database:** \`aci-test-db\` (\`4a51965d-eae0-4413-b360-a07f778849f9\`)"
+            echo "- **Config:** \`backend/wrangler.test.toml\`"
+            echo "- **Confirmed Input:** \`${CONFIRM_TEST_DEPLOYMENT:-false}\`"
+            echo ""
+            echo "| Stage | Status |"
+            echo "| --- | --- |"
+            echo "| 1. Confirmation Guard | $(map_outcome '${{ steps.guard.outcome }}') |"
+            echo "| Setup & Dependency Install | $(map_outcome '${{ steps.install.outcome }}') |"
+            echo "| 2. Config & Resource Validation | $(map_outcome '${{ steps.config_validate.outcome }}') |"
+            echo "| 3. Wrangler Auth & D1/Worker Identity | $(map_outcome '${{ steps.wrangler_identity.outcome }}') |"
+            echo "| 4. Typecheck, Tests, Config & Dry-Run | $(map_outcome '${{ steps.tests_and_dry_run.outcome }}') |"
+            echo "| 5. Remote D1 Migrations (0001–0003) | $(map_outcome '${{ steps.d1_migrate.outcome }}') |"
+            echo "| 6. Remote D1 Schema Verification (19 tables / 21 indexes) | $(map_outcome '${{ steps.d1_verify.outcome }}') |"
+            echo "| 7. Deploy Worker aci-test | $(map_outcome '${{ steps.worker_deploy.outcome }}') |"
+            echo "| 8. Live Endpoint, Headers, Auth & Secret-Leak Verification | $(map_outcome '${{ steps.live_verify.outcome }}') |"
+          } >> "$GITHUB_STEP_SUMMARY"

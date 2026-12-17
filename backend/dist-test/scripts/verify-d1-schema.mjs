@@ -15,9 +15,18 @@ export const EXPECTED_ACI_0001_TABLES = [
     "creation_versions",
 ];
 export const EXPECTED_ACI_0002_TABLES = ["auth_rate_limits"];
+export const EXPECTED_ACI_0003_TABLES = [
+    "drive_sync_state",
+    "drive_file_index",
+    "drive_upload_sessions",
+    "chat_conversations",
+    "chat_turns",
+    "chat_turn_sources",
+];
 export const EXPECTED_ACI_TABLES = [
     ...EXPECTED_ACI_0001_TABLES,
     ...EXPECTED_ACI_0002_TABLES,
+    ...EXPECTED_ACI_0003_TABLES,
 ];
 export const EXPECTED_ACI_0001_INDEXES = [
     "idx_aci_sessions_owner",
@@ -38,13 +47,23 @@ export const EXPECTED_ACI_0002_INDEXES = [
     "idx_aci_owners_singleton_role",
     "idx_auth_rate_limits_updated",
 ];
+export const EXPECTED_ACI_0003_INDEXES = [
+    "idx_drive_file_index_owner_slot",
+    "idx_drive_file_index_name",
+    "idx_drive_upload_sessions_owner",
+    "idx_chat_conversations_owner",
+    "idx_chat_turns_conv",
+    "idx_chat_turn_sources_turn",
+];
 export const EXPECTED_ACI_INDEXES = [
     ...EXPECTED_ACI_0001_INDEXES,
     ...EXPECTED_ACI_0002_INDEXES,
+    ...EXPECTED_ACI_0003_INDEXES,
 ];
 export const EXPECTED_MIGRATIONS = [
     "0001_initial_schema.sql",
     "0002_owner_singleton_and_auth_limits.sql",
+    "0003_google_connector_foundation.sql",
 ];
 /**
  * @typedef {{ type?: string; name?: string; tbl_name?: string }} SqliteMasterRow
@@ -52,7 +71,7 @@ export const EXPECTED_MIGRATIONS = [
  * @typedef {{ category: "table" | "index" | "migration"; name: string; status: "PASS" | "FAIL" }} ObjectVerificationResult
  */
 /**
- * Verifies required 0001 + 0002 D1 tables, indexes, and applied migration history.
+ * Verifies required 0001 + 0002 + 0003 D1 tables, indexes, and applied migration history.
  * Never infers migration presence from local files on disk.
  *
  * @param {SqliteMasterRow[]} rows
@@ -154,8 +173,15 @@ function parseWranglerD1JsonRows(rawStdout) {
  * }} [options]
  */
 export function runRemoteSqliteMasterVerification(options = {}) {
-    const databaseName = options.databaseName ?? "aci-core-db";
     const configPath = options.config ?? "wrangler.toml";
+    const isTestConfig = /(?:^|[\\/])wrangler\.test\.toml$/i.test(configPath);
+    const databaseName = options.databaseName ?? (isTestConfig ? "aci-test-db" : "aci-core-db");
+    if (isTestConfig && databaseName === "aci-core-db") {
+        throw new Error('Refusing to run test config verification against production database "aci-core-db".');
+    }
+    if (!isTestConfig && databaseName === "aci-test-db") {
+        throw new Error('Refusing to run non-test Wrangler config verification against test database "aci-test-db".');
+    }
     const remote = options.remote ?? true;
     const execWrangler = options.execWrangler ?? defaultExecWrangler;
     const targetFlag = remote ? "--remote" : "--local";
@@ -202,6 +228,7 @@ export function runRemoteSqliteMasterVerification(options = {}) {
  * @param {string[]} argv
  */
 function parseArgs(argv) {
+    let explicitDb = false;
     const opts = {
         databaseName: "aci-core-db",
         config: "wrangler.toml",
@@ -212,14 +239,19 @@ function parseArgs(argv) {
         const token = argv[i];
         if (token === "--config" && argv[i + 1])
             opts.config = argv[++i] ?? opts.config;
-        else if (token === "--db" && argv[i + 1])
+        else if (token === "--db" && argv[i + 1]) {
             opts.databaseName = argv[++i] ?? opts.databaseName;
+            explicitDb = true;
+        }
         else if (token === "--local")
             opts.remote = false;
         else if (token === "--remote")
             opts.remote = true;
         else if (token === "--json")
             opts.json = true;
+    }
+    if (!explicitDb && /(?:^|[\\/])wrangler\.test\.toml$/i.test(opts.config)) {
+        opts.databaseName = "aci-test-db";
     }
     return opts;
 }

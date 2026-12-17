@@ -15,6 +15,15 @@ export class Router {
     post(path, handler) {
         return this.on("POST", path, handler);
     }
+    put(path, handler) {
+        return this.on("PUT", path, handler);
+    }
+    patch(path, handler) {
+        return this.on("PATCH", path, handler);
+    }
+    delete(path, handler) {
+        return this.on("DELETE", path, handler);
+    }
     async handle(request, env, fetchImpl = fetch) {
         const url = new URL(request.url);
         const reqSegments = splitPath(url.pathname);

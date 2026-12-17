@@ -37,6 +37,18 @@ export class Router {
     return this.on("POST", path, handler);
   }
 
+  put(path: string, handler: RouteHandler): this {
+    return this.on("PUT", path, handler);
+  }
+
+  patch(path: string, handler: RouteHandler): this {
+    return this.on("PATCH", path, handler);
+  }
+
+  delete(path: string, handler: RouteHandler): this {
+    return this.on("DELETE", path, handler);
+  }
+
   async handle(request: Request, env: Env, fetchImpl: typeof fetch = fetch): Promise<Response> {
     const url = new URL(request.url);
     const reqSegments = splitPath(url.pathname);

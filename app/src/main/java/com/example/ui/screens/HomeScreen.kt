@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,13 +34,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -75,12 +82,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.model.AiConfigInfo
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.ConversationTurn
 import com.example.core.model.DeviceNetworkStatus
+import com.example.core.model.DriveAccountSlot
+import com.example.core.model.DriveFileItem
+import com.example.core.model.DriveSlotStatus
 import com.example.core.model.StagedFile
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
+import com.example.ui.AttachedDriveFile
 import com.example.ui.components.AciCard
 import com.example.ui.components.EndpointSummaryRow
 import com.example.ui.components.OfflineDeviceWarningBanner
@@ -97,6 +109,8 @@ import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusIdle
 import com.example.ui.theme.StatusIdleContainer
+import com.example.ui.theme.StatusVerified
+import com.example.ui.theme.StatusVerifiedContainer
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.StatusWarningContainer
 import java.text.SimpleDateFormat
@@ -120,9 +134,21 @@ fun HomeScreen(
     onClearConversation: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToFiles: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    aiConfig: AiConfigInfo = AiConfigInfo(),
+    selectedModel: String = aiConfig.defaultModel,
+    onSelectModel: (String) -> Unit = {},
+    attachedDriveFiles: List<AttachedDriveFile> = emptyList(),
+    onToggleAttachDriveFile: (Int, DriveFileItem) -> Unit = { _, _ -> },
+    driveSlots: List<DriveAccountSlot> = emptyList(),
+    saveReplyToDriveSlot: Int? = null,
+    saveReplyToDriveName: String = "aci-summary.md",
+    onConfigureSaveReplyToDrive: (Int?, String?) -> Unit = { _, _ -> },
+    onNavigateToStorage: () -> Unit = {}
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
+    var showModelDialog by remember { mutableStateOf(false) }
+    var showSaveDriveDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val documentPicker = rememberLauncherForActivityResult(
@@ -149,6 +175,9 @@ fun HomeScreen(
 
     val attachedFiles = remember(stagedFiles, attachedFileIds) {
         stagedFiles.filter { it.id in attachedFileIds }
+    }
+    val writableDriveSlots = remember(driveSlots) {
+        driveSlots.filter { it.status == DriveSlotStatus.Linked && it.canWrite }
     }
 
     Column(
@@ -187,13 +216,83 @@ fun HomeScreen(
                     OfflineDeviceWarningBanner(networkStatus = networkStatus)
                 }
 
+                item(key = "gemini_model_bar") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = CharcoalSurface,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, CharcoalHairline),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { showModelDialog = true }
+                                .testTag("home_model_selector")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (aiConfig.configured) StatusVerified else AciBlueBright,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = selectedModel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+
+                        if (writableDriveSlots.isNotEmpty()) {
+                            Surface(
+                                color = if (saveReplyToDriveSlot != null) AciBlueContainer else CharcoalSurface,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (saveReplyToDriveSlot != null) AciBluePrimary else CharcoalHairline
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { showSaveDriveDialog = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Save,
+                                        contentDescription = null,
+                                        tint = if (saveReplyToDriveSlot != null) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (saveReplyToDriveSlot != null) "Save -> DRV-0$saveReplyToDriveSlot" else "Save to Drive",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (saveReplyToDriveSlot != null) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (turns.isEmpty()) {
                     item(key = "home_welcome_card") {
                         HomeWelcomeSurface(
                             connectionState = connectionState,
                             stagedFileCount = stagedFiles.size,
+                            linkedDriveCount = driveSlots.count { it.status == DriveSlotStatus.Linked },
                             onConfigureEndpoint = onNavigateToSettings,
-                            onOpenFiles = onNavigateToFiles
+                            onOpenFiles = onNavigateToFiles,
+                            onOpenStorage = onNavigateToStorage
                         )
                     }
                 } else {
@@ -242,11 +341,46 @@ fun HomeScreen(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (attachedFiles.isNotEmpty()) {
+                if (attachedFiles.isNotEmpty() || attachedDriveFiles.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        items(attachedDriveFiles, key = { "${it.slotIndex}_${it.file.id}" }) { attached ->
+                            InputChip(
+                                selected = true,
+                                onClick = { onToggleAttachDriveFile(attached.slotIndex, attached.file) },
+                                label = {
+                                    Text(
+                                        text = "DRV-0${attached.slotIndex}: ${attached.file.name}",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CloudQueue,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Remove Drive source ${attached.file.name}",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                colors = InputChipDefaults.inputChipColors(
+                                    selectedContainerColor = StatusVerifiedContainer,
+                                    selectedLabelColor = StatusVerified,
+                                    selectedLeadingIconColor = StatusVerified,
+                                    selectedTrailingIconColor = StatusVerified
+                                )
+                            )
+                        }
+
                         items(attachedFiles, key = { it.id }) { file ->
                             InputChip(
                                 selected = true,
@@ -310,7 +444,11 @@ fun HomeScreen(
                         placeholder = {
                             Text(
                                 text = if (connectionState is BackendConnectionState.Connected) {
-                                    "Direct ACI..."
+                                    if (attachedDriveFiles.isNotEmpty()) {
+                                        "Ask Gemini about attached Drive files..."
+                                    } else {
+                                        "Ask Gemini ($selectedModel)..."
+                                    }
                                 } else {
                                     "Draft prompt (connect Worker to run)..."
                                 },
@@ -367,6 +505,114 @@ fun HomeScreen(
         }
     }
 
+    if (showModelDialog) {
+        AlertDialog(
+            onDismissRequest = { showModelDialog = false },
+            containerColor = CharcoalElevated,
+            title = { Text("Select Gemini Model") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    aiConfig.allowedModels.forEach { model ->
+                        val isSelected = model == selectedModel
+                        Surface(
+                            color = if (isSelected) AciBlueContainer else CharcoalSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    onSelectModel(model)
+                                    showModelDialog = false
+                                }
+                        ) {
+                            Text(
+                                text = model,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (isSelected) AciBlueBright else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModelDialog = false }) {
+                    Text("Close", color = AciBlueBright)
+                }
+            }
+        )
+    }
+
+    if (showSaveDriveDialog) {
+        var enabled by remember(saveReplyToDriveSlot) { mutableStateOf(saveReplyToDriveSlot != null) }
+        var chosenSlot by remember(saveReplyToDriveSlot) {
+            mutableStateOf(saveReplyToDriveSlot ?: writableDriveSlots.firstOrNull()?.slotIndex)
+        }
+        var targetName by remember(saveReplyToDriveName) { mutableStateOf(saveReplyToDriveName) }
+
+        AlertDialog(
+            onDismissRequest = { showSaveDriveDialog = false },
+            containerColor = CharcoalElevated,
+            title = { Text("Save Reply to Google Drive") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { enabled = !enabled }
+                    ) {
+                        Checkbox(checked = enabled, onCheckedChange = { enabled = it })
+                        Text("Upload next Gemini reply as Markdown")
+                    }
+                    if (enabled) {
+                        writableDriveSlots.forEach { slot ->
+                            Surface(
+                                color = if (chosenSlot == slot.slotIndex) AciBlueContainer else CharcoalSurface,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { chosenSlot = slot.slotIndex }
+                            ) {
+                                Text(
+                                    text = "${slot.slotCode} · ${slot.linkedEmail ?: "Writable Slot"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = targetName,
+                            onValueChange = { targetName = it },
+                            label = { Text("File name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onConfigureSaveReplyToDrive(
+                            if (enabled) chosenSlot else null,
+                            targetName
+                        )
+                        showSaveDriveDialog = false
+                    }
+                ) {
+                    Text("Apply", color = AciBlueBright)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveDriveDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showAttachSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAttachSheet = false },
@@ -382,6 +628,21 @@ fun HomeScreen(
                     text = "Attach Context to Turn",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+
+                ListItem(
+                    headlineContent = { Text("Attach Google Drive Files") },
+                    supportingContent = { Text("Browse & attach files from connected Drive slots in Storage") },
+                    leadingContent = {
+                        Icon(Icons.Outlined.CloudQueue, contentDescription = null, tint = StatusVerified)
+                    },
+                    colors = ListItemDefaults.colors(containerColor = CharcoalSurface),
+                    modifier = Modifier
+                        .clickable {
+                            showAttachSheet = false
+                            onNavigateToStorage()
+                        }
+                        .testTag("sheet_pick_drive")
                 )
 
                 ListItem(
@@ -463,8 +724,10 @@ fun HomeScreen(
 private fun HomeWelcomeSurface(
     connectionState: BackendConnectionState,
     stagedFileCount: Int,
+    linkedDriveCount: Int,
     onConfigureEndpoint: () -> Unit,
-    onOpenFiles: () -> Unit
+    onOpenFiles: () -> Unit,
+    onOpenStorage: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AciCard(elevated = true) {
@@ -503,7 +766,7 @@ private fun HomeWelcomeSurface(
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "Persistent cognitive workspace architected for Cloudflare Workers, D1 memory, R2 object storage, and 5-slot Google Drive OAuth.",
+                text = "Persistent cognitive workspace architected for Cloudflare Workers, D1 memory, Gemini inference, and 5-slot Google Drive grounding.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -514,6 +777,29 @@ private fun HomeWelcomeSurface(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    color = CharcoalSurface,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, CharcoalHairlineSubtle),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenStorage)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "GOOGLE DRIVE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "$linkedDriveCount / 5 linked",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (linkedDriveCount > 0) StatusVerified else MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+
                 Surface(
                     color = CharcoalSurface,
                     shape = MaterialTheme.shapes.small,
@@ -547,16 +833,16 @@ private fun HomeWelcomeSurface(
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
-                            text = "WORKER STATUS",
+                            text = "WORKER",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = when (connectionState) {
-                                is BackendConnectionState.Connected -> "Connected"
-                                is BackendConnectionState.SavedUnverified -> "Saved (Unprobed)"
-                                is BackendConnectionState.Checking -> "Probing..."
+                                is BackendConnectionState.Connected -> "Ready"
+                                is BackendConnectionState.SavedUnverified -> "Saved"
+                                is BackendConnectionState.Checking -> "Probing"
                                 is BackendConnectionState.Error -> "Error"
                                 is BackendConnectionState.NotConfigured -> "Unlinked"
                             },
@@ -579,6 +865,7 @@ private fun HomeWelcomeSurface(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConversationTurnCard(turn: ConversationTurn) {
     val timeText = remember(turn.timestampMillis) {
@@ -654,23 +941,87 @@ private fun ConversationTurnCard(turn: ConversationTurn) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ACI",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AciBlueBright
+                        )
+                        turn.model?.let { modelName ->
+                            StatusPill(
+                                label = modelName,
+                                dotColor = StatusVerified,
+                                containerColor = StatusVerifiedContainer,
+                                contentColor = StatusVerified
+                            )
+                        }
+                    }
+                    val usageText = turn.usage?.let {
+                        "${it.totalTokens} tok" + (turn.latencyMs?.let { ms -> " · ${ms}ms" } ?: "")
+                    }
                     Text(
-                        text = "ACI",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AciBlueBright
-                    )
-                    Text(
-                        text = timeText,
+                        text = if (usageText != null) "$usageText · $timeText" else timeText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = turn.content,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+
+                if (turn.sources.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        turn.sources.forEach { src ->
+                            StatusPill(
+                                label = if (src.driveSlotIndex != null) {
+                                    "DRV-0${src.driveSlotIndex}: ${src.fileName} (${src.groundingMode})"
+                                } else {
+                                    src.fileName
+                                },
+                                dotColor = AciBlueBright,
+                                containerColor = AciBlueContainer,
+                                contentColor = AciBlueBright
+                            )
+                        }
+                    }
+                }
+
+                if (turn.warnings.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = StatusWarningContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = turn.warnings.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusWarning,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+
+                turn.savedToDriveFileName?.let { savedName ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    StatusPill(
+                        label = "SAVED TO DRIVE: $savedName",
+                        dotColor = StatusVerified,
+                        containerColor = StatusVerifiedContainer,
+                        contentColor = StatusVerified
+                    )
+                }
             }
         }
         TurnRole.SystemNotice -> {

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -38,11 +42,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.model.BackendConnectionState
+import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
+import com.example.core.model.DriveFileItem
 import com.example.core.model.DriveSlotStatus
+import com.example.ui.AttachedDriveFile
+import com.example.ui.DriveBrowserState
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AciBlueBright
@@ -66,12 +75,37 @@ fun StorageScreen(
     connectionState: BackendConnectionState,
     onInitiateSlotLink: (Int) -> Unit,
     onNavigateToSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onInitiateSlotLinkWithMode: (Int, DriveAccessMode) -> Unit = { idx, _ -> onInitiateSlotLink(idx) },
+    onDisconnectSlot: (Int) -> Unit = {},
+    onRefreshSlotToken: (Int) -> Unit = {},
+    onBrowseSlot: (Int) -> Unit = {},
+    onSyncSlot: (Int) -> Unit = {},
+    browserState: DriveBrowserState = DriveBrowserState(),
+    attachedDriveFiles: List<AttachedDriveFile> = emptyList(),
+    onSearchQueryChange: (String) -> Unit = {},
+    onSearchSubmit: () -> Unit = {},
+    onNavigateBreadcrumb: (Int) -> Unit = {},
+    onOpenFolder: (DriveFileItem) -> Unit = {},
+    onLoadMore: () -> Unit = {},
+    onCreateFolder: (String) -> Unit = {},
+    onUploadUri: (Uri) -> Unit = {},
+    onDownloadAndStage: (Int, DriveFileItem, String?) -> Unit = { _, _, _ -> },
+    onRenameFile: (Int, String, String) -> Unit = { _, _, _ -> },
+    onDeleteFile: (Int, DriveFileItem, Boolean) -> Unit = { _, _, _ -> },
+    onInspectIngestion: (Int, DriveFileItem) -> Unit = { _, _ -> },
+    onDismissIngestionReport: () -> Unit = {},
+    onToggleAttachToPrompt: (Int, DriveFileItem) -> Unit = { _, _ -> }
 ) {
     val linkedCount = remember(driveSlots) {
         driveSlots.count { it.status == DriveSlotStatus.Linked }
     }
     var brokerDialogSlot by remember { mutableStateOf<Int?>(null) }
+    var scopePickerSlot by remember { mutableStateOf<Int?>(null) }
+
+    val activeSlot = remember(driveSlots, browserState.activeSlotIndex) {
+        driveSlots.firstOrNull { it.slotIndex == browserState.activeSlotIndex }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -132,7 +166,7 @@ fun StorageScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Zero-secret mobile posture: OAuth 2.0 client secrets and refresh tokens are brokered exclusively by your Cloudflare Worker backend.",
+                                text = "Zero-secret mobile posture: OAuth 2.0 client secrets and refresh tokens are encrypted and refreshed exclusively by your Cloudflare Worker backend.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -141,17 +175,46 @@ fun StorageScreen(
                 }
             }
 
+            if (activeSlot != null && activeSlot.status == DriveSlotStatus.Linked) {
+                item(key = "active_drive_browser") {
+                    DriveBrowserSection(
+                        activeSlot = activeSlot,
+                        browserState = browserState,
+                        attachedDriveFiles = attachedDriveFiles,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onSearchSubmit = onSearchSubmit,
+                        onNavigateBreadcrumb = onNavigateBreadcrumb,
+                        onOpenFolder = onOpenFolder,
+                        onLoadMore = onLoadMore,
+                        onSyncSlot = onSyncSlot,
+                        onCreateFolder = onCreateFolder,
+                        onUploadUri = onUploadUri,
+                        onDownloadAndStage = onDownloadAndStage,
+                        onRenameFile = onRenameFile,
+                        onDeleteFile = onDeleteFile,
+                        onInspectIngestion = onInspectIngestion,
+                        onDismissIngestionReport = onDismissIngestionReport,
+                        onToggleAttachToPrompt = onToggleAttachToPrompt
+                    )
+                }
+            }
+
             items(driveSlots, key = { it.slotIndex }) { slot ->
                 DriveSlotCard(
                     slot = slot,
+                    isActiveBrowser = browserState.activeSlotIndex == slot.slotIndex,
                     onLinkClick = {
                         if (connectionState is BackendConnectionState.NotConfigured) {
                             onInitiateSlotLink(slot.slotIndex)
                             brokerDialogSlot = slot.slotIndex
                         } else {
-                            onInitiateSlotLink(slot.slotIndex)
+                            scopePickerSlot = slot.slotIndex
                         }
-                    }
+                    },
+                    onBrowseClick = { onBrowseSlot(slot.slotIndex) },
+                    onSyncClick = { onSyncSlot(slot.slotIndex) },
+                    onRefreshClick = { onRefreshSlotToken(slot.slotIndex) },
+                    onDisconnectClick = { onDisconnectSlot(slot.slotIndex) }
                 )
             }
         }
@@ -189,19 +252,67 @@ fun StorageScreen(
             }
         )
     }
+
+    if (scopePickerSlot != null) {
+        val targetSlot = scopePickerSlot!!
+        AlertDialog(
+            onDismissRequest = { scopePickerSlot = null },
+            containerColor = CharcoalElevated,
+            title = { Text("Authorize Drive Slot 0$targetSlot") },
+            text = {
+                Text(
+                    "Choose OAuth permission level for Slot 0$targetSlot:\n\n" +
+                        "• Read-Only: Browse, search, download, sync, and ground Gemini chats safely.\n" +
+                        "• Read & Write: Also allows creating folders, uploading files, renaming, and confirmed deletion."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scopePickerSlot = null
+                        onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadWrite)
+                    },
+                    modifier = Modifier.testTag("dialog_oauth_readwrite")
+                ) {
+                    Text("Read & Write", color = AciBlueBright)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { scopePickerSlot = null }) {
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(
+                        onClick = {
+                            scopePickerSlot = null
+                            onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadOnly)
+                        },
+                        modifier = Modifier.testTag("dialog_oauth_readonly")
+                    ) {
+                        Text("Read-Only", color = StatusVerified)
+                    }
+                }
+            }
+        )
+    }
 }
 
 private data class DriveSlotBadgeStyle(
     val label: String,
-    val dotColor: androidx.compose.ui.graphics.Color,
-    val containerColor: androidx.compose.ui.graphics.Color,
-    val textColor: androidx.compose.ui.graphics.Color
+    val dotColor: Color,
+    val containerColor: Color,
+    val textColor: Color
 )
 
 @Composable
 private fun DriveSlotCard(
     slot: DriveAccountSlot,
-    onLinkClick: () -> Unit
+    isActiveBrowser: Boolean,
+    onLinkClick: () -> Unit,
+    onBrowseClick: () -> Unit,
+    onSyncClick: () -> Unit,
+    onRefreshClick: () -> Unit,
+    onDisconnectClick: () -> Unit
 ) {
     val badgeStyle = when (slot.status) {
         DriveSlotStatus.Unlinked -> DriveSlotBadgeStyle(
@@ -217,10 +328,16 @@ private fun DriveSlotCard(
             StatusWarning
         )
         DriveSlotStatus.Linked -> DriveSlotBadgeStyle(
-            "LINKED",
+            if (slot.canWrite) "LINKED · R/W" else "LINKED · RO",
             StatusVerified,
             StatusVerifiedContainer,
             StatusVerified
+        )
+        DriveSlotStatus.TokenExpired -> DriveSlotBadgeStyle(
+            "RECONNECT REQ",
+            StatusWarning,
+            StatusWarningContainer,
+            StatusWarning
         )
         DriveSlotStatus.Error -> DriveSlotBadgeStyle(
             "ERROR",
@@ -230,7 +347,7 @@ private fun DriveSlotCard(
         )
     }
 
-    AciCard {
+    AciCard(elevated = isActiveBrowser) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -274,12 +391,22 @@ private fun DriveSlotCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                StatusPill(
-                    label = badgeStyle.label,
-                    dotColor = badgeStyle.dotColor,
-                    containerColor = badgeStyle.containerColor,
-                    contentColor = badgeStyle.textColor
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusPill(
+                        label = badgeStyle.label,
+                        dotColor = badgeStyle.dotColor,
+                        containerColor = badgeStyle.containerColor,
+                        contentColor = badgeStyle.textColor
+                    )
+                    if (slot.indexedFileCount > 0) {
+                        StatusPill(
+                            label = "${slot.indexedFileCount} INDEXED",
+                            dotColor = AciBlueBright,
+                            containerColor = AciBlueContainer,
+                            contentColor = AciBlueBright
+                        )
+                    }
+                }
             }
 
             OutlinedButton(
@@ -296,7 +423,69 @@ private fun DriveSlotCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.size(4.dp))
-                Text("Link")
+                Text(
+                    when (slot.status) {
+                        DriveSlotStatus.Linked -> "Scope"
+                        DriveSlotStatus.TokenExpired -> "Reconnect"
+                        else -> "Link"
+                    }
+                )
+            }
+        }
+
+        if (slot.status == DriveSlotStatus.Linked || slot.status == DriveSlotStatus.TokenExpired) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (slot.status == DriveSlotStatus.Linked) {
+                    OutlinedButton(
+                        onClick = onBrowseClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("drive_slot_browse_${slot.slotIndex}")
+                    ) {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(if (isActiveBrowser) "Reload" else "Browse")
+                    }
+                    OutlinedButton(
+                        onClick = onSyncClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("drive_slot_sync_${slot.slotIndex}")
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Sync slot ${slot.slotIndex}", modifier = Modifier.size(15.dp))
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onRefreshClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text("Retry Refresh")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onDisconnectClick,
+                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.4f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusError),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("drive_slot_disconnect_${slot.slotIndex}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LinkOff,
+                        contentDescription = "Disconnect slot ${slot.slotIndex}",
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
     }

@@ -1,17 +1,25 @@
 import { inspectSecretStatus } from "../env.js";
-import { cleanupExpiredOAuthStates, consumeValidOAuthState, getDriveSlot, getDriveTokenMetadataForSlot, insertOAuthState, updateDriveSlotStatus, upsertDriveTokenMetadata, } from "../db/drive.js";
+import { cleanupExpiredOAuthStates, consumeValidOAuthState, deriveDriveAccessMode, disconnectDriveSlotInDb, getDriveSlot, getDriveTokenMetadataForSlot, insertOAuthState, updateDriveSlotStatus, upsertDriveTokenMetadata, } from "../db/drive.js";
 import { sanitizeRedirectUri } from "../http/validation.js";
 import { decryptSecret, encryptSecret, generateRandomBytes, sha256Base64Url, sha256Hex, toBase64Url, } from "../security/crypto.js";
 const GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+const GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
 const GOOGLE_USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v2/userinfo";
-// Strictly non-destructive read-only Drive scope + email identity.
+// Least-privilege read-only Drive scope + email identity (default).
 export const DRIVE_READONLY_SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly",
     "https://www.googleapis.com/auth/userinfo.email",
     "openid",
 ];
+// Explicit read/write Drive scope required for upload, folder creation, rename, move, metadata edit, and delete.
+export const DRIVE_READWRITE_SCOPES = [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "openid",
+];
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const ACCESS_TOKEN_EXPIRY_SKEW_MS = 60 * 1000;
 export class OAuthConfigurationError extends Error {
     constructor(message) {
         super(message);
@@ -24,7 +32,16 @@ export class OAuthValidationError extends Error {
         this.name = "OAuthValidationError";
     }
 }
-export async function startDriveOAuthForSlot(env, ownerId, slotIndex, now = Date.now()) {
+export class DriveAuthExpiredError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "DriveAuthExpiredError";
+    }
+}
+export async function startDriveOAuthForSlot(env, ownerId, slotIndex, options) {
+    const now = options?.now ?? Date.now();
+    const accessMode = options?.accessMode === "readwrite" ? "readwrite" : "readonly";
+    const requestedScopes = accessMode === "readwrite" ? [...DRIVE_READWRITE_SCOPES] : [...DRIVE_READONLY_SCOPES];
     const secretStatus = inspectSecretStatus(env);
     if (!secretStatus.tokenEncryptionConfigured) {
         throw new OAuthConfigurationError("TOKEN_ENCRYPTION_KEY secret is not configured on Worker.");
@@ -61,14 +78,14 @@ export async function startDriveOAuthForSlot(env, ownerId, slotIndex, now = Date
     await updateDriveSlotStatus(env.DB, {
         slotId: slot.id,
         status: "oauth_pending",
-        statusNote: "OAuth consent initiated · awaiting callback",
+        statusNote: `OAuth consent initiated (${accessMode}) · awaiting callback`,
         now,
     });
     const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
     authUrl.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID.trim());
     authUrl.searchParams.set("redirect_uri", redirectUri);
     authUrl.searchParams.set("response_type", "code");
-    authUrl.searchParams.set("scope", DRIVE_READONLY_SCOPES.join(" "));
+    authUrl.searchParams.set("scope", requestedScopes.join(" "));
     authUrl.searchParams.set("access_type", "offline");
     authUrl.searchParams.set("prompt", "consent select_account");
     authUrl.searchParams.set("include_granted_scopes", "false");
@@ -78,6 +95,8 @@ export async function startDriveOAuthForSlot(env, ownerId, slotIndex, now = Date
     return {
         authorizationUrl: authUrl.toString(),
         slotIndex,
+        accessMode,
+        requestedScopes,
         expiresAt,
     };
 }
@@ -161,6 +180,8 @@ export async function handleDriveOAuthCallback(env, params, fetchImpl = fetch, n
     if (!linkedEmail) {
         throw new OAuthValidationError("Google userinfo did not return an account email.");
     }
+    const grantedScopes = tokenBody.scope ?? DRIVE_READONLY_SCOPES.join(" ");
+    const accessMode = deriveDriveAccessMode(grantedScopes);
     const tokenExpiresAt = typeof tokenBody.expires_in === "number" ? now + tokenBody.expires_in * 1000 : null;
     await upsertDriveTokenMetadata(env.DB, {
         ownerId: oauthState.owner_id,
@@ -169,14 +190,15 @@ export async function handleDriveOAuthCallback(env, params, fetchImpl = fetch, n
         refreshTokenIv: encryptedRefresh.iv,
         encryptedAccessToken: encryptedAccess.ciphertext,
         accessTokenIv: encryptedAccess.iv,
-        scopes: tokenBody.scope ?? DRIVE_READONLY_SCOPES.join(" "),
+        scopes: grantedScopes,
         tokenExpiresAt,
         now,
     });
+    const scopeLabel = accessMode === "readwrite" ? "Read & Write Drive" : "Read-only Drive";
     await updateDriveSlotStatus(env.DB, {
         slotId: slot.id,
         status: "linked",
-        statusNote: "Linked · Read-only Drive OAuth active (tokens encrypted in D1)",
+        statusNote: `Linked · ${scopeLabel} OAuth active (tokens encrypted in D1)`,
         googleSub: userInfo.id ?? null,
         linkedEmail,
         now,
@@ -184,6 +206,7 @@ export async function handleDriveOAuthCallback(env, params, fetchImpl = fetch, n
     return {
         slotIndex: oauthState.slot_index,
         linkedEmail,
+        accessMode,
     };
 }
 export async function refreshDriveSlotToken(env, ownerId, slotIndex, fetchImpl = fetch, now = Date.now()) {
@@ -197,7 +220,7 @@ export async function refreshDriveSlotToken(env, ownerId, slotIndex, fetchImpl =
     }
     const tokenRecord = await getDriveTokenMetadataForSlot(env.DB, ownerId, slot.id);
     if (!tokenRecord) {
-        throw new OAuthValidationError(`Drive slot ${slotIndex} has no stored OAuth credentials.`);
+        throw new DriveAuthExpiredError(`Drive slot ${slotIndex} has no stored OAuth credentials.`);
     }
     const refreshToken = await decryptSecret({
         ciphertext: tokenRecord.encrypted_refresh_token,
@@ -219,9 +242,10 @@ export async function refreshDriveSlotToken(env, ownerId, slotIndex, fetchImpl =
             await updateDriveSlotStatus(env.DB, {
                 slotId: slot.id,
                 status: "token_expired",
-                statusNote: "OAuth refresh token rejected or revoked; re-link required.",
+                statusNote: "OAuth authorization expired or revoked; reconnect required.",
                 now,
             });
+            throw new DriveAuthExpiredError(`Google authorization for slot ${slotIndex} expired or was revoked (HTTP ${refreshRes.status}). Reconnect this account.`);
         }
         throw new OAuthValidationError(`Google token refresh failed (HTTP ${refreshRes.status}).`);
     }
@@ -236,6 +260,8 @@ export async function refreshDriveSlotToken(env, ownerId, slotIndex, fetchImpl =
             ciphertext: tokenRecord.encrypted_refresh_token,
             iv: tokenRecord.refresh_token_iv,
         };
+    const scopes = body.scope ?? tokenRecord.scopes;
+    const accessMode = deriveDriveAccessMode(scopes);
     const tokenExpiresAt = typeof body.expires_in === "number" ? now + body.expires_in * 1000 : null;
     await upsertDriveTokenMetadata(env.DB, {
         ownerId,
@@ -244,19 +270,103 @@ export async function refreshDriveSlotToken(env, ownerId, slotIndex, fetchImpl =
         refreshTokenIv: encryptedRefresh.iv,
         encryptedAccessToken: encryptedAccess.ciphertext,
         accessTokenIv: encryptedAccess.iv,
-        scopes: body.scope ?? tokenRecord.scopes,
+        scopes,
         tokenExpiresAt,
         now,
     });
     await updateDriveSlotStatus(env.DB, {
         slotId: slot.id,
         status: "linked",
-        statusNote: "Linked · Access token refreshed server-side",
+        statusNote: `Linked · ${accessMode === "readwrite" ? "Read & Write" : "Read-only"} token active`,
         now,
     });
     return {
         slotIndex,
         tokenExpiresAt,
+        accessToken: body.access_token,
+        accessMode,
+    };
+}
+export async function getValidDriveCredential(env, ownerId, slotIndex, options) {
+    const fetchImpl = options?.fetchImpl ?? fetch;
+    const now = options?.now ?? Date.now();
+    const secretStatus = inspectSecretStatus(env);
+    if (!secretStatus.tokenEncryptionConfigured || !secretStatus.googleOAuthConfigured) {
+        throw new OAuthConfigurationError("Worker OAuth or encryption secrets are not configured.");
+    }
+    const slot = await getDriveSlot(env.DB, ownerId, slotIndex);
+    if (!slot || slot.status === "unlinked") {
+        throw new OAuthValidationError(`Drive slot ${slotIndex} is not linked.`);
+    }
+    if (slot.status === "token_expired" && !options?.forceRefresh) {
+        throw new DriveAuthExpiredError(`Drive slot ${slotIndex} authorization expired or was revoked. Reconnect this account.`);
+    }
+    const tokenRecord = await getDriveTokenMetadataForSlot(env.DB, ownerId, slot.id);
+    if (!tokenRecord) {
+        throw new DriveAuthExpiredError(`Drive slot ${slotIndex} has no stored OAuth credentials.`);
+    }
+    const canUseCachedAccess = !options?.forceRefresh &&
+        Boolean(tokenRecord.encrypted_access_token && tokenRecord.access_token_iv) &&
+        tokenRecord.token_expires_at !== null &&
+        tokenRecord.token_expires_at > now + ACCESS_TOKEN_EXPIRY_SKEW_MS;
+    if (canUseCachedAccess) {
+        const accessToken = await decryptSecret({
+            ciphertext: tokenRecord.encrypted_access_token,
+            iv: tokenRecord.access_token_iv,
+        }, env.TOKEN_ENCRYPTION_KEY);
+        return {
+            slotId: slot.id,
+            slotIndex,
+            linkedEmail: slot.linked_email,
+            accessToken,
+            accessMode: deriveDriveAccessMode(tokenRecord.scopes),
+            scopes: tokenRecord.scopes,
+        };
+    }
+    const refreshed = await refreshDriveSlotToken(env, ownerId, slotIndex, fetchImpl, now);
+    return {
+        slotId: slot.id,
+        slotIndex,
+        linkedEmail: slot.linked_email,
+        accessToken: refreshed.accessToken,
+        accessMode: refreshed.accessMode,
+        scopes: tokenRecord.scopes,
+    };
+}
+export async function disconnectDriveSlot(env, ownerId, slotIndex, fetchImpl = fetch, now = Date.now()) {
+    const slot = await getDriveSlot(env.DB, ownerId, slotIndex);
+    if (!slot) {
+        throw new OAuthValidationError(`Drive slot ${slotIndex} not found.`);
+    }
+    let remoteRevoked = false;
+    const tokenRecord = await getDriveTokenMetadataForSlot(env.DB, ownerId, slot.id);
+    if (tokenRecord && env.TOKEN_ENCRYPTION_KEY?.trim()) {
+        try {
+            const refreshToken = await decryptSecret({
+                ciphertext: tokenRecord.encrypted_refresh_token,
+                iv: tokenRecord.refresh_token_iv,
+            }, env.TOKEN_ENCRYPTION_KEY);
+            const revokeRes = await fetchImpl(GOOGLE_REVOKE_ENDPOINT, {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({ token: refreshToken }).toString(),
+            });
+            remoteRevoked = revokeRes.ok;
+        }
+        catch {
+            remoteRevoked = false;
+        }
+    }
+    await disconnectDriveSlotInDb(env.DB, {
+        ownerId,
+        slotId: slot.id,
+        slotIndex,
+        now,
+    });
+    return {
+        slotIndex,
+        disconnected: true,
+        remoteRevoked,
     };
 }
 //# sourceMappingURL=oauth.js.map

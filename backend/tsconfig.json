@@ -22,6 +22,8 @@
     "test/**/*.ts",
     "scripts/verify-deployment.mjs",
     "scripts/verify-d1-schema.mjs",
-    "scripts/deploy-and-verify.mjs"
+    "scripts/deploy-and-verify.mjs",
+    "scripts/validate-test-config.mjs",
+    "scripts/deploy-test-and-verify.mjs"
   ]
 }

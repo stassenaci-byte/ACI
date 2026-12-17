@@ -1,5 +1,5 @@
 import { runDatabaseAndStorageHealthCheck } from "../db/health.js";
-import { inspectSecretStatus } from "../env.js";
+import { getConfiguredGeminiModel, inspectSecretStatus } from "../env.js";
 import { jsonOk } from "../http/response.js";
 export async function handleHealthCheck(ctx) {
     const report = await runDatabaseAndStorageHealthCheck(ctx.env);
@@ -32,6 +32,12 @@ export async function handleHealthCheck(ctx) {
                 token_encryption_configured: secrets.tokenEncryptionConfigured,
                 google_oauth_configured: secrets.googleOAuthConfigured,
                 bootstrap_secret_configured: secrets.bootstrapSecretConfigured,
+                gemini_configured: secrets.geminiConfigured,
+            },
+            ai: {
+                provider: "gemini",
+                configured: secrets.geminiConfigured,
+                model: getConfiguredGeminiModel(ctx.env),
             },
         },
         checked_at: Date.now(),

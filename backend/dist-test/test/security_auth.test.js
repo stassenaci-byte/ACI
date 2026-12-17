@@ -66,20 +66,27 @@ test("Owner bootstrap enforces secret, single-owner lock, PBKDF2 login, and sess
     }), env);
     assert.equal(loginRes.status, 200);
     const loginJson = (await loginRes.json());
-    // Authenticated unfinished endpoints return explicit 501 NOT_IMPLEMENTED
-    for (const path of ["/v1/chat/turns", "/v1/files/presign"]) {
-        const stubRes = await handleWorkerRequest(new Request(`https://aci.example.workers.dev${path}`, {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${loginJson.session_token}`,
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({}),
-        }), env);
-        assert.equal(stubRes.status, 501);
-        const stubBody = (await stubRes.json());
-        assert.equal(stubBody.code, "NOT_IMPLEMENTED");
-    }
+    // Authenticated POST /v1/chat/turns validates prompt (400), while unfinished /v1/files/presign returns explicit 501 NOT_IMPLEMENTED
+    const emptyChatRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/chat/turns", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${loginJson.session_token}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+    }), env);
+    assert.equal(emptyChatRes.status, 400);
+    const stubRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/files/presign", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${loginJson.session_token}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+    }), env);
+    assert.equal(stubRes.status, 501);
+    const stubBody = (await stubRes.json());
+    assert.equal(stubBody.code, "NOT_IMPLEMENTED");
 });
 test("Bootstrap fails closed with 503 when ACI_BOOTSTRAP_SECRET is missing, empty, or whitespace-only", async () => {
     for (const invalidSecret of [undefined, "", "   \t\n  "]) {

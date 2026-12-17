@@ -75,6 +75,22 @@ enum class TurnStatus {
     Failed
 }
 
+data class ChatUsageMetrics(
+    val promptTokens: Int = 0,
+    val candidatesTokens: Int = 0,
+    val totalTokens: Int = 0
+)
+
+data class ChatSourceCitation(
+    val sourceType: String,
+    val driveSlotIndex: Int? = null,
+    val driveFileId: String? = null,
+    val fileName: String,
+    val mimeType: String? = null,
+    val groundingMode: String,
+    val excerptPreview: String? = null
+)
+
 data class ConversationTurn(
     val id: String,
     val role: TurnRole,
@@ -82,7 +98,14 @@ data class ConversationTurn(
     val attachedFileNames: List<String> = emptyList(),
     val timestampMillis: Long,
     val status: TurnStatus = TurnStatus.Delivered,
-    val errorDetail: String? = null
+    val errorDetail: String? = null,
+    val conversationId: String? = null,
+    val model: String? = null,
+    val usage: ChatUsageMetrics? = null,
+    val latencyMs: Long? = null,
+    val sources: List<ChatSourceCitation> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val savedToDriveFileName: String? = null
 )
 
 enum class CreationCategory(val label: String) {
@@ -132,7 +155,14 @@ enum class DriveSlotStatus {
     Unlinked,
     WorkerBrokerRequired,
     Linked,
+    TokenExpired,
     Error
+}
+
+enum class DriveAccessMode(val apiValue: String, val label: String) {
+    None("none", "No access"),
+    ReadOnly("readonly", "Read-Only"),
+    ReadWrite("readwrite", "Read & Write")
 }
 
 data class DriveAccountSlot(
@@ -141,7 +171,73 @@ data class DriveAccountSlot(
     val linkedEmail: String?,
     val displayLabel: String?,
     val status: DriveSlotStatus,
-    val statusNote: String
+    val statusNote: String,
+    val accessMode: DriveAccessMode = DriveAccessMode.None,
+    val canWrite: Boolean = false,
+    val lastSyncedAtMillis: Long? = null,
+    val indexedFileCount: Int = 0
+)
+
+data class DriveAccountInfo(
+    val slotIndex: Int,
+    val displayName: String?,
+    val emailAddress: String?,
+    val limitBytes: Long?,
+    val usageBytes: Long?,
+    val usageInDriveBytes: Long?
+)
+
+data class DriveFileItem(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val parents: List<String> = emptyList(),
+    val modifiedTime: String? = null,
+    val webViewLink: String? = null,
+    val isFolder: Boolean = false,
+    val isGoogleWorkspaceDoc: Boolean = false,
+    val exportFormats: List<String> = emptyList(),
+    val contentCategory: String = "binary_other",
+    val canEdit: Boolean = false,
+    val canDelete: Boolean = false,
+    val canRename: Boolean = false
+)
+
+data class DriveFolderBreadcrumb(
+    val folderId: String,
+    val name: String
+)
+
+data class DriveSyncReport(
+    val slotIndex: Int,
+    val mode: String,
+    val filesIndexedOrUpdated: Int,
+    val filesRemoved: Int,
+    val totalActiveIndexed: Int,
+    val syncedAtMillis: Long
+)
+
+data class DriveIngestionReport(
+    val fileId: String,
+    val fileName: String,
+    val mimeType: String,
+    val contentCategory: String,
+    val sizeBytes: Long,
+    val extractionStatus: String,
+    val intelligenceStatus: String,
+    val textExcerpt: String?,
+    val limitationsNote: String?,
+    val archiveEntryCount: Int = 0
+)
+
+data class AiConfigInfo(
+    val provider: String = "gemini",
+    val configured: Boolean = false,
+    val defaultModel: String = "gemini-2.5-flash",
+    val allowedModels: List<String> = listOf("gemini-2.5-flash", "gemini-2.5-pro"),
+    val streamingSupported: Boolean = true,
+    val structuredOutputSupported: Boolean = true
 )
 
 data class AciSettings(

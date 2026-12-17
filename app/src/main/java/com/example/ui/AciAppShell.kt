@@ -150,6 +150,12 @@ fun AciAppShell(viewModel: AciViewModel) {
     val selectedCategory by viewModel.selectedCreationCategory.collectAsStateWithLifecycle()
     val memoryState by viewModel.memoryState.collectAsStateWithLifecycle()
     val driveSlots by viewModel.driveSlots.collectAsStateWithLifecycle()
+    val driveBrowserState by viewModel.driveBrowserState.collectAsStateWithLifecycle()
+    val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
+    val selectedGeminiModel by viewModel.selectedGeminiModel.collectAsStateWithLifecycle()
+    val attachedDriveFiles by viewModel.attachedDriveFiles.collectAsStateWithLifecycle()
+    val saveReplyToDriveSlot by viewModel.saveReplyToDriveSlot.collectAsStateWithLifecycle()
+    val saveReplyToDriveName by viewModel.saveReplyToDriveName.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
 
@@ -344,7 +350,17 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onToggleAttachFile = viewModel::toggleAttachFile,
                                 onClearConversation = viewModel::clearConversation,
                                 onNavigateToSettings = { openSettings() },
-                                onNavigateToFiles = { navigateTopLevel(AciRoutes.ROUTE_FILES) }
+                                onNavigateToFiles = { navigateTopLevel(AciRoutes.ROUTE_FILES) },
+                                aiConfig = aiConfig,
+                                selectedModel = selectedGeminiModel,
+                                onSelectModel = viewModel::selectGeminiModel,
+                                attachedDriveFiles = attachedDriveFiles,
+                                onToggleAttachDriveFile = viewModel::toggleAttachDriveFile,
+                                driveSlots = driveSlots,
+                                saveReplyToDriveSlot = saveReplyToDriveSlot,
+                                saveReplyToDriveName = saveReplyToDriveName,
+                                onConfigureSaveReplyToDrive = viewModel::configureSaveReplyToDrive,
+                                onNavigateToStorage = { navigateTopLevel(AciRoutes.ROUTE_STORAGE) }
                             )
                         }
 
@@ -386,8 +402,28 @@ fun AciAppShell(viewModel: AciViewModel) {
                             StorageScreen(
                                 driveSlots = driveSlots,
                                 connectionState = connectionState,
-                                onInitiateSlotLink = viewModel::initiateDriveSlotLink,
-                                onNavigateToSettings = { openSettings() }
+                                onInitiateSlotLink = { idx -> viewModel.initiateDriveSlotLink(idx) },
+                                onNavigateToSettings = { openSettings() },
+                                onInitiateSlotLinkWithMode = viewModel::initiateDriveSlotLink,
+                                onDisconnectSlot = viewModel::disconnectDriveSlot,
+                                onRefreshSlotToken = viewModel::refreshDriveSlotToken,
+                                onBrowseSlot = viewModel::openDriveSlotBrowser,
+                                onSyncSlot = { idx -> viewModel.syncDriveSlot(idx) },
+                                browserState = driveBrowserState,
+                                attachedDriveFiles = attachedDriveFiles,
+                                onSearchQueryChange = viewModel::updateDriveSearchQuery,
+                                onSearchSubmit = viewModel::searchActiveDriveSlot,
+                                onNavigateBreadcrumb = viewModel::navigateDriveBreadcrumb,
+                                onOpenFolder = viewModel::openDriveFolder,
+                                onLoadMore = viewModel::loadMoreDriveFiles,
+                                onCreateFolder = viewModel::createDriveFolder,
+                                onUploadUri = viewModel::uploadUriToActiveDrive,
+                                onDownloadAndStage = viewModel::downloadAndStageDriveFile,
+                                onRenameFile = viewModel::renameDriveFile,
+                                onDeleteFile = viewModel::deleteDriveFile,
+                                onInspectIngestion = viewModel::inspectDriveIngestion,
+                                onDismissIngestionReport = viewModel::dismissDriveIngestionReport,
+                                onToggleAttachToPrompt = viewModel::toggleAttachDriveFile
                             )
                         }
 

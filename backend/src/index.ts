@@ -7,13 +7,33 @@ import {
   handleOwnerLogout,
   handleOwnerSessionStatus,
 } from "./routes/auth.js";
-import { handleChatTurn } from "./routes/chat.js";
+import {
+  handleChatTurn,
+  handleGetAiConfig,
+  handleGetConversationTurns,
+  handleListConversations,
+} from "./routes/chat.js";
 import { handleListCreations } from "./routes/creations.js";
 import {
+  handleCreateDriveFolder,
+  handleDeleteDriveFile,
+  handleDisconnectDriveSlot,
+  handleDownloadDriveFile,
   handleDriveOAuthCallbackRoute,
+  handleGetDriveAccountAbout,
+  handleGetDriveFileMetadata,
+  handleGetDriveSyncStatus,
+  handleIngestDriveFile,
+  handleListDriveFiles,
   handleListDriveSlots,
+  handleQueryDriveIndex,
   handleRefreshDriveSlot,
   handleStartDriveOAuth,
+  handleStartResumableUpload,
+  handleTriggerDriveSync,
+  handleUpdateDriveFile,
+  handleUploadDriveFile,
+  handleUploadResumableChunk,
 } from "./routes/drive.js";
 import { handleListFiles, handlePresignUpload } from "./routes/files.js";
 import { handleHealthCheck } from "./routes/health.js";
@@ -52,20 +72,58 @@ export function createWorkerRouter(): Router {
   router.get("/v1/owner/session", withDatabase(handleOwnerSessionStatus));
   router.post("/v1/owner/logout", withDatabase(handleOwnerLogout));
 
-  // Five-slot Google Drive OAuth & non-destructive read-only status
+  // Five-slot Google Drive OAuth & account lifecycle
   router.get("/v1/drive/slots", withDatabase(handleListDriveSlots));
   router.post("/v1/drive/slots/:slotIndex/oauth/start", withDatabase(handleStartDriveOAuth));
   router.get("/v1/drive/oauth/callback", withDatabase(handleDriveOAuthCallbackRoute));
   router.post("/v1/drive/slots/:slotIndex/refresh", withDatabase(handleRefreshDriveSlot));
+  router.post("/v1/drive/slots/:slotIndex/disconnect", withDatabase(handleDisconnectDriveSlot));
+  router.get("/v1/drive/slots/:slotIndex/account", withDatabase(handleGetDriveAccountAbout));
 
-  // Files, Jobs, Creations, Knowledge Memory & Chat (explicit 501 where not implemented)
+  // Google Drive files, folders, uploads, ingestion & synchronization
+  // Note: static routes (/files/folders, /files/upload) MUST precede parameterized /files/:fileId
+  router.get("/v1/drive/slots/:slotIndex/files", withDatabase(handleListDriveFiles));
+  router.post("/v1/drive/slots/:slotIndex/files/folders", withDatabase(handleCreateDriveFolder));
+  router.post("/v1/drive/slots/:slotIndex/files/upload", withDatabase(handleUploadDriveFile));
+  router.post(
+    "/v1/drive/slots/:slotIndex/files/upload/resumable/start",
+    withDatabase(handleStartResumableUpload)
+  );
+  router.put(
+    "/v1/drive/slots/:slotIndex/files/upload/resumable/:sessionId",
+    withDatabase(handleUploadResumableChunk)
+  );
+  router.get("/v1/drive/slots/:slotIndex/files/:fileId", withDatabase(handleGetDriveFileMetadata));
+  router.get(
+    "/v1/drive/slots/:slotIndex/files/:fileId/download",
+    withDatabase(handleDownloadDriveFile)
+  );
+  router.patch("/v1/drive/slots/:slotIndex/files/:fileId", withDatabase(handleUpdateDriveFile));
+  router.delete("/v1/drive/slots/:slotIndex/files/:fileId", withDatabase(handleDeleteDriveFile));
+  router.post(
+    "/v1/drive/slots/:slotIndex/files/:fileId/ingest",
+    withDatabase(handleIngestDriveFile)
+  );
+  router.post("/v1/drive/slots/:slotIndex/sync", withDatabase(handleTriggerDriveSync));
+  router.get("/v1/drive/slots/:slotIndex/sync", withDatabase(handleGetDriveSyncStatus));
+  router.get("/v1/drive/slots/:slotIndex/index", withDatabase(handleQueryDriveIndex));
+
+  // Server-side Gemini AI configuration & grounded chat runtime
+  router.get("/v1/ai/config", withDatabase(handleGetAiConfig));
+  router.get("/v1/chat/conversations", withDatabase(handleListConversations));
+  router.get(
+    "/v1/chat/conversations/:conversationId/turns",
+    withDatabase(handleGetConversationTurns)
+  );
+  router.post("/v1/chat/turns", withDatabase(handleChatTurn));
+
+  // Files, Jobs, Creations & Knowledge Memory
   router.get("/v1/files", withDatabase(handleListFiles));
   router.post("/v1/files/presign", withDatabase(handlePresignUpload));
   router.get("/v1/jobs", withDatabase(handleListJobs));
   router.get("/v1/jobs/:jobId", withDatabase(handleGetJobDetail));
   router.get("/v1/creations", withDatabase(handleListCreations));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
-  router.post("/v1/chat/turns", withDatabase(handleChatTurn));
 
   return router;
 }

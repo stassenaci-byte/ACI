@@ -35,9 +35,9 @@ class BackendApiException(
 ) : IllegalStateException(displayMessage)
 
 class BackendGateway(
-    private val sessionStore: OwnerSessionStore? = null,
+    internal val sessionStore: OwnerSessionStore? = null,
     private val httpLogger: HttpLoggingInterceptor.Logger? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    internal val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clientBuilderCustomizer: ((OkHttpClient.Builder) -> Unit)? = null
 ) {
 
@@ -84,7 +84,7 @@ class BackendGateway(
         redactHeader("Cookie")
     }
 
-    private fun createApi(normalizedBaseUrl: String, timeoutSeconds: Int): AciBackendApi {
+    internal fun createApi(normalizedBaseUrl: String, timeoutSeconds: Int): AciBackendApi {
         val logging = createLoggingInterceptor()
 
         val clientBuilder = OkHttpClient.Builder()
@@ -173,6 +173,20 @@ class BackendGateway(
                 ?: "Owner bootstrap is unavailable because ACI_BOOTSTRAP_SECRET is not configured on the Worker."
             "D1_NOT_CONFIGURED" -> backendMessage
                 ?: "Cloudflare D1 database binding (DB) is not configured on the Worker."
+            "DRIVE_AUTH_EXPIRED" -> backendMessage
+                ?: "Google Drive access expired or was revoked. Reconnect this slot in Storage."
+            "INSUFFICIENT_DRIVE_SCOPE" -> backendMessage
+                ?: "This Drive slot is linked as Read-Only. Re-authorize with Read & Write access to modify Drive files."
+            "DRIVE_RATE_LIMITED" -> backendMessage
+                ?: "Google Drive API rate limit reached. Please retry shortly."
+            "AI_NOT_CONFIGURED" -> backendMessage
+                ?: "Gemini AI is not configured on the Cloudflare Worker."
+            "AI_RATE_LIMITED", "AI_QUOTA_EXHAUSTED" -> backendMessage
+                ?: "Gemini API rate or quota limit reached. Please wait and retry."
+            "AI_TIMEOUT" -> backendMessage
+                ?: "Gemini inference timed out on the Worker."
+            "CONFIRMATION_REQUIRED" -> backendMessage
+                ?: "Explicit deletion confirmation is required."
             "INTERNAL_ERROR" -> backendMessage ?: "Worker encountered an internal error. Please try again."
             else -> backendMessage ?: "HTTP $httpCode: ${responseFallbackMessage(httpCode)}"
         }
@@ -196,9 +210,12 @@ class BackendGateway(
         return authHeader.substring(7).trim().takeIf { it.isNotEmpty() }
     }
 
-    private suspend fun handleProtectedFailure(response: Response<*>): BackendApiException {
+    internal suspend fun handleProtectedFailure(response: Response<*>): BackendApiException {
         val parsed = parseBackendApiException(response)
         if (response.code() == 401) {
+            if (parsed.code == "DRIVE_AUTH_EXPIRED") {
+                return parsed
+            }
             val sentToken = extractSentBearerToken(response)
             val cleared = if (sentToken != null && sessionStore != null) {
                 sessionStore.clearSessionIfMatches(sentToken)

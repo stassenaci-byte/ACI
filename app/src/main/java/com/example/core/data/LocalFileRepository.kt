@@ -10,8 +10,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
 import java.util.UUID
+
+data class LocalUploadPayload(
+    val displayName: String,
+    val mimeType: String,
+    val bytes: ByteArray
+)
 
 class LocalFileRepository(private val context: Context) {
 
@@ -50,6 +58,64 @@ class LocalFileRepository(private val context: Context) {
         Result.success(entities.map { it.toModel() })
     }
 
+    suspend fun stageDownloadedFile(
+        displayName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Result<StagedFile> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, "staged_downloads").apply { mkdirs() }
+            val safeName = displayName.replace(Regex("[/\\\\:*?\"<>|\\r\\n]"), "_").ifBlank { "download.bin" }
+            val target = File(dir, "${System.currentTimeMillis()}_$safeName")
+            target.writeBytes(bytes)
+            val uriString = Uri.fromFile(target).toString()
+            val entity = StagedFileEntity(
+                id = UUID.randomUUID().toString(),
+                uriString = uriString,
+                displayName = safeName,
+                mimeType = mimeType,
+                sizeBytes = bytes.size.toLong(),
+                addedAtMillis = System.currentTimeMillis(),
+                syncState = FileSyncState.StagedLocally.name
+            )
+            dao.upsertAll(listOf(entity))
+            entity.toModel()
+        }
+    }
+
+    suspend fun readUploadPayload(
+        uri: Uri,
+        maxBytes: Int = MAX_CLIENT_UPLOAD_READ_BYTES
+    ): Result<LocalUploadPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val metadata = queryFileMetadata(uri)
+            val stream = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to read selected file.")
+            val bytes = stream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IllegalArgumentException(
+                            "File exceeds ${formatBytes(maxBytes.toLong())} Android upload buffer limit."
+                        )
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+            LocalUploadPayload(
+                displayName = metadata.displayName,
+                mimeType = metadata.mimeType,
+                bytes = bytes
+            )
+        }
+    }
+
     suspend fun removeFile(id: String) = withContext(Dispatchers.IO) {
         dao.deleteById(id)
     }
@@ -65,6 +131,14 @@ class LocalFileRepository(private val context: Context) {
     )
 
     private fun queryFileMetadata(uri: Uri): UriMetadata {
+        if (uri.scheme == "file") {
+            val f = uri.path?.let(::File)
+            return UriMetadata(
+                displayName = f?.name ?: "local_file",
+                mimeType = "application/octet-stream",
+                sizeBytes = f?.length() ?: -1L
+            )
+        }
         val resolver = context.contentResolver
         val mimeType = resolver.getType(uri) ?: "application/octet-stream"
         var name = uri.lastPathSegment?.substringAfterLast('/') ?: "selected_file"
@@ -92,6 +166,8 @@ class LocalFileRepository(private val context: Context) {
     }
 
     companion object {
+        private const val MAX_CLIENT_UPLOAD_READ_BYTES = 24 * 1024 * 1024
+
         fun formatBytes(bytes: Long): String {
             if (bytes < 0) return "Unknown size"
             if (bytes < 1024) return "$bytes B"

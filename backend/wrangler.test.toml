@@ -1,0 +1,22 @@
+# Isolated Cloudflare Test Worker Configuration for ACI
+# Targets ONLY test Worker "aci-test" and test D1 database ID "4a51965d-eae0-4413-b360-a07f778849f9".
+# Production Worker, production D1 database, and R2 buckets are intentionally excluded.
+
+name = "aci-test"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+workers_dev = true
+
+[vars]
+ACI_VERSION = "0.1.0-test"
+ACI_ENVIRONMENT = "test"
+GOOGLE_OAUTH_REDIRECT_URI = "https://aci-test.stassenaci.workers.dev/v1/drive/oauth/callback"
+GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_ALLOWED_MODELS = "gemini-2.5-flash,gemini-2.5-pro"
+
+[[d1_databases]]
+binding = "DB"
+# Confirmed Cloudflare test D1 database for aci-test
+database_name = "aci-test-db"
+database_id = "4a51965d-eae0-4413-b360-a07f778849f9"
+migrations_dir = "migrations"

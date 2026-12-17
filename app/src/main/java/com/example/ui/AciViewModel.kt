@@ -7,19 +7,27 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.di.AciDependencies
 import com.example.core.model.AciSettings
+import com.example.core.model.AiConfigInfo
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.BackgroundTask
+import com.example.core.model.ChatSourceCitation
+import com.example.core.model.ChatUsageMetrics
 import com.example.core.model.ConversationTurn
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
 import com.example.core.model.DeviceNetworkStatus
+import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
-import com.example.core.model.DriveSlotStatus
+import com.example.core.model.DriveFileItem
 import com.example.core.model.OwnerAuthState
 import com.example.core.model.StagedFile
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
 import com.example.core.network.BackendApiException
+import com.example.core.network.ChatDriveContextDto
+import com.example.core.network.ChatSaveToDriveDto
+import com.example.core.network.ChatTurnRequest
+import com.example.core.network.sendGroundedChatTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -110,14 +118,37 @@ class AciViewModel(
     private val _memoryState = MutableStateFlow(MemoryTelemetryState())
     val memoryState: StateFlow<MemoryTelemetryState> = _memoryState.asStateFlow()
 
-    private val _driveSlots = MutableStateFlow(createInitialDriveSlots())
-    val driveSlots: StateFlow<List<DriveAccountSlot>> = _driveSlots.asStateFlow()
+    private val _uiNotice = MutableStateFlow<String?>(null)
+    val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
 
     private val _pendingOAuthUrl = MutableStateFlow<String?>(null)
     val pendingOAuthUrl: StateFlow<String?> = _pendingOAuthUrl.asStateFlow()
 
-    private val _uiNotice = MutableStateFlow<String?>(null)
-    val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
+    private val connector = GoogleConnectorController(
+        container = container,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        taskTracker = taskTracker,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onPendingOAuthUrl = { url -> _pendingOAuthUrl.value = url },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
+    val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
+    val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
+    val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
+    val selectedGeminiModel: StateFlow<String> = connector.selectedModel
+    val attachedDriveFiles: StateFlow<List<AttachedDriveFile>> = connector.attachedDriveFiles
+    val saveReplyToDriveSlot: StateFlow<Int?> = connector.saveReplyToDriveSlot
+    val saveReplyToDriveName: StateFlow<String> = connector.saveReplyToDriveName
+
+    private val _activeConversationId = MutableStateFlow<String?>(null)
+    val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
 
     private val authGeneration = AtomicLong(0L)
 
@@ -127,6 +158,7 @@ class AciViewModel(
                 if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
                     authGeneration.incrementAndGet()
                     _ownerAuthState.value = OwnerAuthState.SignedOut
+                    connector.resetOnUrlClearedOrSignOut()
                     _uiNotice.value = notice
                 }
             }
@@ -248,6 +280,7 @@ class AciViewModel(
                         expiresAtMillis = record.expiresAtMillis,
                         lastVerifiedAtMillis = System.currentTimeMillis()
                     )
+                    connector.refreshMetadataSilently()
                     _uiNotice.value = "Owner account initialized and signed in."
                 }.onFailure { err ->
                     val apiErr = err as? BackendApiException
@@ -328,6 +361,7 @@ class AciViewModel(
                         expiresAtMillis = record.expiresAtMillis,
                         lastVerifiedAtMillis = System.currentTimeMillis()
                     )
+                    connector.refreshMetadataSilently()
                     _uiNotice.value = "Signed in as ${record.owner.displayName}."
                 }.onFailure { err ->
                     val apiErr = err as? BackendApiException
@@ -437,6 +471,7 @@ class AciViewModel(
                 sessionId = status.sessionId,
                 lastVerifiedAtMillis = System.currentTimeMillis()
             )
+            connector.refreshMetadataSilently()
             if (!silentIfOffline) {
                 _uiNotice.value = "Owner session verified."
             }
@@ -476,6 +511,8 @@ class AciViewModel(
             )
             if (authGeneration.get() == opGeneration) {
                 _ownerAuthState.value = OwnerAuthState.SignedOut
+                connector.resetOnUrlClearedOrSignOut()
+                _activeConversationId.value = null
             }
             result.onSuccess {
                 taskTracker.completeTask(taskId, "Session revoked and cleared")
@@ -544,6 +581,14 @@ class AciViewModel(
             .filter { it.id in _attachedFileIds.value }
             .map { it.displayName }
 
+        val driveAttachments = attachedDriveFiles.value
+        val combinedAttachedLabels = attachedNames + driveAttachments.map {
+            "DRV-0${it.slotIndex}: ${it.file.name}"
+        }
+        val selectedModel = selectedGeminiModel.value
+        val targetSaveSlot = saveReplyToDriveSlot.value
+        val targetSaveName = saveReplyToDriveName.value
+
         _isSendingTurn.value = true
         _promptDraft.value = ""
         _attachedFileIds.value = emptySet()
@@ -556,7 +601,7 @@ class AciViewModel(
                         id = UUID.randomUUID().toString(),
                         role = TurnRole.User,
                         content = text,
-                        attachedFileNames = attachedNames,
+                        attachedFileNames = combinedAttachedLabels,
                         timestampMillis = System.currentTimeMillis(),
                         status = TurnStatus.BlockedNotConfigured
                     )
@@ -580,7 +625,7 @@ class AciViewModel(
                         id = UUID.randomUUID().toString(),
                         role = TurnRole.User,
                         content = text,
-                        attachedFileNames = attachedNames,
+                        attachedFileNames = combinedAttachedLabels,
                         timestampMillis = System.currentTimeMillis(),
                         status = TurnStatus.BlockedNotConfigured
                     )
@@ -601,24 +646,59 @@ class AciViewModel(
                     id = userTurnId,
                     role = TurnRole.User,
                     content = text,
-                    attachedFileNames = attachedNames,
+                    attachedFileNames = combinedAttachedLabels,
                     timestampMillis = System.currentTimeMillis(),
                     status = TurnStatus.Sending
                 )
                 _conversationTurns.update { it + userTurn }
 
+                val driveCtx = driveAttachments.firstOrNull()?.let { first ->
+                    val slot = first.slotIndex
+                    ChatDriveContextDto(
+                        slotIndex = slot,
+                        fileIds = driveAttachments.filter { it.slotIndex == slot }.map { it.file.id }
+                    )
+                }
+                val saveToDriveDto = if (targetSaveSlot != null && targetSaveName.isNotBlank()) {
+                    ChatSaveToDriveDto(
+                        slotIndex = targetSaveSlot,
+                        fileName = targetSaveName,
+                        mimeType = "text/markdown"
+                    )
+                } else null
+
                 val taskId = taskTracker.startTask(
-                    title = "Cognitive turn request",
-                    detail = "POST /v1/chat/turns"
+                    title = "Gemini turn ($selectedModel)",
+                    detail = if (driveCtx != null) {
+                        "Grounded in ${driveCtx.fileIds.size} Drive file(s)"
+                    } else {
+                        "POST /v1/chat/turns"
+                    }
                 )
-                val result = gateway.sendChatTurn(
+                val result = gateway.sendGroundedChatTurn(
                     rawUrl = currentSettings.workerBaseUrl,
-                    timeoutSeconds = currentSettings.timeoutSeconds,
-                    prompt = text,
-                    attachedFileNames = attachedNames
+                    timeoutSeconds = currentSettings.timeoutSeconds.coerceAtLeast(30),
+                    request = ChatTurnRequest(
+                        prompt = text,
+                        attachedFileNames = attachedNames,
+                        conversationId = _activeConversationId.value,
+                        model = selectedModel,
+                        driveContext = driveCtx,
+                        saveToDrive = saveToDriveDto
+                    )
                 )
                 result.onSuccess { response ->
-                    taskTracker.completeTask(taskId, "Received turn ${response.turnId}")
+                    taskTracker.completeTask(
+                        taskId,
+                        "Gemini (${response.model ?: selectedModel}) · ${response.usage?.totalTokens ?: 0} tokens"
+                    )
+                    if (!response.conversationId.isNullOrBlank()) {
+                        _activeConversationId.value = response.conversationId
+                    }
+                    connector.clearAttachedDriveFiles()
+                    if (targetSaveSlot != null) {
+                        connector.configureSaveReplyToDrive(null)
+                    }
                     _conversationTurns.update { turns ->
                         turns.map {
                             if (it.id == userTurnId) it.copy(status = TurnStatus.Delivered) else it
@@ -627,7 +707,30 @@ class AciViewModel(
                             role = TurnRole.Assistant,
                             content = response.reply,
                             timestampMillis = System.currentTimeMillis(),
-                            status = TurnStatus.Delivered
+                            status = TurnStatus.Delivered,
+                            conversationId = response.conversationId,
+                            model = response.model ?: selectedModel,
+                            usage = response.usage?.let {
+                                ChatUsageMetrics(
+                                    promptTokens = it.promptTokens,
+                                    candidatesTokens = it.candidatesTokens,
+                                    totalTokens = it.totalTokens
+                                )
+                            },
+                            latencyMs = response.latencyMs,
+                            sources = response.sources.map { s ->
+                                ChatSourceCitation(
+                                    sourceType = s.sourceType,
+                                    driveSlotIndex = s.driveSlotIndex,
+                                    driveFileId = s.driveFileId,
+                                    fileName = s.fileName,
+                                    mimeType = s.mimeType,
+                                    groundingMode = s.groundingMode,
+                                    excerptPreview = s.excerptPreview
+                                )
+                            },
+                            warnings = response.warnings,
+                            savedToDriveFileName = response.savedDriveFile?.name
                         )
                     }
                 }.onFailure { err ->
@@ -657,6 +760,7 @@ class AciViewModel(
 
     fun clearConversation() {
         _conversationTurns.value = emptyList()
+        _activeConversationId.value = null
     }
 
     fun saveWorkerUrl(rawUrl: String, runProbeAfterSave: Boolean = true) {
@@ -667,7 +771,7 @@ class AciViewModel(
                 _connectionState.value = BackendConnectionState.NotConfigured
                 _creationsState.value = CreationsUiState.NotConfigured
                 _memoryState.value = MemoryTelemetryState()
-                _driveSlots.value = createInitialDriveSlots()
+                connector.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
             } else if (runProbeAfterSave) {
                 probeBackendHealth(overrideUrl = trimmed)
@@ -810,77 +914,54 @@ class AciViewModel(
         }
     }
 
-    fun initiateDriveSlotLink(slotIndex: Int) {
-        viewModelScope.launch {
-            val currentSettings = effectiveSettings()
-            if (currentSettings.workerBaseUrl.isBlank()) {
-                _driveSlots.update { list ->
-                    list.map {
-                        if (it.slotIndex == slotIndex) {
-                            it.copy(
-                                status = DriveSlotStatus.WorkerBrokerRequired,
-                                statusNote = "Configure Cloudflare Worker OAuth broker URL in Settings first."
-                            )
-                        } else {
-                            it
-                        }
-                    }
-                }
-                return@launch
-            }
+    fun selectGeminiModel(model: String) = connector.selectGeminiModel(model)
 
-            val session = sessionStore.hydrateCacheIfNeeded()
-            if (session == null) {
-                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
-                    _ownerAuthState.value = OwnerAuthState.SignedOut
-                }
-                val msg = "Owner sign-in required. Open Settings to sign in before linking Google Drive."
-                _driveSlots.update { list ->
-                    list.map {
-                        if (it.slotIndex == slotIndex) {
-                            it.copy(
-                                status = DriveSlotStatus.Error,
-                                statusNote = msg
-                            )
-                        } else {
-                            it
-                        }
-                    }
-                }
-                _uiNotice.value = msg
-                return@launch
-            }
+    fun configureSaveReplyToDrive(slotIndex: Int?, fileName: String? = null) =
+        connector.configureSaveReplyToDrive(slotIndex, fileName)
 
-            val taskId = taskTracker.startTask(
-                title = "Drive OAuth Slot 0$slotIndex",
-                detail = "POST /v1/drive/slots/$slotIndex/oauth/start"
-            )
-            val result = gateway.startDriveOAuth(
-                rawUrl = currentSettings.workerBaseUrl,
-                timeoutSeconds = currentSettings.timeoutSeconds,
-                slotIndex = slotIndex
-            )
-            result.onSuccess { authUrl ->
-                taskTracker.completeTask(taskId, "Received OAuth authorization URL")
-                _pendingOAuthUrl.value = authUrl
-            }.onFailure { err ->
-                val msg = err.localizedMessage ?: "OAuth broker unavailable"
-                taskTracker.failTask(taskId, msg)
-                _driveSlots.update { list ->
-                    list.map {
-                        if (it.slotIndex == slotIndex) {
-                            it.copy(
-                                status = DriveSlotStatus.Error,
-                                statusNote = msg
-                            )
-                        } else {
-                            it
-                        }
-                    }
-                }
-            }
-        }
-    }
+    fun toggleAttachDriveFile(slotIndex: Int, file: DriveFileItem) =
+        connector.toggleAttachDriveFile(slotIndex, file)
+
+    fun refreshDriveSlots() = connector.refreshDriveSlots()
+
+    fun initiateDriveSlotLink(slotIndex: Int, accessMode: DriveAccessMode = DriveAccessMode.ReadOnly) =
+        connector.initiateDriveSlotLink(slotIndex, accessMode)
+
+    fun disconnectDriveSlot(slotIndex: Int) = connector.disconnectDriveSlot(slotIndex)
+
+    fun refreshDriveSlotToken(slotIndex: Int) = connector.refreshDriveSlotToken(slotIndex)
+
+    fun openDriveSlotBrowser(slotIndex: Int) = connector.openDriveSlotBrowser(slotIndex)
+
+    fun openDriveFolder(folder: DriveFileItem) = connector.openDriveFolder(folder)
+
+    fun navigateDriveBreadcrumb(index: Int) = connector.navigateDriveBreadcrumb(index)
+
+    fun updateDriveSearchQuery(query: String) = connector.updateDriveSearchQuery(query)
+
+    fun searchActiveDriveSlot() = connector.searchActiveDriveSlot()
+
+    fun loadMoreDriveFiles() = connector.loadMoreDriveFiles()
+
+    fun createDriveFolder(name: String) = connector.createDriveFolder(name)
+
+    fun uploadUriToActiveDrive(uri: Uri) = connector.uploadUriToActiveDrive(uri)
+
+    fun downloadAndStageDriveFile(slotIndex: Int, file: DriveFileItem, exportMimeType: String? = null) =
+        connector.downloadAndStageDriveFile(slotIndex, file, exportMimeType)
+
+    fun renameDriveFile(slotIndex: Int, fileId: String, newName: String) =
+        connector.renameDriveFile(slotIndex, fileId, newName)
+
+    fun deleteDriveFile(slotIndex: Int, file: DriveFileItem, permanent: Boolean = false) =
+        connector.deleteDriveFile(slotIndex, file, permanent)
+
+    fun inspectDriveIngestion(slotIndex: Int, file: DriveFileItem, persistKnowledge: Boolean = false) =
+        connector.inspectDriveIngestion(slotIndex, file, persistKnowledge)
+
+    fun dismissDriveIngestionReport() = connector.dismissIngestionReport()
+
+    fun syncDriveSlot(slotIndex: Int, mode: String = "auto") = connector.syncDriveSlot(slotIndex, mode)
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null
@@ -911,18 +992,6 @@ class AciViewModel(
     fun dismissNotice() {
         _uiNotice.value = null
     }
-
-    private fun createInitialDriveSlots(): List<DriveAccountSlot> =
-        (1..5).map { idx ->
-            DriveAccountSlot(
-                slotIndex = idx,
-                slotCode = "DRV-0$idx",
-                linkedEmail = null,
-                displayLabel = "Drive Slot $idx",
-                status = DriveSlotStatus.Unlinked,
-                statusNote = "Unlinked · OAuth brokered server-side"
-            )
-        }
 
     class Factory(private val container: AciDependencies) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

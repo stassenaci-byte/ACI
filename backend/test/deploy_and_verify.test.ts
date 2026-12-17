@@ -25,6 +25,7 @@ async function getCompleteSchemaReport() {
   return verifySqliteMasterRows(rows, [
     { name: "0001_initial_schema.sql" },
     { name: "0002_owner_singleton_and_auth_limits.sql" },
+    { name: "0003_google_connector_foundation.sql" },
   ]);
 }
 

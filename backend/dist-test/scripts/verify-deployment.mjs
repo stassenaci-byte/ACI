@@ -95,7 +95,7 @@ export async function verifyDeployment(options = {}) {
             record(results, "FAILED", "Security headers on /v1/health", `Unexpected headers: x-content-type-options=${xcto}, x-frame-options=${xfo}, cache-control=${cacheCtrl}`);
         }
         const rawText = healthParsed.raw;
-        const hasSecretLeak = /"(TOKEN_ENCRYPTION_KEY|GOOGLE_OAUTH_CLIENT_SECRET|ACI_BOOTSTRAP_SECRET|refresh_token|access_token)"\s*:/i.test(rawText);
+        const hasSecretLeak = /"(TOKEN_ENCRYPTION_KEY|GOOGLE_OAUTH_CLIENT_SECRET|ACI_BOOTSTRAP_SECRET|GEMINI_API_KEY|refresh_token|access_token)"\s*:/i.test(rawText);
         if (!hasSecretLeak) {
             record(results, "VERIFIED", "No secret leakage in /v1/health", "No secret keys or token values exposed");
         }
@@ -162,6 +162,12 @@ export async function verifyDeployment(options = {}) {
         }
         else {
             record(results, strict ? "FAILED" : "NOT TESTED", "Cloudflare Worker secrets flags", `Missing configured secrets: ${missingSecrets.join(", ")}`);
+        }
+        if (sec.gemini_configured === true) {
+            record(results, "VERIFIED", "Gemini secret flag (GEMINI_API_KEY)", `Configured (model=${body.checks?.ai?.model ?? "default"})`);
+        }
+        else {
+            record(results, "NOT TESTED", "Gemini secret flag (GEMINI_API_KEY)", "GEMINI_API_KEY not reported configured in /v1/health");
         }
     }
     else if (healthRes) {
@@ -244,13 +250,13 @@ export async function verifyDeployment(options = {}) {
             const chatRes = await fetchImpl(`${baseUrl}/v1/chat/turns`, {
                 method: "POST",
                 headers: { ...headers, "Content-Type": "application/json" },
-                body: JSON.stringify({ prompt: "healthcheck" }),
+                body: JSON.stringify({ prompt: "" }),
             });
-            if (chatRes.status === 501) {
-                record(results, "VERIFIED", "Explicit stub POST /v1/chat/turns", "HTTP 501 NOT_IMPLEMENTED");
+            if (chatRes.status === 400 || chatRes.status === 503 || chatRes.status === 200) {
+                record(results, "VERIFIED", "Authenticated Gemini route POST /v1/chat/turns", `HTTP ${chatRes.status}`);
             }
             else {
-                record(results, "FAILED", "Explicit stub POST /v1/chat/turns", `Expected 501, got ${chatRes.status}`);
+                record(results, "FAILED", "Authenticated Gemini route POST /v1/chat/turns", `Unexpected HTTP ${chatRes.status}`);
             }
         }
         catch (err) {
