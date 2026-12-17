@@ -66,7 +66,7 @@ test("Owner bootstrap enforces secret, single-owner lock, PBKDF2 login, and sess
     }), env);
     assert.equal(loginRes.status, 200);
     const loginJson = (await loginRes.json());
-    // Authenticated POST /v1/chat/turns validates prompt (400), while unfinished /v1/files/presign returns explicit 501 NOT_IMPLEMENTED
+    // Authenticated POST /v1/chat/turns and POST /v1/files/presign validate inputs (400 on empty body)
     const emptyChatRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/chat/turns", {
         method: "POST",
         headers: {
@@ -76,7 +76,7 @@ test("Owner bootstrap enforces secret, single-owner lock, PBKDF2 login, and sess
         body: JSON.stringify({}),
     }), env);
     assert.equal(emptyChatRes.status, 400);
-    const stubRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/files/presign", {
+    const emptyPresignRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/files/presign", {
         method: "POST",
         headers: {
             Authorization: `Bearer ${loginJson.session_token}`,
@@ -84,9 +84,9 @@ test("Owner bootstrap enforces secret, single-owner lock, PBKDF2 login, and sess
         },
         body: JSON.stringify({}),
     }), env);
-    assert.equal(stubRes.status, 501);
-    const stubBody = (await stubRes.json());
-    assert.equal(stubBody.code, "NOT_IMPLEMENTED");
+    assert.equal(emptyPresignRes.status, 400);
+    const emptyPresignBody = (await emptyPresignRes.json());
+    assert.equal(emptyPresignBody.code, "INVALID_FILENAME");
 });
 test("Bootstrap fails closed with 503 when ACI_BOOTSTRAP_SECRET is missing, empty, or whitespace-only", async () => {
     for (const invalidSecret of [undefined, "", "   \t\n  "]) {

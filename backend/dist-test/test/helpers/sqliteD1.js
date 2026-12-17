@@ -112,25 +112,136 @@ class SqliteD1PreparedStatement {
         return values;
     }
 }
+async function normalizeR2InputBytes(value) {
+    if (value === null)
+        return new Uint8Array(0);
+    if (typeof value === "string")
+        return new TextEncoder().encode(value);
+    if (value instanceof Uint8Array)
+        return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) {
+        return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+    }
+    if (value instanceof ArrayBuffer)
+        return new Uint8Array(value);
+    if (typeof value.arrayBuffer === "function") {
+        return new Uint8Array(await value.arrayBuffer());
+    }
+    return new Uint8Array(await new Response(value).arrayBuffer());
+}
 export function createMockR2Bucket(options) {
-    return {
-        async head() {
-            if (options?.shouldFail) {
-                throw new Error("Simulated R2 outage");
+    const store = new Map();
+    let seq = 0;
+    const shouldFailOp = (op) => {
+        if (options?.failOn)
+            return options.failOn.includes(op);
+        return options?.shouldFail === true;
+    };
+    const toR2Object = (entry) => ({
+        key: entry.key,
+        version: "v1",
+        size: entry.bytes.byteLength,
+        etag: entry.etag,
+        httpEtag: `"${entry.etag}"`,
+        checksums: { toJSON: () => ({}) },
+        uploaded: entry.uploaded,
+        httpMetadata: { ...entry.httpMetadata },
+        customMetadata: { ...entry.customMetadata },
+        storageClass: "Standard",
+        writeHttpMetadata(headers) {
+            if (entry.httpMetadata.contentType) {
+                headers.set("content-type", entry.httpMetadata.contentType);
             }
-            return null;
         },
-        async get() {
-            return null;
+    });
+    return {
+        async head(key) {
+            if (shouldFailOp("head")) {
+                throw new Error("Simulated R2 head outage");
+            }
+            const entry = store.get(key);
+            return entry ? toR2Object(entry) : null;
         },
-        async put() {
-            throw new Error("Not implemented in test double");
+        async get(key) {
+            if (shouldFailOp("get")) {
+                throw new Error("Simulated R2 get outage");
+            }
+            const entry = store.get(key);
+            if (!entry)
+                return null;
+            const copy = new Uint8Array(entry.bytes);
+            const stream = new ReadableStream({
+                start(controller) {
+                    controller.enqueue(copy);
+                    controller.close();
+                },
+            });
+            return {
+                ...toR2Object(entry),
+                body: stream,
+                bodyUsed: false,
+                async arrayBuffer() {
+                    return copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength);
+                },
+                async bytes() {
+                    return copy;
+                },
+                async text() {
+                    return new TextDecoder().decode(copy);
+                },
+                async json() {
+                    return JSON.parse(new TextDecoder().decode(copy));
+                },
+                async blob() {
+                    return new Blob([copy]);
+                },
+            };
         },
-        async delete() {
-            return;
+        async put(key, value, putOptions) {
+            if (shouldFailOp("put")) {
+                throw new Error("Simulated R2 put outage");
+            }
+            const bytes = await normalizeR2InputBytes(value);
+            seq++;
+            const entry = {
+                key,
+                bytes,
+                etag: `mock-etag-${seq}-${bytes.byteLength}`,
+                uploaded: new Date(),
+                httpMetadata: { ...putOptions?.httpMetadata },
+                customMetadata: { ...(putOptions?.customMetadata ?? {}) },
+            };
+            store.set(key, entry);
+            return toR2Object(entry);
         },
-        async list() {
-            return { objects: [], truncated: false, delimitedPrefixes: [] };
+        async delete(keys) {
+            if (shouldFailOp("delete")) {
+                throw new Error("Simulated R2 delete outage");
+            }
+            const keyList = Array.isArray(keys) ? keys : [keys];
+            for (const k of keyList) {
+                store.delete(k);
+            }
+        },
+        async list(listOptions) {
+            if (shouldFailOp("list")) {
+                throw new Error("Simulated R2 list outage");
+            }
+            const prefix = listOptions?.prefix ?? "";
+            const limit = listOptions?.limit ?? 1000;
+            const objects = [];
+            for (const entry of store.values()) {
+                if (!prefix || entry.key.startsWith(prefix)) {
+                    objects.push(toR2Object(entry));
+                    if (objects.length >= limit)
+                        break;
+                }
+            }
+            return {
+                objects,
+                truncated: false,
+                delimitedPrefixes: [],
+            };
         },
         async createMultipartUpload() {
             throw new Error("Not implemented");

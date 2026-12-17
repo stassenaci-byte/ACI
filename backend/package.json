@@ -28,6 +28,7 @@
     "test:env:dry-run": "node scripts/validate-test-config.mjs --config wrangler.test.toml --url https://aci-test.stassenaci.workers.dev --strict-db-name && npx wrangler deploy --config wrangler.test.toml --dry-run",
     "d1:verify:test:remote": "node scripts/verify-d1-schema.mjs --remote --config wrangler.test.toml --db aci-test-db",
     "verify:test:live": "node scripts/verify-deployment.mjs --url https://aci-test.stassenaci.workers.dev --strict",
+    "verify:test:live:r2": "node scripts/verify-deployment.mjs --url https://aci-test.stassenaci.workers.dev --strict --require-r2",
     "deploy:test": "node scripts/deploy-test-and-verify.mjs --strict"
   },
   "devDependencies": {

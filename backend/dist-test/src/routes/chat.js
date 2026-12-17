@@ -2,12 +2,14 @@ import { GeminiProvider } from "../ai/gemini.js";
 import { prepareDriveGroundingContext, saveInferenceOutputToDrive, } from "../ai/grounding.js";
 import { ProviderError, } from "../ai/provider.js";
 import { createChatConversation, createCreationRecord, getChatConversation, insertChatTurn, insertChatTurnSources, listChatConversations, listConversationTurns, listSourcesForTurn, touchChatConversation, } from "../db/chat.js";
+import { createCreationWithVersion } from "../db/creations.js";
 import { DriveApiError } from "../drive/client.js";
 import { DriveAuthExpiredError, OAuthValidationError } from "../drive/oauth.js";
 import { getAllowedGeminiModels, getConfiguredGeminiModel, inspectSecretStatus, } from "../env.js";
 import { jsonError, jsonOk } from "../http/response.js";
 import { readJsonBody, validateModelName } from "../http/validation.js";
 import { requireOwnerSession } from "../security/auth.js";
+import { buildOwnerR2Key, isR2BucketBound, putOwnerObject, R2AuthorizationError, R2ConfigError, R2StorageError, R2ValidationError, } from "../storage/r2.js";
 const DEFAULT_SYSTEM_INSTRUCTION = "You are ACI's personal workspace intelligence engine. Be concise, accurate, and grounded in the user's connected Google Drive sources when provided. Clearly distinguish directly observed content from unparsed binary limitations.";
 function mapChatError(err) {
     if (err instanceof ProviderError) {
@@ -27,6 +29,12 @@ function mapChatError(err) {
     }
     if (err instanceof OAuthValidationError) {
         return jsonError(400, "DRIVE_SLOT_ERROR", err.message);
+    }
+    if (err instanceof R2ConfigError ||
+        err instanceof R2ValidationError ||
+        err instanceof R2AuthorizationError ||
+        err instanceof R2StorageError) {
+        return jsonError(err.httpStatus, err.code, err.message);
     }
     return null;
 }
@@ -356,23 +364,80 @@ export async function handleChatTurn(ctx) {
             });
         }
         await touchChatConversation(ctx.env.DB, auth.owner.ownerId, conversation.id, {}, completedAt);
-        // 5. Optional artifact persistence (Creation in D1 and/or Save to connected Google Drive)
+        // 5. Optional artifact persistence (Creation in R2 + D1 and/or Save to connected Google Drive)
         let savedCreation = null;
         if (body.save_as_creation) {
             const cat = body.save_as_creation.category;
             const validCategory = cat === "code" || cat === "system" || cat === "media" ? cat : "document";
-            const created = await createCreationRecord(ctx.env.DB, {
-                ownerId: auth.owner.ownerId,
-                title: body.save_as_creation.title?.trim() || prompt.slice(0, 60),
-                category: validCategory,
-                summary: result.text.slice(0, 1000),
-                now: completedAt,
-            });
-            savedCreation = {
-                id: created.id,
-                title: created.title,
-                category: created.category,
-            };
+            const creationTitle = body.save_as_creation.title?.trim() || prompt.slice(0, 60);
+            const creationId = crypto.randomUUID();
+            const extension = validCategory === "code" ? "txt" : body.response_mode === "json" ? "json" : "md";
+            if (isR2BucketBound(ctx.env, "CREATIONS_BUCKET")) {
+                const safeBaseTitle = creationTitle
+                    .toLowerCase()
+                    .replace(/[^a-z0-9._-]+/g, "-")
+                    .replace(/^-+|-+$/g, "")
+                    .slice(0, 64) || "creation";
+                const r2Key = buildOwnerR2Key({
+                    ownerId: auth.owner.ownerId,
+                    category: "creations",
+                    objectId: creationId,
+                    version: 1,
+                    filename: `${safeBaseTitle}.${extension}`,
+                });
+                const contentType = body.response_mode === "json"
+                    ? "application/json; charset=utf-8"
+                    : validCategory === "document"
+                        ? "text/markdown; charset=utf-8"
+                        : "text/plain; charset=utf-8";
+                const stored = await putOwnerObject(ctx.env, {
+                    bucketName: "CREATIONS_BUCKET",
+                    ownerId: auth.owner.ownerId,
+                    r2Key,
+                    body: result.text,
+                    contentType,
+                    customMetadata: {
+                        creation_id: creationId,
+                        category: validCategory,
+                        version: "1",
+                    },
+                });
+                const created = await createCreationWithVersion(ctx.env.DB, {
+                    id: creationId,
+                    ownerId: auth.owner.ownerId,
+                    title: creationTitle,
+                    category: validCategory,
+                    summary: result.text.slice(0, 1000),
+                    r2Bucket: "CREATIONS_BUCKET",
+                    r2Key: stored.r2Key,
+                    checksumSha256: stored.sha256Hex,
+                    changeNote: "Generated via ACI Gemini chat turn",
+                    now: completedAt,
+                });
+                savedCreation = {
+                    id: created.id,
+                    title: created.title,
+                    category: created.category,
+                    r2_bucket: created.r2_bucket,
+                    r2_key: created.r2_key,
+                };
+            }
+            else {
+                const created = await createCreationRecord(ctx.env.DB, {
+                    ownerId: auth.owner.ownerId,
+                    title: creationTitle,
+                    category: validCategory,
+                    summary: result.text.slice(0, 1000),
+                    now: completedAt,
+                });
+                savedCreation = {
+                    id: created.id,
+                    title: created.title,
+                    category: created.category,
+                    r2_bucket: null,
+                    r2_key: null,
+                };
+            }
         }
         let savedDriveFile = null;
         if (body.save_to_drive && body.save_to_drive.file_name?.trim()) {

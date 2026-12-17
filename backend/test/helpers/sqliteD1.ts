@@ -125,25 +125,154 @@ class SqliteD1PreparedStatement implements D1PreparedStatement {
   }
 }
 
-export function createMockR2Bucket(options?: { shouldFail?: boolean }): R2Bucket {
+export interface MockR2BucketOptions {
+  shouldFail?: boolean;
+  failOn?: Array<"head" | "get" | "put" | "delete" | "list">;
+}
+
+interface StoredMockR2Entry {
+  key: string;
+  bytes: Uint8Array;
+  etag: string;
+  uploaded: Date;
+  httpMetadata: R2HTTPMetadata;
+  customMetadata: Record<string, string>;
+}
+
+async function normalizeR2InputBytes(
+  value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null | Blob
+): Promise<Uint8Array> {
+  if (value === null) return new Uint8Array(0);
+  if (typeof value === "string") return new TextEncoder().encode(value);
+  if (value instanceof Uint8Array) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+  }
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (typeof (value as Blob).arrayBuffer === "function") {
+    return new Uint8Array(await (value as Blob).arrayBuffer());
+  }
+  return new Uint8Array(await new Response(value as ReadableStream).arrayBuffer());
+}
+
+export function createMockR2Bucket(options?: MockR2BucketOptions): R2Bucket {
+  const store = new Map<string, StoredMockR2Entry>();
+  let seq = 0;
+
+  const shouldFailOp = (op: "head" | "get" | "put" | "delete" | "list"): boolean => {
+    if (options?.failOn) return options.failOn.includes(op);
+    return options?.shouldFail === true;
+  };
+
+  const toR2Object = (entry: StoredMockR2Entry): R2Object =>
+    ({
+      key: entry.key,
+      version: "v1",
+      size: entry.bytes.byteLength,
+      etag: entry.etag,
+      httpEtag: `"${entry.etag}"`,
+      checksums: { toJSON: () => ({}) },
+      uploaded: entry.uploaded,
+      httpMetadata: { ...entry.httpMetadata },
+      customMetadata: { ...entry.customMetadata },
+      storageClass: "Standard",
+      writeHttpMetadata(headers: Headers) {
+        if (entry.httpMetadata.contentType) {
+          headers.set("content-type", entry.httpMetadata.contentType);
+        }
+      },
+    }) as unknown as R2Object;
+
   return {
-    async head() {
-      if (options?.shouldFail) {
-        throw new Error("Simulated R2 outage");
+    async head(key: string) {
+      if (shouldFailOp("head")) {
+        throw new Error("Simulated R2 head outage");
       }
-      return null;
+      const entry = store.get(key);
+      return entry ? toR2Object(entry) : null;
     },
-    async get() {
-      return null;
+    async get(key: string) {
+      if (shouldFailOp("get")) {
+        throw new Error("Simulated R2 get outage");
+      }
+      const entry = store.get(key);
+      if (!entry) return null;
+      const copy = new Uint8Array(entry.bytes);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(copy);
+          controller.close();
+        },
+      });
+      return {
+        ...toR2Object(entry),
+        body: stream,
+        bodyUsed: false,
+        async arrayBuffer() {
+          return copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength);
+        },
+        async bytes() {
+          return copy;
+        },
+        async text() {
+          return new TextDecoder().decode(copy);
+        },
+        async json<T = unknown>() {
+          return JSON.parse(new TextDecoder().decode(copy)) as T;
+        },
+        async blob() {
+          return new Blob([copy]);
+        },
+      } as unknown as R2ObjectBody;
     },
-    async put() {
-      throw new Error("Not implemented in test double");
+    async put(
+      key: string,
+      value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null | Blob,
+      putOptions?: R2PutOptions
+    ) {
+      if (shouldFailOp("put")) {
+        throw new Error("Simulated R2 put outage");
+      }
+      const bytes = await normalizeR2InputBytes(value);
+      seq++;
+      const entry: StoredMockR2Entry = {
+        key,
+        bytes,
+        etag: `mock-etag-${seq}-${bytes.byteLength}`,
+        uploaded: new Date(),
+        httpMetadata: { ...(putOptions?.httpMetadata as R2HTTPMetadata | undefined) },
+        customMetadata: { ...(putOptions?.customMetadata ?? {}) },
+      };
+      store.set(key, entry);
+      return toR2Object(entry);
     },
-    async delete() {
-      return;
+    async delete(keys: string | string[]) {
+      if (shouldFailOp("delete")) {
+        throw new Error("Simulated R2 delete outage");
+      }
+      const keyList = Array.isArray(keys) ? keys : [keys];
+      for (const k of keyList) {
+        store.delete(k);
+      }
     },
-    async list() {
-      return { objects: [], truncated: false, delimitedPrefixes: [] };
+    async list(listOptions?: R2ListOptions) {
+      if (shouldFailOp("list")) {
+        throw new Error("Simulated R2 list outage");
+      }
+      const prefix = listOptions?.prefix ?? "";
+      const limit = listOptions?.limit ?? 1000;
+      const objects: R2Object[] = [];
+      for (const entry of store.values()) {
+        if (!prefix || entry.key.startsWith(prefix)) {
+          objects.push(toR2Object(entry));
+          if (objects.length >= limit) break;
+        }
+      }
+      return {
+        objects,
+        truncated: false,
+        delimitedPrefixes: [],
+      };
     },
     async createMultipartUpload() {
       throw new Error("Not implemented");

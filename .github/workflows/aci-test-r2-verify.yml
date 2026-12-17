@@ -1,0 +1,166 @@
+name: ACI Test Environment R2 Verification (Read-Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_r2_verification:
+        description: "Authorize read-only R2 configuration, unit tests, bucket checks, and live verification for aci-test."
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aci-test-r2-verify
+  cancel-in-progress: false
+
+jobs:
+  verify-aci-test-r2:
+    name: Read-Only R2 Verification for aci-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+
+    steps:
+      - name: Stage 1 — Confirmation Guard
+        id: guard
+        working-directory: .
+        env:
+          CONFIRM_R2_VERIFICATION: ${{ inputs.confirm_r2_verification }}
+        run: |
+          if [ "${CONFIRM_R2_VERIFICATION:-NO}" != "YES" ]; then
+            echo "::error::Stopped safely: confirm_r2_verification must be explicitly set to YES."
+            exit 1
+          fi
+          echo "Confirmation input confirm_r2_verification=YES accepted."
+
+      - name: Checkout repository
+        if: ${{ success() && inputs.confirm_r2_verification == 'YES' }}
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js and npm
+        if: ${{ success() && inputs.confirm_r2_verification == 'YES' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        id: install
+        if: ${{ success() && inputs.confirm_r2_verification == 'YES' }}
+        run: npm ci
+
+      - name: Stage 2 — Validate Isolated Test Config & R2 Bindings
+        id: config_validate
+        if: ${{ success() && inputs.confirm_r2_verification == 'YES' }}
+        run: |
+          npm run test:env:validate
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("wrangler.test.toml", "utf8");
+            const required = [
+              "name = \"aci-test\"",
+              "database_name = \"aci-test-db\"",
+              "database_id = \"4a51965d-eae0-4413-b360-a07f778849f9\"",
+              "bucket_name = \"aci-test-original-files\"",
+              "bucket_name = \"aci-test-derived-files\"",
+              "bucket_name = \"aci-test-creations\""
+            ];
+            for (const entry of required) {
+              if (!raw.includes(entry)) {
+                console.error("Missing required isolated test R2/D1 setting:", entry);
+                process.exit(1);
+              }
+            }
+            console.log("Verified isolated test R2 bucket targets in backend/wrangler.test.toml.");
+          '
+
+      - name: Stage 3 — Backend Typecheck, R2 Test Suite & Wrangler Dry-Run
+        id: tests_and_dry_run
+        if: ${{ success() && inputs.confirm_r2_verification == 'YES' }}
+        run: |
+          npm run typecheck
+          npm test
+          npm run test:env:dry-run
+
+      - name: Stage 4 — Read-Only Cloudflare R2 Test Bucket Identity Check
+        id: r2_bucket_check
+        if: ${{ success() && inputs.confirm_r2_verification == 'YES' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::Missing required GitHub Actions secret CLOUDFLARE_API_TOKEN."
+            exit 1
+          fi
+          if [ -n "${OPTIONAL_CF_ACCOUNT_ID:-}" ]; then
+            export CLOUDFLARE_ACCOUNT_ID="$OPTIONAL_CF_ACCOUNT_ID"
+          else
+            unset CLOUDFLARE_ACCOUNT_ID
+          fi
+
+          npx wrangler whoami --json >/dev/null
+
+          for BUCKET in aci-test-original-files aci-test-derived-files aci-test-creations; do
+            INFO_JSON="$(npx wrangler r2 bucket info "$BUCKET" --config wrangler.test.toml --json)"
+            INFO_JSON="$INFO_JSON" EXPECTED_BUCKET="$BUCKET" node -e '
+              const info = JSON.parse(process.env.INFO_JSON || "{}");
+              const actualName = String(info.name || info.bucket_name || "").trim();
+              if (actualName && actualName !== process.env.EXPECTED_BUCKET) {
+                console.error("Bucket mismatch: expected " + process.env.EXPECTED_BUCKET + ", got " + actualName);
+                process.exit(1);
+              }
+              console.log("Verified read-only access to R2 test bucket: " + process.env.EXPECTED_BUCKET);
+            '
+            unset INFO_JSON
+          done
+
+      - name: Stage 5 — Live aci-test Health & Required R2 Readiness Check
+        id: live_r2_verify
+        if: ${{ success() && inputs.confirm_r2_verification == 'YES' }}
+        run: npm run verify:test:live:r2
+
+      - name: Stage 6 — Publish Step Summary
+        id: summary
+        if: always()
+        working-directory: .
+        env:
+          CONFIRM_R2_VERIFICATION: ${{ inputs.confirm_r2_verification }}
+        run: |
+          map_outcome() {
+            case "$1" in
+              success) echo "PASS" ;;
+              skipped) echo "FAIL (skipped after guard/earlier failure)" ;;
+              *) echo "FAIL" ;;
+            esac
+          }
+
+          {
+            echo "## ACI Test Environment R2 Verification Summary"
+            echo ""
+            echo "- **Worker:** \`aci-test\`"
+            echo "- **URL:** \`https://aci-test.stassenaci.workers.dev\`"
+            echo "- **Test R2 Buckets:** \`aci-test-original-files\`, \`aci-test-derived-files\`, \`aci-test-creations\`"
+            echo "- **Config:** \`backend/wrangler.test.toml\`"
+            echo "- **Selected Confirmation Choice:** \`${CONFIRM_R2_VERIFICATION:-NO}\`"
+            echo ""
+            echo "| Stage | Status |"
+            echo "| --- | --- |"
+            echo "| 1. Confirmation Guard | $(map_outcome '${{ steps.guard.outcome }}') |"
+            echo "| Setup & Dependency Install | $(map_outcome '${{ steps.install.outcome }}') |"
+            echo "| 2. Isolated Config & R2 Binding Validation | $(map_outcome '${{ steps.config_validate.outcome }}') |"
+            echo "| 3. Typecheck, R2 Tests & Wrangler Dry-Run | $(map_outcome '${{ steps.tests_and_dry_run.outcome }}') |"
+            echo "| 4. Read-Only R2 Test Bucket Identity Check | $(map_outcome '${{ steps.r2_bucket_check.outcome }}') |"
+            echo "| 5. Live aci-test R2 Health & Auth Verification | $(map_outcome '${{ steps.live_r2_verify.outcome }}') |"
+          } >> "$GITHUB_STEP_SUMMARY"

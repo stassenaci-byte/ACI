@@ -16,6 +16,7 @@ import { verifyDeployment } from "./verify-deployment.mjs";
  *   db: string;
  *   url: string;
  *   strict: boolean;
+ *   requireR2?: boolean;
  *   migrate: boolean;
  *   dryRun: boolean;
  *   rollbackOnFail: boolean;
@@ -54,6 +55,10 @@ export function parseTestDeployArgs(argv) {
       opts.url = argv[++i] ?? "";
     } else if (arg === "--strict") {
       opts.strict = true;
+    } else if (arg === "--require-r2") {
+      opts.requireR2 = true;
+    } else if (arg === "--no-require-r2") {
+      opts.requireR2 = false;
     } else if (arg === "--allow-degraded") {
       opts.strict = false;
     } else if (arg === "--migrate") {
@@ -228,7 +233,7 @@ export async function deployTestAndVerify(opts, deps = {}) {
   const report = await verifyLive({
     baseUrl: confirmedUrl,
     strict: opts.strict,
-    requireR2: false,
+    requireR2: opts.requireR2 ?? configCheck.r2Configured === true,
     retries: opts.retries,
     retryDelayMs: opts.retryDelayMs,
   });

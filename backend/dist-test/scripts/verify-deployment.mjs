@@ -131,10 +131,20 @@ export async function verifyDeployment(options = {}) {
         }
         // R2 checks (3 buckets — optional unless --require-r2 or R2 bindings are attached)
         const buckets = body.checks?.r2?.buckets ?? {};
+        const isTestEnv = body.environment === "test";
         const bucketEntries = [
-            ["ORIGINAL_FILES (aci-original-files)", buckets.originalFiles === true],
-            ["DERIVED_FILES (aci-derived-files)", buckets.derivedFiles === true],
-            ["CREATIONS_BUCKET (aci-creations)", buckets.creationsBucket === true],
+            [
+                `ORIGINAL_FILES (${isTestEnv ? "aci-test-original-files" : "aci-original-files"})`,
+                buckets.originalFiles === true,
+            ],
+            [
+                `DERIVED_FILES (${isTestEnv ? "aci-test-derived-files" : "aci-derived-files"})`,
+                buckets.derivedFiles === true,
+            ],
+            [
+                `CREATIONS_BUCKET (${isTestEnv ? "aci-test-creations" : "aci-creations"})`,
+                buckets.creationsBucket === true,
+            ],
         ];
         for (const [label, ok] of bucketEntries) {
             if (ok) {

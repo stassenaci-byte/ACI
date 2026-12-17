@@ -7,6 +7,11 @@ export const TEST_D1_DATABASE_ID = "4a51965d-eae0-4413-b360-a07f778849f9";
 export const EXPECTED_TEST_OAUTH_REDIRECT_URI = "https://aci-test.stassenaci.workers.dev/v1/drive/oauth/callback";
 export const EXPECTED_TEST_WORKER_URL = "https://aci-test.stassenaci.workers.dev";
 export const UNCONFIRMED_DB_NAME_PLACEHOLDER = "CONFIRM_TEST_D1_DATABASE_NAME";
+export const TEST_R2_BUCKETS = {
+    ORIGINAL_FILES: "aci-test-original-files",
+    DERIVED_FILES: "aci-test-derived-files",
+    CREATIONS_BUCKET: "aci-test-creations",
+};
 export const FORBIDDEN_PRODUCTION_IDENTIFIERS = [
     "aci-core-db",
     "7a4cdb16-fc7b-42cf-b7a9-f904aaf4a34c",
@@ -15,9 +20,6 @@ export const FORBIDDEN_PRODUCTION_IDENTIFIERS = [
     "aci-original-files",
     "aci-derived-files",
     "aci-creations",
-    "ORIGINAL_FILES",
-    "DERIVED_FILES",
-    "CREATIONS_BUCKET",
 ];
 const FORBIDDEN_EMBEDDED_SECRETS = [
     "TOKEN_ENCRYPTION_KEY",
@@ -239,6 +241,8 @@ export function validateTestConfig(options) {
             databaseName: null,
             normalizedUrl: null,
             dbNameConfirmed: false,
+            r2Configured: false,
+            r2Buckets: {},
         };
     }
     const rawText = readFileSync(resolvedConfig, "utf8");
@@ -289,8 +293,34 @@ export function validateTestConfig(options) {
     if (redirectUri !== EXPECTED_TEST_OAUTH_REDIRECT_URI) {
         errors.push(`GOOGLE_OAUTH_REDIRECT_URI must be "${EXPECTED_TEST_OAUTH_REDIRECT_URI}" (got "${redirectUri || "<missing>"}").`);
     }
-    if (parsed.r2Buckets.length > 0) {
-        errors.push("Production/optional [[r2_buckets]] bindings must not appear in wrangler.test.toml.");
+    /** @type {Record<string, string>} */
+    const validatedR2Buckets = {};
+    const expectedR2Entries = Object.entries(TEST_R2_BUCKETS);
+    if (parsed.r2Buckets.length !== expectedR2Entries.length) {
+        errors.push(`Expected exactly ${expectedR2Entries.length} isolated [[r2_buckets]] bindings in ${configFileName} (ORIGINAL_FILES, DERIVED_FILES, CREATIONS_BUCKET), found ${parsed.r2Buckets.length}.`);
+    }
+    for (const r2Entry of parsed.r2Buckets) {
+        const binding = typeof r2Entry.binding === "string" ? r2Entry.binding.trim() : "";
+        const bucketName = typeof r2Entry.bucket_name === "string" ? r2Entry.bucket_name.trim() : "";
+        const expectedBucket = TEST_R2_BUCKETS[ /** @type {keyof typeof TEST_R2_BUCKETS} */(binding)];
+        if (!expectedBucket) {
+            errors.push(`Unexpected R2 binding "${binding || "<missing>"}" in ${configFileName}. Allowed bindings: ${Object.keys(TEST_R2_BUCKETS).join(", ")}.`);
+            continue;
+        }
+        if (validatedR2Buckets[binding]) {
+            errors.push(`Duplicate R2 binding "${binding}" in ${configFileName}.`);
+            continue;
+        }
+        if (bucketName !== expectedBucket) {
+            errors.push(`Test R2 bucket for binding "${binding}" must be "${expectedBucket}" (got "${bucketName || "<missing>"}").`);
+            continue;
+        }
+        validatedR2Buckets[binding] = bucketName;
+    }
+    for (const [binding, expectedBucket] of expectedR2Entries) {
+        if (!validatedR2Buckets[binding]) {
+            errors.push(`Missing required isolated R2 binding "${binding}" -> "${expectedBucket}" in ${configFileName}.`);
+        }
     }
     if (parsed.d1Databases.length !== 1) {
         errors.push(`Expected exactly one [[d1_databases]] binding in ${configFileName}, found ${parsed.d1Databases.length}.`);
@@ -349,6 +379,8 @@ export function validateTestConfig(options) {
         databaseName: effectiveDbName || null,
         normalizedUrl,
         dbNameConfirmed,
+        r2Configured: Object.keys(validatedR2Buckets).length === expectedR2Entries.length,
+        r2Buckets: validatedR2Buckets,
     };
 }
 /**

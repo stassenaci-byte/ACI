@@ -97,7 +97,7 @@ test("Owner bootstrap enforces secret, single-owner lock, PBKDF2 login, and sess
   assert.equal(loginRes.status, 200);
   const loginJson = (await loginRes.json()) as { session_token: string };
 
-  // Authenticated POST /v1/chat/turns validates prompt (400), while unfinished /v1/files/presign returns explicit 501 NOT_IMPLEMENTED
+  // Authenticated POST /v1/chat/turns and POST /v1/files/presign validate inputs (400 on empty body)
   const emptyChatRes = await handleWorkerRequest(
     new Request("https://aci.example.workers.dev/v1/chat/turns", {
       method: "POST",
@@ -111,7 +111,7 @@ test("Owner bootstrap enforces secret, single-owner lock, PBKDF2 login, and sess
   );
   assert.equal(emptyChatRes.status, 400);
 
-  const stubRes = await handleWorkerRequest(
+  const emptyPresignRes = await handleWorkerRequest(
     new Request("https://aci.example.workers.dev/v1/files/presign", {
       method: "POST",
       headers: {
@@ -122,9 +122,9 @@ test("Owner bootstrap enforces secret, single-owner lock, PBKDF2 login, and sess
     }),
     env
   );
-  assert.equal(stubRes.status, 501);
-  const stubBody = (await stubRes.json()) as { code: string };
-  assert.equal(stubBody.code, "NOT_IMPLEMENTED");
+  assert.equal(emptyPresignRes.status, 400);
+  const emptyPresignBody = (await emptyPresignRes.json()) as { code: string };
+  assert.equal(emptyPresignBody.code, "INVALID_FILENAME");
 });
 
 test("Bootstrap fails closed with 503 when ACI_BOOTSTRAP_SECRET is missing, empty, or whitespace-only", async () => {

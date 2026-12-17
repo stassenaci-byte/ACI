@@ -13,7 +13,12 @@ import {
   handleGetConversationTurns,
   handleListConversations,
 } from "./routes/chat.js";
-import { handleListCreations } from "./routes/creations.js";
+import {
+  handleDeleteCreation,
+  handleDownloadCreationArtifact,
+  handleGetCreationDetail,
+  handleListCreations,
+} from "./routes/creations.js";
 import {
   handleCreateDriveFolder,
   handleDeleteDriveFile,
@@ -35,7 +40,16 @@ import {
   handleUploadDriveFile,
   handleUploadResumableChunk,
 } from "./routes/drive.js";
-import { handleListFiles, handlePresignUpload } from "./routes/files.js";
+import {
+  handleCleanupExpiredTempFiles,
+  handleDeleteFile,
+  handleDirectUpload,
+  handleDownloadFile,
+  handleGetFileMetadata,
+  handleListFiles,
+  handlePresignUpload,
+  handlePutFileUpload,
+} from "./routes/files.js";
 import { handleHealthCheck } from "./routes/health.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
 import { handleMemorySummary } from "./routes/memory.js";
@@ -118,11 +132,21 @@ export function createWorkerRouter(): Router {
   router.post("/v1/chat/turns", withDatabase(handleChatTurn));
 
   // Files, Jobs, Creations & Knowledge Memory
+  // Static file paths (/presign, /upload, /cleanup-temp) precede parameterized /:fileId
   router.get("/v1/files", withDatabase(handleListFiles));
   router.post("/v1/files/presign", withDatabase(handlePresignUpload));
+  router.post("/v1/files/upload", withDatabase(handleDirectUpload));
+  router.post("/v1/files/cleanup-temp", withDatabase(handleCleanupExpiredTempFiles));
+  router.put("/v1/files/:fileId/upload", withDatabase(handlePutFileUpload));
+  router.get("/v1/files/:fileId", withDatabase(handleGetFileMetadata));
+  router.get("/v1/files/:fileId/download", withDatabase(handleDownloadFile));
+  router.delete("/v1/files/:fileId", withDatabase(handleDeleteFile));
   router.get("/v1/jobs", withDatabase(handleListJobs));
   router.get("/v1/jobs/:jobId", withDatabase(handleGetJobDetail));
   router.get("/v1/creations", withDatabase(handleListCreations));
+  router.get("/v1/creations/:creationId", withDatabase(handleGetCreationDetail));
+  router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
+  router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
 
   return router;

@@ -1,6 +1,7 @@
 # Isolated Cloudflare Test Worker Configuration for ACI
-# Targets ONLY test Worker "aci-test" and test D1 database ID "4a51965d-eae0-4413-b360-a07f778849f9".
-# Production Worker, production D1 database, and R2 buckets are intentionally excluded.
+# Targets ONLY test Worker "aci-test", test D1 database ID "4a51965d-eae0-4413-b360-a07f778849f9",
+# and isolated test R2 buckets (`aci-test-original-files`, `aci-test-derived-files`, `aci-test-creations`).
+# Production Worker, production D1 database, and production R2 buckets are strictly excluded.
 
 name = "aci-test"
 main = "src/index.ts"
@@ -20,3 +21,15 @@ binding = "DB"
 database_name = "aci-test-db"
 database_id = "4a51965d-eae0-4413-b360-a07f778849f9"
 migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "ORIGINAL_FILES"
+bucket_name = "aci-test-original-files"
+
+[[r2_buckets]]
+binding = "DERIVED_FILES"
+bucket_name = "aci-test-derived-files"
+
+[[r2_buckets]]
+binding = "CREATIONS_BUCKET"
+bucket_name = "aci-test-creations"

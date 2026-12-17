@@ -13,6 +13,7 @@ import {
   FORBIDDEN_PRODUCTION_IDENTIFIERS,
   TEST_D1_DATABASE_ID,
   TEST_D1_DATABASE_NAME,
+  TEST_R2_BUCKETS,
   UNCONFIRMED_DB_NAME_PLACEHOLDER,
   validateTestConfig,
 } from "../scripts/validate-test-config.mjs";
@@ -52,9 +53,25 @@ test("Repository backend/wrangler.test.toml passes isolated safety validation wi
   assert.equal(strictCheck.databaseId, TEST_D1_DATABASE_ID);
   assert.equal(strictCheck.databaseName, TEST_D1_DATABASE_NAME);
   assert.equal(strictCheck.dbNameConfirmed, true);
+  assert.equal(strictCheck.r2Configured, true);
+  assert.deepEqual(strictCheck.r2Buckets, TEST_R2_BUCKETS);
   assert.equal(strictCheck.warnings.length, 0);
   assert.equal(strictCheck.errors.length, 0);
 });
+
+const ISOLATED_TEST_R2_TOML = `
+[[r2_buckets]]
+binding = "ORIGINAL_FILES"
+bucket_name = "aci-test-original-files"
+
+[[r2_buckets]]
+binding = "DERIVED_FILES"
+bucket_name = "aci-test-derived-files"
+
+[[r2_buckets]]
+binding = "CREATIONS_BUCKET"
+bucket_name = "aci-test-creations"
+`;
 
 test("validateTestConfig rejects production configs, unconfirmed placeholders, mismatched DB names, and production URLs", async () => {
   const backendEntry = resolve(process.cwd(), "src/index.ts");
@@ -140,6 +157,7 @@ binding = "DB"
 database_name = "${UNCONFIRMED_DB_NAME_PLACEHOLDER}"
 database_id = "${TEST_D1_DATABASE_ID}"
 migrations_dir = "${resolve(process.cwd(), "migrations")}"
+${ISOLATED_TEST_R2_TOML}
 `,
       "utf8"
     );
@@ -152,7 +170,7 @@ migrations_dir = "${resolve(process.cwd(), "migrations")}"
     assert.equal(unconfirmedRes.passed, false);
     assert.match(unconfirmedRes.errors.join("\n"), /not confirmed/i);
 
-    // 5. Production URL rejected & wrong test DB name rejected
+    // 5. Production URL rejected, wrong test DB name rejected, and production R2 bucket rejected
     const validIsolated = join(dir, "valid.toml");
     writeFileSync(
       validIsolated,
@@ -168,6 +186,7 @@ binding = "DB"
 database_name = "${TEST_D1_DATABASE_NAME}"
 database_id = "${TEST_D1_DATABASE_ID}"
 migrations_dir = "${resolve(process.cwd(), "migrations")}"
+${ISOLATED_TEST_R2_TOML}
 `,
       "utf8"
     );
@@ -187,6 +206,35 @@ migrations_dir = "${resolve(process.cwd(), "migrations")}"
     });
     assert.equal(wrongDbRes.passed, false);
     assert.match(wrongDbRes.errors.join("\n"), /must be "aci-test-db"|does not match/);
+
+    const prodR2Config = join(dir, "prod-r2.toml");
+    writeFileSync(
+      prodR2Config,
+      `
+name = "aci-test"
+main = "src/index.ts"
+[vars]
+ACI_VERSION = "0.1.0-test"
+ACI_ENVIRONMENT = "test"
+GOOGLE_OAUTH_REDIRECT_URI = "${EXPECTED_TEST_OAUTH_REDIRECT_URI}"
+[[d1_databases]]
+binding = "DB"
+database_name = "${TEST_D1_DATABASE_NAME}"
+database_id = "${TEST_D1_DATABASE_ID}"
+migrations_dir = "${resolve(process.cwd(), "migrations")}"
+[[r2_buckets]]
+binding = "ORIGINAL_FILES"
+bucket_name = "aci-original-files"
+`,
+      "utf8"
+    );
+    const prodR2Res = validateTestConfig({
+      configPath: prodR2Config,
+      targetUrl: EXPECTED_TEST_WORKER_URL,
+      expectedEntryPath: backendEntry,
+    });
+    assert.equal(prodR2Res.passed, false);
+    assert.match(prodR2Res.errors.join("\n"), /aci-original-files/);
   });
 });
 
@@ -274,7 +322,7 @@ test("deployTestAndVerify blocks production inputs and executes isolated workflo
     "verifySchema:aci-test-db:wrangler.test.toml:true",
     "wrangler:deployments list --config wrangler.test.toml --json",
     "wrangler:deploy --config wrangler.test.toml",
-    "verifyLive:https://aci-test.stassenaci.workers.dev:false",
+    "verifyLive:https://aci-test.stassenaci.workers.dev:true",
   ]);
 });
 
@@ -378,6 +426,38 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
   assert.match(workflow, /\baci-test-db\b/);
   assert.match(workflow, new RegExp(TEST_D1_DATABASE_ID));
   assert.match(workflow, new RegExp(EXPECTED_TEST_WORKER_URL.replace(/\./g, "\\.")));
+
+  for (const forbidden of FORBIDDEN_PRODUCTION_IDENTIFIERS) {
+    assert.equal(workflow.includes(forbidden), false, `Forbidden production identifier found: ${forbidden}`);
+  }
+  assert.equal(/\bwrangler\.toml\b|\bwrangler\.storage\.toml\b/.test(workflow), false);
+  assert.equal(workflow.includes("aci-deploy-verify.yml"), false);
+  assert.equal(workflow.includes("d1-migrate-remote.yml"), false);
+});
+
+test(".github/workflows/aci-test-r2-verify.yml is dispatch-only, read-only, isolated to aci-test R2 buckets, and free of production references", () => {
+  const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-test-r2-verify.yml");
+  const workflow = readFileSync(workflowPath, "utf8");
+
+  assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
+  assert.doesNotMatch(workflow, /^\s*(push|pull_request|schedule):/m);
+  assert.match(workflow, /\btype:\s*choice\b/);
+  assert.match(workflow, /\bdefault:\s*["']?NO["']?\s*$/m);
+  assert.match(
+    workflow,
+    /if\s*\[\s*"\$\{CONFIRM_R2_VERIFICATION:-NO\}"\s*!=\s*"YES"\s*\];\s*then[\s\S]*?\bexit 1\b/
+  );
+  assert.match(workflow, /\bgroup:\s*aci-test-r2-verify\b/);
+  assert.match(workflow, /\baci-test-original-files\b/);
+  assert.match(workflow, /\baci-test-derived-files\b/);
+  assert.match(workflow, /\baci-test-creations\b/);
+  assert.match(workflow, /\bverify:test:live:r2\b/);
+
+  // Must NEVER perform remote mutations
+  assert.equal(/\bwrangler\s+d1\s+migrations\s+apply\b/.test(workflow), false);
+  assert.equal(/\bwrangler\s+r2\s+bucket\s+create\b/.test(workflow), false);
+  assert.equal(/\bwrangler\s+r2\s+object\s+put\b/.test(workflow), false);
+  assert.equal(/\bwrangler\s+deploy(?!.*--dry-run)/.test(workflow), false);
 
   for (const forbidden of FORBIDDEN_PRODUCTION_IDENTIFIERS) {
     assert.equal(workflow.includes(forbidden), false, `Forbidden production identifier found: ${forbidden}`);
