@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
@@ -60,7 +62,8 @@ fun CreationsScreen(
     onSelectCategory: (CreationCategory) -> Unit,
     onRefreshCreations: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDownloadCreation: (CreationArtifact) -> Unit = {}
 ) {
     val isBackendConfigured = connectionState !is BackendConnectionState.NotConfigured
 
@@ -228,7 +231,10 @@ fun CreationsScreen(
                         }
                     } else {
                         items(filtered, key = { it.id }) { artifact ->
-                            CreationArtifactCard(artifact = artifact)
+                            CreationArtifactCard(
+                                artifact = artifact,
+                                onDownload = { onDownloadCreation(artifact) }
+                            )
                         }
                     }
                 }
@@ -238,7 +244,10 @@ fun CreationsScreen(
 }
 
 @Composable
-private fun CreationArtifactCard(artifact: CreationArtifact) {
+private fun CreationArtifactCard(
+    artifact: CreationArtifact,
+    onDownload: () -> Unit
+) {
     val updatedText = remember(artifact.updatedAtMillis) {
         if (artifact.updatedAtMillis <= 0L) "Synced"
         else java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
@@ -271,13 +280,35 @@ private fun CreationArtifactCard(artifact: CreationArtifact) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = buildString {
-                append(updatedText)
-                artifact.r2Key?.let { append(" · R2: $it") }
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = AciBlueBright
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = buildString {
+                    append(updatedText)
+                    artifact.r2Key?.let { append(" · R2: $it") }
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = AciBlueBright,
+                modifier = Modifier.weight(1f)
+            )
+            if (artifact.r2Key != null) {
+                IconButton(
+                    onClick = onDownload,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("download_creation_${artifact.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = stringResource(R.string.cd_download_creation),
+                        tint = AciBlueBright
+                    )
+                }
+            }
+        }
     }
 }

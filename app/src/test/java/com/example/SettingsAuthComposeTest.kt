@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -39,9 +40,19 @@ class SettingsAuthComposeTest {
     val composeRule = createComposeRule()
 
     private fun assertEditableTextEquals(tag: String, expected: String) {
+        val masked = "\u2022".repeat(expected.length)
         composeRule.onNodeWithTag(tag)
             .performScrollTo()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(expected)))
+            .assert(
+                SemanticsMatcher("EditableText matches expected or password-masked length") { node ->
+                    val actual = node.config.getOrNull(SemanticsProperties.EditableText)?.text
+                    if (SemanticsProperties.Password in node.config) {
+                        actual == masked || actual == expected
+                    } else {
+                        actual == expected
+                    }
+                }
+            )
     }
 
     private fun assertPasswordMasked(tag: String) {
@@ -128,7 +139,7 @@ class SettingsAuthComposeTest {
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("auth_error_banner").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_bootstrap_secret_input").assertTextEquals("")
+        assertEditableTextEquals("auth_bootstrap_secret_input", "")
         assertEditableTextEquals("auth_bootstrap_password_input", "")
         assertEditableTextEquals("auth_bootstrap_secret_input", "")
         assertMinTouchTarget48dp("auth_switch_to_login_button")
@@ -145,14 +156,14 @@ class SettingsAuthComposeTest {
         // Failed login clears loginPassword
         authState = OwnerAuthState.Error(code = "INVALID_CREDENTIALS", message = "Invalid email or password.")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_login_password_input").assertTextEquals("")
+        assertEditableTextEquals("auth_login_password_input", "")
 
         // Mode switch clears unsubmitted loginPassword
         composeRule.onNodeWithTag("auth_login_password_input").performScrollTo().performTextInput("typed-before-switch")
         composeRule.onNodeWithTag("auth_mode_bootstrap").performScrollTo().performClick()
         composeRule.onNodeWithTag("auth_mode_login").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_login_password_input").assertTextEquals("")
+        assertEditableTextEquals("auth_login_password_input", "")
 
         // Successful login clears sensitive inputs when transitioning to Authenticated
         composeRule.onNodeWithTag("auth_login_password_input").performScrollTo().performTextInput("correct-password-123")

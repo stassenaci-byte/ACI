@@ -144,11 +144,14 @@ fun HomeScreen(
     saveReplyToDriveSlot: Int? = null,
     saveReplyToDriveName: String = "aci-summary.md",
     onConfigureSaveReplyToDrive: (Int?, String?) -> Unit = { _, _ -> },
-    onNavigateToStorage: () -> Unit = {}
+    onNavigateToStorage: () -> Unit = {},
+    saveReplyAsCreationTitle: String? = null,
+    onConfigureSaveReplyAsCreation: (String?) -> Unit = {}
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
     var showModelDialog by remember { mutableStateOf(false) }
     var showSaveDriveDialog by remember { mutableStateOf(false) }
+    var showSaveCreationDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val documentPicker = rememberLauncherForActivityResult(
@@ -250,17 +253,21 @@ fun HomeScreen(
                             }
                         }
 
-                        if (writableDriveSlots.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Surface(
-                                color = if (saveReplyToDriveSlot != null) AciBlueContainer else CharcoalSurface,
+                                color = if (saveReplyAsCreationTitle != null) StatusVerifiedContainer else CharcoalSurface,
                                 shape = RoundedCornerShape(20.dp),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (saveReplyToDriveSlot != null) AciBluePrimary else CharcoalHairline
+                                    if (saveReplyAsCreationTitle != null) StatusVerified else CharcoalHairline
                                 ),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clickable { showSaveDriveDialog = true }
+                                    .clickable { showSaveCreationDialog = true }
+                                    .testTag("home_save_creation_chip")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -270,14 +277,46 @@ fun HomeScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Save,
                                         contentDescription = null,
-                                        tint = if (saveReplyToDriveSlot != null) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (saveReplyAsCreationTitle != null) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (saveReplyToDriveSlot != null) "Save -> DRV-0$saveReplyToDriveSlot" else "Save to Drive",
+                                        text = if (saveReplyAsCreationTitle != null) "R2 Creation ON" else "Save Creation",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (saveReplyToDriveSlot != null) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (saveReplyAsCreationTitle != null) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+
+                            if (writableDriveSlots.isNotEmpty()) {
+                                Surface(
+                                    color = if (saveReplyToDriveSlot != null) AciBlueContainer else CharcoalSurface,
+                                    shape = RoundedCornerShape(20.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (saveReplyToDriveSlot != null) AciBluePrimary else CharcoalHairline
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { showSaveDriveDialog = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Save,
+                                            contentDescription = null,
+                                            tint = if (saveReplyToDriveSlot != null) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (saveReplyToDriveSlot != null) "Save -> DRV-0$saveReplyToDriveSlot" else "Save to Drive",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (saveReplyToDriveSlot != null) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -607,6 +646,56 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSaveDriveDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showSaveCreationDialog) {
+        var enabled by remember(saveReplyAsCreationTitle) { mutableStateOf(saveReplyAsCreationTitle != null) }
+        var titleText by remember(saveReplyAsCreationTitle) {
+            mutableStateOf(saveReplyAsCreationTitle ?: "Gemini Research Brief")
+        }
+
+        AlertDialog(
+            onDismissRequest = { showSaveCreationDialog = false },
+            containerColor = CharcoalElevated,
+            title = { Text("Save Reply as R2 Creation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { enabled = !enabled }
+                    ) {
+                        Checkbox(checked = enabled, onCheckedChange = { enabled = it })
+                        Text("Persist next reply in D1 & Cloudflare R2")
+                    }
+                    if (enabled) {
+                        OutlinedTextField(
+                            value = titleText,
+                            onValueChange = { titleText = it },
+                            label = { Text("Creation title") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onConfigureSaveReplyAsCreation(if (enabled) titleText else null)
+                        showSaveCreationDialog = false
+                    }
+                ) {
+                    Text("Apply", color = AciBlueBright)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveCreationDialog = false }) {
                     Text("Cancel")
                 }
             }

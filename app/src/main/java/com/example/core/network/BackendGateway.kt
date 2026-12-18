@@ -185,7 +185,11 @@ class BackendGateway(
                 ?: "Gemini API rate or quota limit reached. Please wait and retry."
             "AI_TIMEOUT" -> backendMessage
                 ?: "Gemini inference timed out on the Worker."
-            "CONFIRMATION_REQUIRED" -> backendMessage
+            "R2_NOT_CONFIGURED" -> backendMessage
+                ?: "Cloudflare R2 storage bucket binding is not configured on the Worker."
+            "CHECKSUM_MISMATCH" -> backendMessage
+                ?: "Object SHA-256 verification failed; file remains quarantined safely."
+            "CONFIRMATION_REQUIRED", "DELETE_CONFIRMATION_REQUIRED" -> backendMessage
                 ?: "Explicit deletion confirmation is required."
             "INTERNAL_ERROR" -> backendMessage ?: "Worker encountered an internal error. Please try again."
             else -> backendMessage ?: "HTTP $httpCode: ${responseFallbackMessage(httpCode)}"

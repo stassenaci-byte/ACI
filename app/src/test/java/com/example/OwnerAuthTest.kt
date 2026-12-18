@@ -512,6 +512,7 @@ class OwnerAuthTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val now = System.currentTimeMillis()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -574,6 +575,7 @@ class OwnerAuthTest {
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
 
             val viewModel = AciViewModel(deps)
+            vmStore.put("vm", viewModel)
             withTimeout(5_000) {
                 viewModel.connectionState.first { it is BackendConnectionState.SavedUnverified }
             }
@@ -631,6 +633,7 @@ class OwnerAuthTest {
             }
             assertNull(store.getCachedValidToken())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }
@@ -642,6 +645,7 @@ class OwnerAuthTest {
         val clockMillis = AtomicLong(now)
         val key = AesGcmSessionCipher.generateAes256Key()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -685,6 +689,7 @@ class OwnerAuthTest {
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
 
             val restoredVm = AciViewModel(deps)
+            vmStore.put("restored", restoredVm)
             val authState = withTimeout(5_000) {
                 restoredVm.ownerAuthState.first { it is OwnerAuthState.Authenticated && it.sessionId == "sess-restored" }
             } as OwnerAuthState.Authenticated
@@ -700,6 +705,7 @@ class OwnerAuthTest {
             )
             val expiredGateway = BackendGateway(sessionStore = expiredStore)
             val expiredVm = AciViewModel(createFakeDeps(expiredStore, expiredGateway, settingsDataStore))
+            vmStore.put("expired", expiredVm)
             withTimeout(5_000) {
                 expiredVm.connectionState.first { it is BackendConnectionState.SavedUnverified }
             }
@@ -712,6 +718,7 @@ class OwnerAuthTest {
             assertNull(expiredStore.hydrateCacheIfNeeded())
             assertTrue(sessionDataStore.data.first().asMap().isEmpty())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }
@@ -865,6 +872,7 @@ class OwnerAuthTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val now = System.currentTimeMillis()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -920,6 +928,7 @@ class OwnerAuthTest {
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
 
             val vm = AciViewModel(deps)
+            vmStore.put("vm", vm)
             assertTrue(verifyStarted.await(3, TimeUnit.SECONDS))
 
             vm.logoutOwner()
@@ -934,6 +943,7 @@ class OwnerAuthTest {
             assertEquals(OwnerAuthState.SignedOut, vm.ownerAuthState.value)
             assertNull(freshStore.getCachedValidToken())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }
@@ -943,6 +953,7 @@ class OwnerAuthTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val now = System.currentTimeMillis()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -1011,6 +1022,7 @@ class OwnerAuthTest {
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
 
             val vm = AciViewModel(deps)
+            vmStore.put("vm", vm)
             assertTrue(startupVerifyStarted.await(3, TimeUnit.SECONDS))
 
             // Start a fresh login while startup verification is still suspended (active Authenticating)
@@ -1067,6 +1079,7 @@ class OwnerAuthTest {
                 }
             )
             val vm2 = AciViewModel(createFakeDeps(freshStore, gateway2, settingsDataStore))
+            vmStore.put("vm2", vm2)
             withTimeout(5_000) {
                 vm2.ownerAuthState.first { it is OwnerAuthState.Authenticated }
             }
@@ -1087,6 +1100,7 @@ class OwnerAuthTest {
             assertEquals(newestAuthed.expiresAtMillis, finalState.expiresAtMillis)
             assertEquals("newest-tok-1", freshStore.getCachedValidToken())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }
@@ -1353,6 +1367,7 @@ class OwnerAuthTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val now = System.currentTimeMillis()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -1397,6 +1412,7 @@ class OwnerAuthTest {
             val deps = createFakeDeps(store, gateway, settingsDataStore)
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
             val vm = AciViewModel(deps)
+            vmStore.put("vm", vm)
 
             vm.loginOwner("owner@aci.example", "correct-password-123")
             withTimeout(5_000) {
@@ -1424,6 +1440,7 @@ class OwnerAuthTest {
             assertEquals("ACI Owner", authed.owner.displayName)
             assertEquals("auth-race-tok-123456", store.getCachedValidToken())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }
@@ -1435,6 +1452,7 @@ class OwnerAuthTest {
         val thirtyDaysMs = 30L * 24 * 60 * 60 * 1000L
         val skewedDeviceClock = AtomicLong(serverNow + thirtyDaysMs)
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -1522,6 +1540,7 @@ class OwnerAuthTest {
             deps.settingsRepository.updateAutoProbeOnLaunch(true)
 
             val vm = AciViewModel(deps)
+            vmStore.put("vm", vm)
             withTimeout(5_000) {
                 vm.connectionState.first { it is BackendConnectionState.Error }
             }
@@ -1655,6 +1674,7 @@ class OwnerAuthTest {
             assertTrue(revokedDs.data.first().asMap().isEmpty())
             assertNull(coldRevokedStore.getCachedValidToken())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }
@@ -1663,6 +1683,7 @@ class OwnerAuthTest {
     fun `bootstrap and login cancellation reset Authenticating to SignedOut deterministically`() = runBlocking {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val key = AesGcmSessionCipher.generateAes256Key()
             val settingsDataStore = PreferenceDataStoreFactory.create(
@@ -1764,6 +1785,7 @@ class OwnerAuthTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val now = System.currentTimeMillis()
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -1805,6 +1827,7 @@ class OwnerAuthTest {
             val deps = createFakeDeps(store, gateway, settingsDataStore)
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
             val vm = AciViewModel(deps)
+            vmStore.put("vm", vm)
 
             vm.loginOwner("owner@aci.example", "correct-password-123")
             withTimeout(5_000) {
@@ -1837,6 +1860,7 @@ class OwnerAuthTest {
             assertNull(store.hydrateCacheIfNeeded())
             assertTrue(sessionDataStore.data.first().asMap().isEmpty())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }
@@ -1847,6 +1871,7 @@ class OwnerAuthTest {
         val serverNow = 1_797_000_000_000L
         val thirtyDaysMs = 30L * 24 * 60 * 60 * 1000L
         val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmStore = ViewModelStore()
         try {
             val sessionDataStore = PreferenceDataStoreFactory.create(
                 scope = dsScope,
@@ -1881,6 +1906,7 @@ class OwnerAuthTest {
             val deps = createFakeDeps(store, gateway, settingsDataStore)
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
             val vm = AciViewModel(deps)
+            vmStore.put("vm", vm)
 
             vm.bootstrapOwner("owner@aci.example", "ACI Owner", "super-long-passphrase", "boot-secret")
             val bootErr = withTimeout(5_000) {
@@ -1899,6 +1925,7 @@ class OwnerAuthTest {
             assertNull(store.getCachedValidToken())
             assertTrue(sessionDataStore.data.first().asMap().isEmpty())
         } finally {
+            vmStore.clear()
             dsScope.cancel()
         }
     }

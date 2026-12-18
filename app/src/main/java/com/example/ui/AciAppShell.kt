@@ -156,6 +156,9 @@ fun AciAppShell(viewModel: AciViewModel) {
     val attachedDriveFiles by viewModel.attachedDriveFiles.collectAsStateWithLifecycle()
     val saveReplyToDriveSlot by viewModel.saveReplyToDriveSlot.collectAsStateWithLifecycle()
     val saveReplyToDriveName by viewModel.saveReplyToDriveName.collectAsStateWithLifecycle()
+    val remoteFilesState by viewModel.remoteFilesState.collectAsStateWithLifecycle()
+    val storageManagerState by viewModel.storageManagerState.collectAsStateWithLifecycle()
+    val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
 
@@ -360,7 +363,9 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 saveReplyToDriveSlot = saveReplyToDriveSlot,
                                 saveReplyToDriveName = saveReplyToDriveName,
                                 onConfigureSaveReplyToDrive = viewModel::configureSaveReplyToDrive,
-                                onNavigateToStorage = { navigateTopLevel(AciRoutes.ROUTE_STORAGE) }
+                                onNavigateToStorage = { navigateTopLevel(AciRoutes.ROUTE_STORAGE) },
+                                saveReplyAsCreationTitle = saveReplyAsCreationTitle,
+                                onConfigureSaveReplyAsCreation = viewModel::configureSaveReplyAsCreation
                             )
                         }
 
@@ -372,7 +377,12 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onStageUris = { uris -> viewModel.stagePickedFiles(uris, attachToPrompt = false) },
                                 onToggleAttachToPrompt = viewModel::toggleAttachFile,
                                 onRemoveFile = viewModel::removeStagedFile,
-                                onNavigateToSettings = { openSettings() }
+                                onNavigateToSettings = { openSettings() },
+                                remoteFilesState = remoteFilesState,
+                                onUploadToR2 = viewModel::uploadStagedFileToR2,
+                                onRefreshRemoteFiles = viewModel::refreshRemoteFiles,
+                                onDownloadRemoteFile = viewModel::downloadRemoteFileToStage,
+                                onDeleteRemoteFile = viewModel::deleteRemoteFile
                             )
                         }
 
@@ -383,7 +393,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 connectionState = connectionState,
                                 onSelectCategory = viewModel::selectCreationCategory,
                                 onRefreshCreations = viewModel::refreshCreations,
-                                onNavigateToSettings = { openSettings() }
+                                onNavigateToSettings = { openSettings() },
+                                onDownloadCreation = viewModel::downloadCreationArtifact
                             )
                         }
 
@@ -423,7 +434,11 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onDeleteFile = viewModel::deleteDriveFile,
                                 onInspectIngestion = viewModel::inspectDriveIngestion,
                                 onDismissIngestionReport = viewModel::dismissDriveIngestionReport,
-                                onToggleAttachToPrompt = viewModel::toggleAttachDriveFile
+                                onToggleAttachToPrompt = viewModel::toggleAttachDriveFile,
+                                storageManagerState = storageManagerState,
+                                onCheckStorageHealth = viewModel::refreshStorageHealth,
+                                onRunStorageMaintenance = viewModel::runStorageMaintenance,
+                                onLoadStorageAudit = viewModel::refreshStorageAudit
                             )
                         }
 

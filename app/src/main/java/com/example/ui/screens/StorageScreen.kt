@@ -51,6 +51,7 @@ import com.example.core.model.DriveAccountSlot
 import com.example.core.model.DriveFileItem
 import com.example.core.model.DriveSlotStatus
 import com.example.ui.AttachedDriveFile
+import com.example.ui.AutonomousStorageUiState
 import com.example.ui.DriveBrowserState
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
@@ -95,7 +96,11 @@ fun StorageScreen(
     onDeleteFile: (Int, DriveFileItem, Boolean) -> Unit = { _, _, _ -> },
     onInspectIngestion: (Int, DriveFileItem) -> Unit = { _, _ -> },
     onDismissIngestionReport: () -> Unit = {},
-    onToggleAttachToPrompt: (Int, DriveFileItem) -> Unit = { _, _ -> }
+    onToggleAttachToPrompt: (Int, DriveFileItem) -> Unit = { _, _ -> },
+    storageManagerState: AutonomousStorageUiState = AutonomousStorageUiState(),
+    onCheckStorageHealth: () -> Unit = {},
+    onRunStorageMaintenance: () -> Unit = {},
+    onLoadStorageAudit: () -> Unit = {}
 ) {
     val linkedCount = remember(driveSlots) {
         driveSlots.count { it.status == DriveSlotStatus.Linked }
@@ -173,6 +178,16 @@ fun StorageScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "autonomous_storage_manager") {
+                AutonomousStorageSection(
+                    connectionState = connectionState,
+                    state = storageManagerState,
+                    onCheckHealth = onCheckStorageHealth,
+                    onRunMaintenance = onRunStorageMaintenance,
+                    onLoadAudit = onLoadStorageAudit
+                )
             }
 
             if (activeSlot != null && activeSlot.status == DriveSlotStatus.Linked) {

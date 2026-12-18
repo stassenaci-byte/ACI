@@ -20,11 +20,13 @@ import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
 import com.example.core.model.DriveFileItem
 import com.example.core.model.OwnerAuthState
+import com.example.core.model.RemoteFileItem
 import com.example.core.model.StagedFile
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
 import com.example.core.network.BackendApiException
 import com.example.core.network.ChatDriveContextDto
+import com.example.core.network.ChatSaveAsCreationDto
 import com.example.core.network.ChatSaveToDriveDto
 import com.example.core.network.ChatTurnRequest
 import com.example.core.network.sendGroundedChatTurn
@@ -139,6 +141,20 @@ class AciViewModel(
         }
     )
 
+    private val storageController = StorageController(
+        container = container,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        taskTracker = taskTracker,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
     val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
     val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
@@ -146,6 +162,9 @@ class AciViewModel(
     val attachedDriveFiles: StateFlow<List<AttachedDriveFile>> = connector.attachedDriveFiles
     val saveReplyToDriveSlot: StateFlow<Int?> = connector.saveReplyToDriveSlot
     val saveReplyToDriveName: StateFlow<String> = connector.saveReplyToDriveName
+    val remoteFilesState: StateFlow<RemoteFilesUiState> = storageController.remoteFilesState
+    val storageManagerState: StateFlow<AutonomousStorageUiState> = storageController.storageManagerState
+    val saveReplyAsCreationTitle: StateFlow<String?> = storageController.saveReplyAsCreationTitle
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
@@ -159,6 +178,7 @@ class AciViewModel(
                     authGeneration.incrementAndGet()
                     _ownerAuthState.value = OwnerAuthState.SignedOut
                     connector.resetOnUrlClearedOrSignOut()
+                    storageController.resetOnUrlClearedOrSignOut()
                     _uiNotice.value = notice
                 }
             }
@@ -512,6 +532,7 @@ class AciViewModel(
             if (authGeneration.get() == opGeneration) {
                 _ownerAuthState.value = OwnerAuthState.SignedOut
                 connector.resetOnUrlClearedOrSignOut()
+                storageController.resetOnUrlClearedOrSignOut()
                 _activeConversationId.value = null
             }
             result.onSuccess {
@@ -588,6 +609,7 @@ class AciViewModel(
         val selectedModel = selectedGeminiModel.value
         val targetSaveSlot = saveReplyToDriveSlot.value
         val targetSaveName = saveReplyToDriveName.value
+        val targetCreationTitle = saveReplyAsCreationTitle.value
 
         _isSendingTurn.value = true
         _promptDraft.value = ""
@@ -666,6 +688,9 @@ class AciViewModel(
                         mimeType = "text/markdown"
                     )
                 } else null
+                val saveAsCreationDto = targetCreationTitle?.let {
+                    ChatSaveAsCreationDto(title = it, category = "document")
+                }
 
                 val taskId = taskTracker.startTask(
                     title = "Gemini turn ($selectedModel)",
@@ -684,6 +709,7 @@ class AciViewModel(
                         conversationId = _activeConversationId.value,
                         model = selectedModel,
                         driveContext = driveCtx,
+                        saveAsCreation = saveAsCreationDto,
                         saveToDrive = saveToDriveDto
                     )
                 )
@@ -698,6 +724,9 @@ class AciViewModel(
                     connector.clearAttachedDriveFiles()
                     if (targetSaveSlot != null) {
                         connector.configureSaveReplyToDrive(null)
+                    }
+                    if (targetCreationTitle != null) {
+                        storageController.configureSaveReplyAsCreation(null)
                     }
                     _conversationTurns.update { turns ->
                         turns.map {
@@ -772,6 +801,7 @@ class AciViewModel(
                 _creationsState.value = CreationsUiState.NotConfigured
                 _memoryState.value = MemoryTelemetryState()
                 connector.resetOnUrlClearedOrSignOut()
+                storageController.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
             } else if (runProbeAfterSave) {
                 probeBackendHealth(overrideUrl = trimmed)
@@ -962,6 +992,25 @@ class AciViewModel(
     fun dismissDriveIngestionReport() = connector.dismissIngestionReport()
 
     fun syncDriveSlot(slotIndex: Int, mode: String = "auto") = connector.syncDriveSlot(slotIndex, mode)
+
+    fun configureSaveReplyAsCreation(title: String?) = storageController.configureSaveReplyAsCreation(title)
+
+    fun refreshRemoteFiles() = storageController.refreshRemoteFiles()
+
+    fun uploadStagedFileToR2(file: StagedFile) = storageController.uploadStagedFileToR2(file)
+
+    fun downloadRemoteFileToStage(file: RemoteFileItem) = storageController.downloadRemoteFileToStage(file)
+
+    fun deleteRemoteFile(file: RemoteFileItem) = storageController.deleteRemoteFile(file)
+
+    fun downloadCreationArtifact(artifact: CreationArtifact) =
+        storageController.downloadCreationArtifactToStage(artifact)
+
+    fun refreshStorageHealth() = storageController.refreshStorageHealth()
+
+    fun runStorageMaintenance() = storageController.runStorageMaintenance()
+
+    fun refreshStorageAudit() = storageController.refreshStorageAudit()
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

@@ -116,6 +116,10 @@ class LocalFileRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateFileSyncState(id: String, syncState: FileSyncState) = withContext(Dispatchers.IO) {
+        dao.updateSyncState(id, syncState.name)
+    }
+
     suspend fun removeFile(id: String) = withContext(Dispatchers.IO) {
         dao.deleteById(id)
     }

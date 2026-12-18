@@ -49,6 +49,8 @@ data class BackgroundTask(
 enum class FileSyncState {
     StagedLocally,
     AwaitingBackendUpload,
+    Uploading,
+    Synced,
     Error
 }
 
@@ -238,6 +240,83 @@ data class AiConfigInfo(
     val allowedModels: List<String> = listOf("gemini-2.5-flash", "gemini-2.5-pro"),
     val streamingSupported: Boolean = true,
     val structuredOutputSupported: Boolean = true
+)
+
+data class RemoteFileItem(
+    val id: String,
+    val sourceType: String,
+    val r2Bucket: String,
+    val r2Key: String,
+    val originalFilename: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val sha256Hex: String? = null,
+    val processingStatus: String = "ingested",
+    val processingError: String? = null,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+) {
+    val isQuarantined: Boolean
+        get() = processingStatus == "failed" && (processingError?.startsWith("[QUARANTINED]") == true)
+}
+
+data class StorageBucketHealthSummary(
+    val name: String,
+    val bound: Boolean,
+    val reachable: Boolean,
+    val objectCount: Int,
+    val totalBytes: Long,
+    val error: String? = null
+)
+
+data class StorageHealthSummary(
+    val checkedAtMillis: Long,
+    val healthStatus: String,
+    val buckets: List<StorageBucketHealthSummary>,
+    val totalFiles: Int,
+    val ingestedOrIndexedCount: Int,
+    val pendingCount: Int,
+    val stalePendingCount: Int,
+    val failedCount: Int,
+    val quarantinedCount: Int,
+    val totalCreations: Int,
+    val missingCreationArtifacts: Int,
+    val missingR2Count: Int,
+    val orphanedR2Count: Int,
+    val expiredTempCount: Int,
+    val duplicateGroupCount: Int,
+    val staleDriveSyncSlotCount: Int,
+    val staleLockedJobCount: Int,
+    val warnings: List<String> = emptyList()
+)
+
+data class StorageMaintenanceSummary(
+    val jobId: String,
+    val executionId: String,
+    val ranAtMillis: Long,
+    val cleanedExpiredTempCount: Int,
+    val recoveredCount: Int,
+    val quarantinedCount: Int,
+    val rebuiltDerivedCount: Int,
+    val reclaimedStaleJobsCount: Int,
+    val orphanedPreservedCount: Int,
+    val warnings: List<String> = emptyList(),
+    val proceduralPoliciesUpdated: List<String> = emptyList(),
+    val postCheckHealth: StorageHealthSummary
+)
+
+data class StorageAuditEntry(
+    val id: String,
+    val layer: String,
+    val title: String,
+    val contentSummary: String,
+    val createdAtMillis: Long
+)
+
+data class StorageAuditSummary(
+    val episodicEvents: List<StorageAuditEntry>,
+    val proceduralPolicies: List<StorageAuditEntry>,
+    val maintenanceJobCount: Int
 )
 
 data class AciSettings(

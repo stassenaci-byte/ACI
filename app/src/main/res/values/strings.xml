@@ -19,4 +19,9 @@
     <string name="cd_remove_file">Remove staged file</string>
     <string name="cd_refresh_status">Refresh backend status</string>
     <string name="cd_task_indicator">Active background task</string>
+    <string name="cd_upload_to_r2">Upload staged file to Cloudflare R2</string>
+    <string name="cd_download_file">Download file to staged library</string>
+    <string name="cd_delete_remote_file">Delete remote Cloudflare R2 file</string>
+    <string name="cd_download_creation">Download creation artifact</string>
+    <string name="cd_storage_health_check">Check autonomous storage health</string>
 </resources>

@@ -47,6 +47,9 @@ interface StagedFileDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<StagedFileEntity>)
 
+    @Query("UPDATE staged_files SET syncState = :syncState WHERE id = :id")
+    suspend fun updateSyncState(id: String, syncState: String)
+
     @Query("DELETE FROM staged_files WHERE id = :id")
     suspend fun deleteById(id: String)
 

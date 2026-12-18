@@ -18,6 +18,7 @@ import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
+import retrofit2.http.Url
 
 @JsonClass(generateAdapter = true)
 data class HealthResponse(
@@ -337,16 +338,156 @@ data class DriveIngestResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class RemoteFileDto(
+    val id: String,
+    @Json(name = "source_type") val sourceType: String = "android_upload",
+    @Json(name = "drive_slot_index") val driveSlotIndex: Int? = null,
+    @Json(name = "drive_file_id") val driveFileId: String? = null,
+    @Json(name = "r2_bucket") val r2Bucket: String = "ORIGINAL_FILES",
+    @Json(name = "r2_key") val r2Key: String = "",
+    @Json(name = "original_filename") val originalFilename: String,
+    @Json(name = "mime_type") val mimeType: String = "application/octet-stream",
+    @Json(name = "size_bytes") val sizeBytes: Long = 0L,
+    @Json(name = "sha256_hex") val sha256Hex: String? = null,
+    @Json(name = "processing_status") val processingStatus: String = "ingested",
+    @Json(name = "processing_error") val processingError: String? = null,
+    @Json(name = "created_at") val createdAt: Long = 0L,
+    @Json(name = "updated_at") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteFilesListResponse(
+    val items: List<RemoteFileDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteFileMutationResponse(
+    val file: RemoteFileDto
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteFileDeleteRequest(
+    val confirm: Boolean = true,
+    @Json(name = "confirm_file_id") val confirmFileId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteFileDeleteResponse(
+    val deleted: Boolean = false,
+    @Json(name = "file_id") val fileId: String,
+    @Json(name = "r2_bucket") val r2Bucket: String? = null,
+    @Json(name = "r2_key") val r2Key: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageBucketHealthDto(
+    val bound: Boolean = false,
+    val reachable: Boolean = false,
+    @Json(name = "object_count") val objectCount: Int = 0,
+    @Json(name = "total_bytes") val totalBytes: Long = 0L,
+    val error: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageD1SummaryDto(
+    @Json(name = "total_files") val totalFiles: Int = 0,
+    @Json(name = "ingested_or_indexed") val ingestedOrIndexed: Int = 0,
+    @Json(name = "pending_count") val pendingCount: Int = 0,
+    @Json(name = "stale_pending_count") val stalePendingCount: Int = 0,
+    @Json(name = "failed_count") val failedCount: Int = 0,
+    @Json(name = "quarantined_count") val quarantinedCount: Int = 0,
+    @Json(name = "total_creations") val totalCreations: Int = 0,
+    @Json(name = "missing_creation_artifacts") val missingCreationArtifacts: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageAnomaliesDto(
+    @Json(name = "missing_r2_file_ids") val missingR2FileIds: List<String> = emptyList(),
+    @Json(name = "orphaned_r2_keys") val orphanedR2Keys: List<Map<String, Any>> = emptyList(),
+    @Json(name = "expired_temp_keys") val expiredTempKeys: List<String> = emptyList(),
+    @Json(name = "duplicate_groups") val duplicateGroups: List<Map<String, Any>> = emptyList(),
+    @Json(name = "stale_drive_sync_slots") val staleDriveSyncSlots: List<Int> = emptyList(),
+    @Json(name = "expired_drive_upload_session_ids") val expiredDriveUploadSessionIds: List<String> = emptyList(),
+    @Json(name = "stale_locked_job_ids") val staleLockedJobIds: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageHealthResponse(
+    @Json(name = "checked_at") val checkedAt: Long = 0L,
+    @Json(name = "health_status") val healthStatus: String = "healthy",
+    val buckets: Map<String, StorageBucketHealthDto> = emptyMap(),
+    @Json(name = "d1_summary") val d1Summary: StorageD1SummaryDto = StorageD1SummaryDto(),
+    val anomalies: StorageAnomaliesDto = StorageAnomaliesDto(),
+    val warnings: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageMaintenanceActionsDto(
+    @Json(name = "cleaned_expired_temp_count") val cleanedExpiredTempCount: Int = 0,
+    @Json(name = "cleaned_d1_temp_rows") val cleanedD1TempRows: Int = 0,
+    @Json(name = "recovered_file_ids") val recoveredFileIds: List<String> = emptyList(),
+    @Json(name = "stale_pending_marked_failed_ids") val stalePendingMarkedFailedIds: List<String> = emptyList(),
+    @Json(name = "quarantined_file_ids") val quarantinedFileIds: List<String> = emptyList(),
+    @Json(name = "rebuilt_derived_file_ids") val rebuiltDerivedFileIds: List<String> = emptyList(),
+    @Json(name = "expired_drive_upload_sessions_closed") val expiredDriveUploadSessionsClosed: Int = 0,
+    @Json(name = "stale_drive_sync_slots_reset") val staleDriveSyncSlotsReset: Int = 0,
+    @Json(name = "reclaimed_stale_job_ids") val reclaimedStaleJobIds: List<String> = emptyList(),
+    @Json(name = "orphaned_r2_preserved_count") val orphanedR2PreservedCount: Int = 0,
+    @Json(name = "duplicate_groups_detected") val duplicateGroupsDetected: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageMaintenanceResponse(
+    @Json(name = "job_id") val jobId: String,
+    @Json(name = "execution_id") val executionId: String,
+    @Json(name = "ran_at") val ranAt: Long = 0L,
+    val actions: StorageMaintenanceActionsDto = StorageMaintenanceActionsDto(),
+    val warnings: List<String> = emptyList(),
+    @Json(name = "episodic_record_id") val episodicRecordId: String = "",
+    @Json(name = "procedural_policies_updated") val proceduralPoliciesUpdated: List<String> = emptyList(),
+    @Json(name = "post_check_health") val postCheckHealth: StorageHealthResponse = StorageHealthResponse()
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageAuditRecordDto(
+    val id: String,
+    val layer: String = "episodic",
+    val title: String,
+    @Json(name = "content_summary") val contentSummary: String = "",
+    @Json(name = "created_at") val createdAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageAuditJobDto(
+    val id: String,
+    val jobType: String = "",
+    val status: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class StorageAuditResponse(
+    @Json(name = "episodic_events") val episodicEvents: List<StorageAuditRecordDto> = emptyList(),
+    @Json(name = "procedural_policies") val proceduralPolicies: List<StorageAuditRecordDto> = emptyList(),
+    @Json(name = "recent_maintenance_jobs") val recentMaintenanceJobs: List<StorageAuditJobDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class PresignUploadRequest(
     @Json(name = "file_name") val fileName: String,
     @Json(name = "mime_type") val mimeType: String,
-    @Json(name = "size_bytes") val sizeBytes: Long
+    @Json(name = "size_bytes") val sizeBytes: Long,
+    val bucket: String = "ORIGINAL_FILES",
+    @Json(name = "expires_in_seconds") val expiresInSeconds: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class PresignUploadResponse(
+    @Json(name = "file_id") val fileId: String = "",
+    @Json(name = "r2_bucket") val r2Bucket: String = "ORIGINAL_FILES",
     @Json(name = "upload_url") val uploadUrl: String,
-    @Json(name = "r2_key") val r2Key: String
+    @Json(name = "r2_key") val r2Key: String,
+    val method: String = "PUT",
+    @Json(name = "expires_at") val expiresAt: Long = 0L
 )
 
 @JsonClass(generateAdapter = true)
@@ -525,6 +666,54 @@ interface AciBackendApi {
         @Body request: DriveSyncRequest
     ): Response<DriveSyncResponse>
 
+    @GET("v1/files")
+    suspend fun listRemoteFiles(
+        @Query("bucket") bucket: String? = null,
+        @Query("limit") limit: Int = 100
+    ): Response<RemoteFilesListResponse>
+
     @POST("v1/files/presign")
     suspend fun presignUpload(@Body request: PresignUploadRequest): Response<PresignUploadResponse>
+
+    @PUT
+    suspend fun putPresignedUpload(
+        @Url uploadUrl: String,
+        @Header("Content-Type") contentType: String,
+        @Body body: RequestBody
+    ): Response<RemoteFileMutationResponse>
+
+    @Multipart
+    @POST("v1/files/upload")
+    suspend fun directUploadFile(
+        @Part file: MultipartBody.Part,
+        @Part("file_name") fileName: RequestBody,
+        @Part("mime_type") mimeType: RequestBody,
+        @Part("bucket") bucket: RequestBody? = null
+    ): Response<RemoteFileMutationResponse>
+
+    @Streaming
+    @GET("v1/files/{fileId}/download")
+    suspend fun downloadRemoteFile(@Path("fileId") fileId: String): Response<ResponseBody>
+
+    @HTTP(method = "DELETE", path = "v1/files/{fileId}", hasBody = true)
+    suspend fun deleteRemoteFile(
+        @Path("fileId") fileId: String,
+        @Body request: RemoteFileDeleteRequest
+    ): Response<RemoteFileDeleteResponse>
+
+    @Streaming
+    @GET("v1/creations/{creationId}/download")
+    suspend fun downloadCreationArtifact(
+        @Path("creationId") creationId: String,
+        @Query("version") version: Int? = null
+    ): Response<ResponseBody>
+
+    @GET("v1/storage/status")
+    suspend fun getStorageStatus(): Response<StorageHealthResponse>
+
+    @POST("v1/storage/maintain")
+    suspend fun runStorageMaintenance(): Response<StorageMaintenanceResponse>
+
+    @GET("v1/storage/audit")
+    suspend fun getStorageAudit(): Response<StorageAuditResponse>
 }

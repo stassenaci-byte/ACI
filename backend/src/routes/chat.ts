@@ -21,6 +21,7 @@ import {
   touchChatConversation,
 } from "../db/chat.js";
 import { createCreationWithVersion } from "../db/creations.js";
+import { upsertProceduralPolicy } from "../db/knowledge.js";
 import { DriveApiError } from "../drive/client.js";
 import { DriveAuthExpiredError, OAuthValidationError } from "../drive/oauth.js";
 import {
@@ -509,38 +510,73 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
               ? "text/markdown; charset=utf-8"
               : "text/plain; charset=utf-8";
 
-        const stored = await putOwnerObject(ctx.env, {
-          bucketName: "CREATIONS_BUCKET",
-          ownerId: auth.owner.ownerId,
-          r2Key,
-          body: result.text,
-          contentType,
-          customMetadata: {
-            creation_id: creationId,
-            category: validCategory,
-            version: "1",
-          },
-        });
+        let r2Stored: Awaited<ReturnType<typeof putOwnerObject>> | null = null;
+        try {
+          r2Stored = await putOwnerObject(ctx.env, {
+            bucketName: "CREATIONS_BUCKET",
+            ownerId: auth.owner.ownerId,
+            r2Key,
+            body: result.text,
+            contentType,
+            customMetadata: {
+              creation_id: creationId,
+              category: validCategory,
+              version: "1",
+            },
+          });
+        } catch (r2Err) {
+          if (r2Err instanceof R2StorageError || r2Err instanceof R2ConfigError) {
+            grounding.warnings.push(
+              `R2 CREATIONS_BUCKET unavailable (${r2Err.code}); saved creation metadata safely in D1.`
+            );
+            await upsertProceduralPolicy(ctx.env.DB, {
+              ownerId: auth.owner.ownerId,
+              title: "Storage Policy: R2 Creation Fallback During Bucket Outage",
+              contentSummary:
+                "CREATIONS_BUCKET write failed during chat generation; preserved creation metadata in D1 without interrupting Gemini or Drive.",
+              now: completedAt,
+            });
+          } else {
+            throw r2Err;
+          }
+        }
 
-        const created = await createCreationWithVersion(ctx.env.DB, {
-          id: creationId,
-          ownerId: auth.owner.ownerId,
-          title: creationTitle,
-          category: validCategory,
-          summary: result.text.slice(0, 1000),
-          r2Bucket: "CREATIONS_BUCKET",
-          r2Key: stored.r2Key,
-          checksumSha256: stored.sha256Hex,
-          changeNote: "Generated via ACI Gemini chat turn",
-          now: completedAt,
-        });
-        savedCreation = {
-          id: created.id,
-          title: created.title,
-          category: created.category,
-          r2_bucket: created.r2_bucket,
-          r2_key: created.r2_key,
-        };
+        if (r2Stored) {
+          const created = await createCreationWithVersion(ctx.env.DB, {
+            id: creationId,
+            ownerId: auth.owner.ownerId,
+            title: creationTitle,
+            category: validCategory,
+            summary: result.text.slice(0, 1000),
+            r2Bucket: "CREATIONS_BUCKET",
+            r2Key: r2Stored.r2Key,
+            checksumSha256: r2Stored.sha256Hex,
+            changeNote: "Generated via ACI Gemini chat turn",
+            now: completedAt,
+          });
+          savedCreation = {
+            id: created.id,
+            title: created.title,
+            category: created.category,
+            r2_bucket: created.r2_bucket,
+            r2_key: created.r2_key,
+          };
+        } else {
+          const created = await createCreationRecord(ctx.env.DB, {
+            ownerId: auth.owner.ownerId,
+            title: creationTitle,
+            category: validCategory,
+            summary: result.text.slice(0, 1000),
+            now: completedAt,
+          });
+          savedCreation = {
+            id: created.id,
+            title: created.title,
+            category: created.category,
+            r2_bucket: null,
+            r2_key: null,
+          };
+        }
       } else {
         const created = await createCreationRecord(ctx.env.DB, {
           ownerId: auth.owner.ownerId,

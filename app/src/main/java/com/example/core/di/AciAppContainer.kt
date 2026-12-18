@@ -7,6 +7,7 @@ import com.example.core.data.LocalUploadPayload
 import com.example.core.data.SettingsRepository
 import com.example.core.data.TaskTracker
 import com.example.core.model.DeviceNetworkStatus
+import com.example.core.model.FileSyncState
 import com.example.core.model.StagedFile
 import com.example.core.network.BackendGateway
 import com.example.core.network.NetworkMonitor
@@ -32,6 +33,8 @@ interface AciDependencies {
 
     suspend fun readUploadPayload(uri: Uri): Result<LocalUploadPayload> =
         Result.failure(UnsupportedOperationException("File reading unavailable."))
+
+    suspend fun updateStagedFileSyncState(id: String, syncState: FileSyncState) {}
 }
 
 /**
@@ -84,6 +87,9 @@ class AciAppContainer(
 
     override suspend fun readUploadPayload(uri: Uri): Result<LocalUploadPayload> =
         localFileRepository.readUploadPayload(uri)
+
+    override suspend fun updateStagedFileSyncState(id: String, syncState: FileSyncState) =
+        localFileRepository.updateFileSyncState(id, syncState)
 
     override suspend fun removeStagedFile(id: String) =
         localFileRepository.removeFile(id)

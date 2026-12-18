@@ -385,6 +385,7 @@ class GoogleConnectorTest {
             val viewModelStore = androidx.lifecycle.ViewModelStore()
             try {
                 val viewModel = AciViewModel(deps)
+                viewModelStore.put("vm", viewModel)
                 kotlinx.coroutines.withTimeout(5_000) {
                     while (!viewModel.aiConfig.value.configured ||
                         viewModel.driveSlots.value.first().status != DriveSlotStatus.Linked

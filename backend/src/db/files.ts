@@ -247,3 +247,40 @@ export async function deleteFileRecordsByKeys(
   }
   return totalDeleted;
 }
+
+export async function updateFileProcessingState(
+  db: D1Database,
+  params: {
+    ownerId: string;
+    fileId: string;
+    status: FileProcessingStatus;
+    processingError: string | null;
+    sizeBytes?: number;
+    sha256Hex?: string | null;
+    now?: number;
+  }
+): Promise<FileMetadataDto | null> {
+  const now = params.now ?? Date.now();
+  await db
+    .prepare(
+      `UPDATE files
+       SET processing_status = ?,
+           processing_error = ?,
+           size_bytes = COALESCE(?, size_bytes),
+           sha256_hex = COALESCE(?, sha256_hex),
+           updated_at = ?
+       WHERE id = ? AND owner_id = ?`
+    )
+    .bind(
+      params.status,
+      params.processingError ? params.processingError.slice(0, 500) : null,
+      params.sizeBytes ?? null,
+      params.sha256Hex ?? null,
+      now,
+      params.fileId,
+      params.ownerId
+    )
+    .run();
+
+  return getFileForOwner(db, params.ownerId, params.fileId);
+}

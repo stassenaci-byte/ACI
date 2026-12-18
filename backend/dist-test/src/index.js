@@ -8,6 +8,7 @@ import { handleCleanupExpiredTempFiles, handleDeleteFile, handleDirectUpload, ha
 import { handleHealthCheck } from "./routes/health.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
 import { handleMemorySummary } from "./routes/memory.js";
+import { handleQuarantineFile, handleRestoreFile, handleStorageAudit, handleStorageMaintain, handleStorageStatus, } from "./routes/storage.js";
 function withDatabase(handler) {
     return async (ctx) => {
         if (!ctx.env.DB || typeof ctx.env.DB.prepare !== "function") {
@@ -74,6 +75,12 @@ export function createWorkerRouter() {
     router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
     router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
     router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
+    // Autonomous Storage Manager & Resilience
+    router.get("/v1/storage/status", withDatabase(handleStorageStatus));
+    router.post("/v1/storage/maintain", withDatabase(handleStorageMaintain));
+    router.get("/v1/storage/audit", withDatabase(handleStorageAudit));
+    router.post("/v1/storage/files/:fileId/quarantine", withDatabase(handleQuarantineFile));
+    router.post("/v1/storage/files/:fileId/restore", withDatabase(handleRestoreFile));
     return router;
 }
 export async function handleWorkerRequest(request, env, fetchImpl = fetch) {

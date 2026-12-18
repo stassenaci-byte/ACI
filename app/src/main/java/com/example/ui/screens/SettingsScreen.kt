@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -694,6 +695,7 @@ private fun OwnerAuthenticationCard(
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("auth_mode_login")
                 )
 
@@ -719,6 +721,7 @@ private fun OwnerAuthenticationCard(
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("auth_mode_bootstrap")
                 )
             }
