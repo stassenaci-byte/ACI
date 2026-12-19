@@ -1,4 +1,5 @@
 
+
 name: ACI Android APK Build
 
 on:
@@ -7,17 +8,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: aci-android-apk-build
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build ACI Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -25,18 +31,38 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses
+
+      - name: Install required Android SDK packages
+        run: |
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Android SDK 36
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Verify build environment
+        run: |
+          java -version
+          sdkmanager --list_installed
+          test -f ./gradlew
+          test -f ./settings.gradle.kts || test -f ./settings.gradle
 
-      - name: Build APK
+      - name: Build ACI Debug APK
         run: |
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Upload APK
+      - name: Verify APK exists
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
+
+      - name: Upload ACI Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: ACI-Android-Debug-APK
