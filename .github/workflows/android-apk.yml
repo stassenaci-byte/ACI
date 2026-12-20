@@ -52,6 +52,143 @@ jobs:
           sdkmanager --list_installed
           test -f ./gradlew
 
+      - name: Generate temporary debug keystore
+        run: |
+          set +x
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          workspace = os.environ.get("GITHUB_WORKSPACE", "").strip()
+          if not workspace:
+              print("GITHUB_WORKSPACE is not set.", file=sys.stderr)
+              sys.exit(1)
+
+          marker_dir = os.environ.get("RUNNER_TEMP", "").strip() or workspace
+          run_id = os.environ.get("GITHUB_RUN_ID", "").strip() or "local"
+          run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "").strip() or "0"
+          marker_path = os.path.join(
+              marker_dir,
+              f".aci-debug-keystore-{run_id}-{run_attempt}.marker",
+          )
+
+          keystore_path = os.path.join(workspace, "debug.keystore")
+          if os.path.lexists(keystore_path):
+              print(
+                  "Target debug.keystore already exists; refusing to overwrite or claim ownership.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          if os.path.lexists(marker_path):
+              print(
+                  "Ownership marker already exists for this run; refusing to proceed.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          with open("app/build.gradle.kts", "r", encoding="utf-8") as fh:
+              gradle_text = fh.read()
+
+          start_match = re.search(r'create\(\s*"debugConfig"\s*\)\s*\{', gradle_text)
+          if not start_match:
+              print("Could not locate debugConfig block in app/build.gradle.kts.", file=sys.stderr)
+              sys.exit(1)
+
+          depth = 1
+          pos = start_match.end()
+          in_string = False
+          escaped = False
+          while pos < len(gradle_text) and depth > 0:
+              ch = gradle_text[pos]
+              if in_string:
+                  if escaped:
+                      escaped = False
+                  elif ch == "\\":
+                      escaped = True
+                  elif ch == '"':
+                      in_string = False
+              else:
+                  if ch == '"':
+                      in_string = True
+                  elif ch == "{":
+                      depth += 1
+                  elif ch == "}":
+                      depth -= 1
+              pos += 1
+
+          if depth != 0:
+              print("Unclosed debugConfig block in app/build.gradle.kts.", file=sys.stderr)
+              sys.exit(1)
+
+          block = gradle_text[start_match.end():pos - 1]
+
+          def extract_literal(field):
+              m = re.search(rf'\b{field}\s*=\s*"([^"]*)"', block)
+              return m.group(1) if m else ""
+
+          alias = extract_literal("keyAlias")
+          store_pw = extract_literal("storePassword")
+          key_pw = extract_literal("keyPassword")
+
+          if not alias or not store_pw or not key_pw:
+              print("Missing required debugConfig signing fields in app/build.gradle.kts.", file=sys.stderr)
+              sys.exit(1)
+
+          store_type = "PKCS12" if store_pw == key_pw else "JKS"
+
+          child_env = os.environ.copy()
+          child_env["ACI_TEMP_STORE_PASS"] = store_pw
+          child_env["ACI_TEMP_KEY_PASS"] = key_pw
+
+          cmd = [
+              "keytool",
+              "-genkeypair",
+              "-noprompt",
+              "-storetype", store_type,
+              "-keystore", keystore_path,
+              "-alias", alias,
+              "-keyalg", "RSA",
+              "-keysize", "2048",
+              "-validity", "10000",
+              "-storepass:env", "ACI_TEMP_STORE_PASS",
+              "-keypass:env", "ACI_TEMP_KEY_PASS",
+              "-dname", "CN=Android Debug,O=Android,C=US",
+          ]
+
+          try:
+              result = subprocess.run(
+                  cmd,
+                  env=child_env,
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  check=False,
+              )
+              if result.returncode != 0 or not os.path.isfile(keystore_path):
+                  if os.path.lexists(keystore_path):
+                      os.remove(keystore_path)
+                  print(f"keytool failed with exit code {result.returncode}.", file=sys.stderr)
+                  sys.exit(result.returncode or 1)
+          finally:
+              child_env.pop("ACI_TEMP_STORE_PASS", None)
+              child_env.pop("ACI_TEMP_KEY_PASS", None)
+
+          try:
+              with open(marker_path, "x", encoding="utf-8") as mf:
+                  mf.write(f"{keystore_path}\n")
+          except Exception as exc:
+              if os.path.lexists(keystore_path):
+                  os.remove(keystore_path)
+              print(f"Failed to record ownership marker: {exc}", file=sys.stderr)
+              sys.exit(1)
+
+          print(
+              f"Temporary debug keystore generated at {keystore_path} "
+              f"(alias={alias}, storetype={store_type}, keyalg=RSA, keysize=2048, validity=10000)."
+          )
+          PY
+
       - name: Build ACI Debug APK
         run: |
           chmod +x ./gradlew
@@ -69,4 +206,16 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-          
+
+      - name: Clean up temporary debug keystore
+        if: always()
+        run: |
+          MARKER_PATH="${RUNNER_TEMP:-${GITHUB_WORKSPACE}}/.aci-debug-keystore-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}.marker"
+          EXPECTED_KEYSTORE="${GITHUB_WORKSPACE}/debug.keystore"
+          if [ -f "$MARKER_PATH" ]; then
+            RECORDED_PATH="$(cat "$MARKER_PATH")"
+            if [ "$RECORDED_PATH" = "$EXPECTED_KEYSTORE" ]; then
+              rm -f "$EXPECTED_KEYSTORE"
+            fi
+            rm -f "$MARKER_PATH"
+          fi

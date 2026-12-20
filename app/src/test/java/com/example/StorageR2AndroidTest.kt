@@ -1,6 +1,10 @@
 package com.example
 
 import android.net.Uri
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -9,6 +13,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
@@ -597,6 +602,78 @@ class StorageR2AndroidTest {
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
+        assertTrue(auditClicked)
+    }
+
+    @Test
+    fun `AutonomousStorageSection clearly communicates optional R2 unavailability and keeps actions usable`() {
+        var healthClicked = false
+        var maintainClicked = false
+        var auditClicked = false
+
+        composeRule.setContent {
+            AciTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    AutonomousStorageSection(
+                        connectionState = BackendConnectionState.Connected(
+                            endpointUrl = "https://aci-test.stassenaci.workers.dev",
+                            latencyMs = 42,
+                            workerVersion = "0.1.0-test",
+                            d1Ready = true,
+                            r2Ready = false,
+                            checkedAtMillis = 1L
+                        ),
+                        state = AutonomousStorageUiState(
+                            health = StorageHealthSummary(
+                                checkedAtMillis = 1L,
+                                healthStatus = "healthy",
+                                buckets = listOf(
+                                    StorageBucketHealthSummary("ORIGINAL_FILES", false, false, 0, 0L, "Not attached"),
+                                    StorageBucketHealthSummary("DERIVED_FILES", false, false, 0, 0L, "Not attached"),
+                                    StorageBucketHealthSummary("CREATIONS_BUCKET", false, false, 0, 0L, "Not attached")
+                                ),
+                                totalFiles = 1,
+                                ingestedOrIndexedCount = 1,
+                                pendingCount = 0,
+                                stalePendingCount = 0,
+                                failedCount = 0,
+                                quarantinedCount = 0,
+                                totalCreations = 1,
+                                missingCreationArtifacts = 0,
+                                missingR2Count = 0,
+                                orphanedR2Count = 0,
+                                expiredTempCount = 0,
+                                duplicateGroupCount = 0,
+                                staleDriveSyncSlotCount = 0,
+                                staleLockedJobCount = 0,
+                                warnings = listOf("Optional Cloudflare R2 buckets are not bound on this Worker.")
+                            )
+                        ),
+                        onCheckHealth = { healthClicked = true },
+                        onRunMaintenance = { maintainClicked = true },
+                        onLoadAudit = { auditClicked = true }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("storage_r2_optional_notice")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("storage_health_check_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithTag("storage_run_maintain_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithTag("storage_audit_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(healthClicked)
+        assertTrue(maintainClicked)
         assertTrue(auditClicked)
     }
 }

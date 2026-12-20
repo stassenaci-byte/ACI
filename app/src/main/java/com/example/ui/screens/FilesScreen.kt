@@ -219,7 +219,7 @@ fun FilesScreen(
                                     isConnected && r2Bound == true ->
                                         "Worker + R2 buckets bound · ${remoteFilesState.items.size} remote file(s) synced"
                                     isConnected ->
-                                        "Worker connected · R2 optional/unbound on Worker (presign /v1/files/presign)"
+                                        "Worker connected · R2 is unavailable/unbound on this Worker. Local staging and Google Drive remain available; remote R2 upload/download requires R2 bindings."
                                     else ->
                                         "Not connected · ${stagedFiles.size} file(s) staged locally (${LocalFileRepository.formatBytes(totalSize)})"
                                 },

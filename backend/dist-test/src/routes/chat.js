@@ -459,6 +459,7 @@ export async function handleChatTurn(ctx) {
                 }
             }
             else {
+                grounding.warnings.push("Optional R2 CREATIONS_BUCKET is not bound; saved creation metadata safely in D1.");
                 const created = await createCreationRecord(ctx.env.DB, {
                     ownerId: auth.owner.ownerId,
                     title: creationTitle,

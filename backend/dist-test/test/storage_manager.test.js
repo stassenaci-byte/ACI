@@ -244,4 +244,181 @@ test("Cross-service resilience: R2 bucket outage during chat generation falls ba
     const creationsJson = (await creationsRes.json());
     assert.equal(creationsJson.items.length, 1);
 });
+test("R2-independent mode: missing R2 bindings return honest 503 errors while preserving D1, Drive, quarantine, audit, and creation fallback", async () => {
+    const { env, db } = createTestEnv({
+        ORIGINAL_FILES: undefined,
+        DERIVED_FILES: undefined,
+        CREATIONS_BUCKET: undefined,
+        GEMINI_API_KEY: "test-gemini-key",
+    });
+    const { ownerId, sessionToken } = await bootstrapOwner(env);
+    const headers = { Authorization: `Bearer ${sessionToken}` };
+    // 1. Health reports 200 ok with R2 optional & unconfigured
+    const healthRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/health"), env);
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json());
+    assert.equal(healthJson.status, "ok");
+    assert.equal(healthJson.d1_ready, true);
+    assert.equal(healthJson.r2_ready, false);
+    assert.equal(healthJson.r2_optional, true);
+    assert.equal(healthJson.checks.r2.status, "unconfigured");
+    assert.equal(healthJson.checks.r2.configured, false);
+    // 2. Presign & direct upload fail cleanly with 503 R2_NOT_CONFIGURED and leave zero orphan D1 rows
+    const presignRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files/presign", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ file_name: "notes.txt", mime_type: "text/plain", size_bytes: 5 }),
+    }), env);
+    assert.equal(presignRes.status, 503);
+    assert.equal((await presignRes.json()).code, "R2_NOT_CONFIGURED");
+    const directUpRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files/upload?file_name=direct.txt", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "text/plain" },
+        body: "hello",
+    }), env);
+    assert.equal(directUpRes.status, 503);
+    assert.equal((await directUpRes.json()).code, "R2_NOT_CONFIGURED");
+    const emptyListRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files", { headers }), env);
+    assert.equal(emptyListRes.status, 200);
+    assert.equal((await emptyListRes.json()).items.length, 0);
+    // 3. Seed an existing ingested original and a pending upload slot
+    const now = Date.now();
+    db.raw
+        .prepare(`INSERT INTO files (
+         id, owner_id, source_type, drive_slot_index, drive_file_id,
+         r2_bucket, r2_key, original_filename, mime_type, size_bytes,
+         sha256_hex, processing_status, processing_error, created_at, updated_at
+       ) VALUES (?, ?, 'android_upload', NULL, NULL, 'ORIGINAL_FILES', ?, 'keepsake.md', 'text/markdown', 12, 'abc123', 'ingested', NULL, ?, ?)`)
+        .run("orig-unbound-1", ownerId, `owners/${ownerId}/uploads/orig-unbound-1/keepsake.md`, now, now);
+    db.raw
+        .prepare(`INSERT INTO files (
+         id, owner_id, source_type, drive_slot_index, drive_file_id,
+         r2_bucket, r2_key, original_filename, mime_type, size_bytes,
+         sha256_hex, processing_status, processing_error, created_at, updated_at
+       ) VALUES (?, ?, 'android_upload', NULL, NULL, 'ORIGINAL_FILES', ?, 'queued.txt', 'text/plain', 5, NULL, 'pending', NULL, ?, ?)`)
+        .run("pend-unbound-1", ownerId, `owners/${ownerId}/uploads/pend-unbound-1/queued.txt`, now, now);
+    // PUT upload while R2 unbound returns 503 and preserves 'pending' status (retryable later)
+    const putRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files/pend-unbound-1/upload", {
+        method: "PUT",
+        headers: { ...headers, "Content-Type": "text/plain" },
+        body: "hello",
+    }), env);
+    assert.equal(putRes.status, 503);
+    assert.equal((await putRes.json()).code, "R2_NOT_CONFIGURED");
+    const pendRow = db.raw
+        .prepare("SELECT processing_status FROM files WHERE id = 'pend-unbound-1'")
+        .get();
+    assert.equal(pendRow.processing_status, "pending");
+    // GET metadata succeeds honestly with storage.bound=false
+    const metaRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files/orig-unbound-1", { headers }), env);
+    assert.equal(metaRes.status, 200);
+    const metaJson = (await metaRes.json());
+    assert.equal(metaJson.storage.bound, false);
+    assert.equal(metaJson.storage.present, false);
+    // Download, delete, and temp cleanup fail honestly with 503 R2_NOT_CONFIGURED without deleting D1 rows
+    const dlRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files/orig-unbound-1/download", { headers }), env);
+    assert.equal(dlRes.status, 503);
+    assert.equal((await dlRes.json()).code, "R2_NOT_CONFIGURED");
+    const delRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files/orig-unbound-1", {
+        method: "DELETE",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true, confirm_file_id: "orig-unbound-1" }),
+    }), env);
+    assert.equal(delRes.status, 503);
+    assert.equal((await delRes.json()).code, "R2_NOT_CONFIGURED");
+    const cleanupRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/files/cleanup-temp", {
+        method: "POST",
+        headers,
+    }), env);
+    assert.equal(cleanupRes.status, 503);
+    assert.equal((await cleanupRes.json()).code, "R2_NOT_CONFIGURED");
+    // 4. Storage health, maintenance, quarantine, restore, and audit remain safe and truthful
+    const statusRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/storage/status", { headers }), env);
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json());
+    assert.equal(statusJson.health_status, "healthy");
+    assert.equal(statusJson.buckets.ORIGINAL_FILES?.bound, false);
+    assert.equal(statusJson.buckets.DERIVED_FILES?.bound, false);
+    assert.equal(statusJson.buckets.CREATIONS_BUCKET?.bound, false);
+    assert.deepEqual(statusJson.anomalies.missing_r2_file_ids, []);
+    assert.ok(statusJson.warnings.some((w) => /not bound/i.test(w)));
+    const maintRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/storage/maintain", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotency_key: "maint-no-r2-1" }),
+    }), env);
+    assert.equal(maintRes.status, 200);
+    const maintJson = (await maintRes.json());
+    assert.deepEqual(maintJson.actions.quarantined_file_ids, []);
+    assert.equal(maintJson.actions.cleaned_expired_temp_count, 0);
+    assert.equal(maintJson.post_check_health.health_status, "healthy");
+    const quarRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/storage/files/orig-unbound-1/quarantine", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Manual review while R2 disabled" }),
+    }), env);
+    assert.equal(quarRes.status, 200);
+    assert.equal((await quarRes.json()).file.processing_status, "failed");
+    const restoreRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/storage/files/orig-unbound-1/restore", {
+        method: "POST",
+        headers,
+    }), env);
+    assert.equal(restoreRes.status, 503);
+    assert.equal((await restoreRes.json()).code, "R2_NOT_CONFIGURED");
+    const auditRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/storage/audit", { headers }), env);
+    assert.equal(auditRes.status, 200);
+    const auditJson = (await auditRes.json());
+    assert.ok(auditJson.episodic_events.length >= 2);
+    assert.ok(auditJson.recent_maintenance_jobs.some((j) => j.status === "completed"));
+    // 5. Gemini chat save_as_creation falls back safely to D1 with explicit warning
+    const mockGemini = async () => new Response(JSON.stringify({
+        candidates: [
+            {
+                content: { parts: [{ text: "Saved without R2." }] },
+                finishReason: "STOP",
+            },
+        ],
+        usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 4, totalTokenCount: 9 },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    const chatRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/chat/turns", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            prompt: "Create note without R2",
+            save_as_creation: { title: "D1 Only Creation", category: "document" },
+        }),
+    }), env, mockGemini);
+    assert.equal(chatRes.status, 200);
+    const chatJson = (await chatRes.json());
+    assert.equal(chatJson.saved_creation.r2_bucket, null);
+    assert.equal(chatJson.saved_creation.r2_key, null);
+    assert.ok(chatJson.warnings.some((w) => w.includes("CREATIONS_BUCKET") && /not bound/i.test(w)));
+    // D1-only creation download returns honest 404 CREATION_ARTIFACT_NOT_FOUND; delete succeeds cleanly
+    const dlCreationRes = await handleWorkerRequest(new Request(`https://aci-test.stassenaci.workers.dev/v1/creations/${chatJson.saved_creation.id}/download`, { headers }), env);
+    assert.equal(dlCreationRes.status, 404);
+    assert.equal((await dlCreationRes.json()).code, "CREATION_ARTIFACT_NOT_FOUND");
+    const delCreationRes = await handleWorkerRequest(new Request(`https://aci-test.stassenaci.workers.dev/v1/creations/${chatJson.saved_creation.id}`, {
+        method: "DELETE",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true, confirm_creation_id: chatJson.saved_creation.id }),
+    }), env);
+    assert.equal(delCreationRes.status, 200);
+    // Deleting a creation that references an R2 object while CREATIONS_BUCKET is unbound returns 503 and preserves D1 row
+    db.raw
+        .prepare(`INSERT INTO creations (
+         id, owner_id, title, category, summary, r2_bucket, r2_key, current_version, created_at, updated_at
+       ) VALUES ('crt-r2-ref', ?, 'Bound Ref', 'document', 'Needs R2', 'CREATIONS_BUCKET', ?, 1, ?, ?)`)
+        .run(ownerId, `owners/${ownerId}/creations/crt-r2-ref/v1/ref.md`, now, now);
+    const delRefRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/creations/crt-r2-ref", {
+        method: "DELETE",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true, confirm_creation_id: "crt-r2-ref" }),
+    }), env);
+    assert.equal(delRefRes.status, 503);
+    assert.equal((await delRefRes.json()).code, "R2_NOT_CONFIGURED");
+    assert.ok(db.raw.prepare("SELECT id FROM creations WHERE id = 'crt-r2-ref'").get());
+    // 6. Google Drive slots endpoint stays functional without R2
+    const driveSlotsRes = await handleWorkerRequest(new Request("https://aci-test.stassenaci.workers.dev/v1/drive/slots", { headers }), env);
+    assert.equal(driveSlotsRes.status, 200);
+});
 //# sourceMappingURL=storage_manager.test.js.map

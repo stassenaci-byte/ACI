@@ -250,6 +250,12 @@ export async function inspectOwnerStorageHealth(
     r2KeysByBucket.set(bucketName, keyMap);
   }
 
+  if (ALL_BUCKETS.every((b) => !bucketsReport[b].bound)) {
+    warnings.push(
+      "Optional Cloudflare R2 buckets are not bound on this Worker; D1 metadata, Google Drive, quarantine, and audit checks remain active."
+    );
+  }
+
   // Known D1 keys per bucket
   const d1KeysByBucket = new Map<R2BucketName, Set<string>>([
     ["ORIGINAL_FILES", new Set()],

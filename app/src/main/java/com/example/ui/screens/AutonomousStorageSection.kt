@@ -100,6 +100,28 @@ fun AutonomousStorageSection(
             )
         }
 
+        val r2UnboundOnWorker =
+            (health != null && health.buckets.none { it.bound }) ||
+                (health == null && connectionState is BackendConnectionState.Connected && connectionState.r2Ready == false)
+        if (r2UnboundOnWorker) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                color = StatusWarningContainer,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("storage_r2_optional_notice")
+            ) {
+                Text(
+                    text = "Cloudflare R2 is not bound on this Worker. Remote R2 uploads, downloads, temp cleanup, and R2 integrity restore are unavailable. D1 metadata, Google Drive, quarantine, and audit remain active.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusWarning,
+                    modifier = Modifier.padding(8.dp)
+                )
+            }
+        }
+
         if (health != null) {
             Spacer(modifier = Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -152,6 +174,19 @@ fun AutonomousStorageSection(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (health.warnings.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    health.warnings.forEach { warning ->
+                        Text(
+                            text = "• $warning",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusWarning
+                        )
+                    }
+                }
+            }
         }
 
         state.lastMaintenance?.let { maint ->

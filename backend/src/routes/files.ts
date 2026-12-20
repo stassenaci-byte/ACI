@@ -406,7 +406,7 @@ export async function handlePutFileUpload(ctx: RouteContext): Promise<Response> 
         customMetadata,
       });
     } catch (err) {
-      if (err instanceof R2StorageError || err instanceof R2ValidationError || err instanceof R2ConfigError) {
+      if (err instanceof R2StorageError || err instanceof R2ValidationError) {
         await markFileFailed(ctx.env.DB, {
           ownerId,
           fileId: file.id,

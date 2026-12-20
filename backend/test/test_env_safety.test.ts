@@ -53,9 +53,10 @@ test("Repository backend/wrangler.test.toml passes isolated safety validation wi
   assert.equal(strictCheck.databaseId, TEST_D1_DATABASE_ID);
   assert.equal(strictCheck.databaseName, TEST_D1_DATABASE_NAME);
   assert.equal(strictCheck.dbNameConfirmed, true);
-  assert.equal(strictCheck.r2Configured, true);
-  assert.deepEqual(strictCheck.r2Buckets, TEST_R2_BUCKETS);
-  assert.equal(strictCheck.warnings.length, 0);
+  assert.equal(strictCheck.r2Configured, false);
+  assert.deepEqual(strictCheck.r2Buckets, {});
+  assert.equal(strictCheck.warnings.length, 1);
+  assert.match(strictCheck.warnings[0] ?? "", /Optional R2 bindings are disabled/i);
   assert.equal(strictCheck.errors.length, 0);
 });
 
@@ -176,7 +177,7 @@ ${ISOLATED_TEST_R2_TOML}
       validIsolated,
       `
 name = "aci-test"
-main = "src/index.ts"
+main = "${backendEntry}"
 [vars]
 ACI_VERSION = "0.1.0-test"
 ACI_ENVIRONMENT = "test"
@@ -235,6 +236,79 @@ bucket_name = "aci-original-files"
     });
     assert.equal(prodR2Res.passed, false);
     assert.match(prodR2Res.errors.join("\n"), /aci-original-files/);
+
+    // 6. All 3 isolated test R2 buckets remain accepted when R2 is enabled
+    const fullR2Res = validateTestConfig({
+      configPath: validIsolated,
+      targetUrl: EXPECTED_TEST_WORKER_URL,
+      requireConfirmedDbName: true,
+      expectedEntryPath: backendEntry,
+    });
+    assert.equal(fullR2Res.passed, true, fullR2Res.errors.join("; "));
+    assert.equal(fullR2Res.r2Configured, true);
+    assert.deepEqual(fullR2Res.r2Buckets, TEST_R2_BUCKETS);
+    assert.equal(fullR2Res.warnings.length, 0);
+
+    // 7. Partial R2 bindings (only 1 or 2 buckets) are rejected
+    const partialR2Config = join(dir, "partial-r2.toml");
+    writeFileSync(
+      partialR2Config,
+      `
+name = "aci-test"
+main = "src/index.ts"
+[vars]
+ACI_VERSION = "0.1.0-test"
+ACI_ENVIRONMENT = "test"
+GOOGLE_OAUTH_REDIRECT_URI = "${EXPECTED_TEST_OAUTH_REDIRECT_URI}"
+[[d1_databases]]
+binding = "DB"
+database_name = "${TEST_D1_DATABASE_NAME}"
+database_id = "${TEST_D1_DATABASE_ID}"
+migrations_dir = "${resolve(process.cwd(), "migrations")}"
+[[r2_buckets]]
+binding = "ORIGINAL_FILES"
+bucket_name = "aci-test-original-files"
+`,
+      "utf8"
+    );
+    const partialR2Res = validateTestConfig({
+      configPath: partialR2Config,
+      targetUrl: EXPECTED_TEST_WORKER_URL,
+      expectedEntryPath: backendEntry,
+    });
+    assert.equal(partialR2Res.passed, false);
+    assert.match(partialR2Res.errors.join("\n"), /expected all 3 isolated \[\[r2_buckets\]\]/i);
+
+    // 8. Unexpected R2 binding name is rejected
+    const unexpectedR2Config = join(dir, "unexpected-r2.toml");
+    writeFileSync(
+      unexpectedR2Config,
+      `
+name = "aci-test"
+main = "src/index.ts"
+[vars]
+ACI_VERSION = "0.1.0-test"
+ACI_ENVIRONMENT = "test"
+GOOGLE_OAUTH_REDIRECT_URI = "${EXPECTED_TEST_OAUTH_REDIRECT_URI}"
+[[d1_databases]]
+binding = "DB"
+database_name = "${TEST_D1_DATABASE_NAME}"
+database_id = "${TEST_D1_DATABASE_ID}"
+migrations_dir = "${resolve(process.cwd(), "migrations")}"
+${ISOLATED_TEST_R2_TOML}
+[[r2_buckets]]
+binding = "EXTRA_BUCKET"
+bucket_name = "aci-test-extra"
+`,
+      "utf8"
+    );
+    const unexpectedR2Res = validateTestConfig({
+      configPath: unexpectedR2Config,
+      targetUrl: EXPECTED_TEST_WORKER_URL,
+      expectedEntryPath: backendEntry,
+    });
+    assert.equal(unexpectedR2Res.passed, false);
+    assert.match(unexpectedR2Res.errors.join("\n"), /Unexpected R2 binding "EXTRA_BUCKET"/);
   });
 });
 
@@ -322,7 +396,7 @@ test("deployTestAndVerify blocks production inputs and executes isolated workflo
     "verifySchema:aci-test-db:wrangler.test.toml:true",
     "wrangler:deployments list --config wrangler.test.toml --json",
     "wrangler:deploy --config wrangler.test.toml",
-    "verifyLive:https://aci-test.stassenaci.workers.dev:true",
+    "verifyLive:https://aci-test.stassenaci.workers.dev:false",
   ]);
 });
 

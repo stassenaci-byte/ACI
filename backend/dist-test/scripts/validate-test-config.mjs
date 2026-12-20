@@ -296,30 +296,35 @@ export function validateTestConfig(options) {
     /** @type {Record<string, string>} */
     const validatedR2Buckets = {};
     const expectedR2Entries = Object.entries(TEST_R2_BUCKETS);
-    if (parsed.r2Buckets.length !== expectedR2Entries.length) {
-        errors.push(`Expected exactly ${expectedR2Entries.length} isolated [[r2_buckets]] bindings in ${configFileName} (ORIGINAL_FILES, DERIVED_FILES, CREATIONS_BUCKET), found ${parsed.r2Buckets.length}.`);
+    if (parsed.r2Buckets.length === 0) {
+        warnings.push(`Optional R2 bindings are disabled in ${configFileName}; Worker will deploy in D1 + Drive mode without R2.`);
     }
-    for (const r2Entry of parsed.r2Buckets) {
-        const binding = typeof r2Entry.binding === "string" ? r2Entry.binding.trim() : "";
-        const bucketName = typeof r2Entry.bucket_name === "string" ? r2Entry.bucket_name.trim() : "";
-        const expectedBucket = TEST_R2_BUCKETS[ /** @type {keyof typeof TEST_R2_BUCKETS} */(binding)];
-        if (!expectedBucket) {
-            errors.push(`Unexpected R2 binding "${binding || "<missing>"}" in ${configFileName}. Allowed bindings: ${Object.keys(TEST_R2_BUCKETS).join(", ")}.`);
-            continue;
+    else {
+        if (parsed.r2Buckets.length !== expectedR2Entries.length) {
+            errors.push(`When R2 is enabled in ${configFileName}, expected all ${expectedR2Entries.length} isolated [[r2_buckets]] bindings (ORIGINAL_FILES, DERIVED_FILES, CREATIONS_BUCKET), found ${parsed.r2Buckets.length}.`);
         }
-        if (validatedR2Buckets[binding]) {
-            errors.push(`Duplicate R2 binding "${binding}" in ${configFileName}.`);
-            continue;
+        for (const r2Entry of parsed.r2Buckets) {
+            const binding = typeof r2Entry.binding === "string" ? r2Entry.binding.trim() : "";
+            const bucketName = typeof r2Entry.bucket_name === "string" ? r2Entry.bucket_name.trim() : "";
+            const expectedBucket = TEST_R2_BUCKETS[ /** @type {keyof typeof TEST_R2_BUCKETS} */(binding)];
+            if (!expectedBucket) {
+                errors.push(`Unexpected R2 binding "${binding || "<missing>"}" in ${configFileName}. Allowed bindings: ${Object.keys(TEST_R2_BUCKETS).join(", ")}.`);
+                continue;
+            }
+            if (validatedR2Buckets[binding]) {
+                errors.push(`Duplicate R2 binding "${binding}" in ${configFileName}.`);
+                continue;
+            }
+            if (bucketName !== expectedBucket) {
+                errors.push(`Test R2 bucket for binding "${binding}" must be "${expectedBucket}" (got "${bucketName || "<missing>"}").`);
+                continue;
+            }
+            validatedR2Buckets[binding] = bucketName;
         }
-        if (bucketName !== expectedBucket) {
-            errors.push(`Test R2 bucket for binding "${binding}" must be "${expectedBucket}" (got "${bucketName || "<missing>"}").`);
-            continue;
-        }
-        validatedR2Buckets[binding] = bucketName;
-    }
-    for (const [binding, expectedBucket] of expectedR2Entries) {
-        if (!validatedR2Buckets[binding]) {
-            errors.push(`Missing required isolated R2 binding "${binding}" -> "${expectedBucket}" in ${configFileName}.`);
+        for (const [binding, expectedBucket] of expectedR2Entries) {
+            if (!validatedR2Buckets[binding]) {
+                errors.push(`Missing required isolated R2 binding "${binding}" -> "${expectedBucket}" in ${configFileName}.`);
+            }
         }
     }
     if (parsed.d1Databases.length !== 1) {
