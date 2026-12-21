@@ -147,9 +147,7 @@ class GoogleConnectorController(
 
                 gateway.fetchDriveSlots(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
                     .onSuccess { slots ->
-                        if (slots.isNotEmpty()) {
-                            _driveSlots.value = slots
-                        }
+                        _driveSlots.value = slots
                     }
             }
         }
