@@ -209,17 +209,29 @@ export async function startJobAttempt(
   const executionId = crypto.randomUUID();
   const lockedUntil = now + leaseDurationMs;
 
-  await db
+  if (!Number.isFinite(leaseDurationMs) || leaseDurationMs < 1_000) {
+    throw new Error("leaseDurationMs must be at least 1,000 milliseconds.");
+  }
+  if (job.nextRetryAt !== null && job.nextRetryAt > now) {
+    throw new Error("Job retry is not due yet.");
+  }
+
+  const claim = await db
     .prepare(
       `UPDATE background_jobs
        SET status = 'running',
            attempt_count = ?,
            locked_until = ?,
            updated_at = ?
-       WHERE id = ? AND owner_id = ?`
+       WHERE id = ? AND owner_id = ? AND status = ? AND attempt_count = ?
+         AND (next_retry_at IS NULL OR next_retry_at <= ?)`
     )
-    .bind(nextAttempt, lockedUntil, now, jobId, ownerId)
+    .bind(nextAttempt, lockedUntil, now, jobId, ownerId, job.status, job.attemptCount, now)
     .run();
+
+  if (claim.meta.changes !== 1) {
+    throw new Error("Job claim lost to another worker or job state changed.");
+  }
 
   await db
     .prepare(
@@ -268,7 +280,7 @@ export async function completeJobAttempt(
   resultSummary: string,
   now = Date.now()
 ): Promise<void> {
-  await db
+  const completion = await db
     .prepare(
       `UPDATE background_jobs
        SET status = 'completed',
@@ -278,10 +290,14 @@ export async function completeJobAttempt(
            last_error = NULL,
            completed_at = ?,
            updated_at = ?
-       WHERE id = ? AND owner_id = ?`
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND locked_until > ?`
     )
-    .bind(resultSummary, now, now, jobId, ownerId)
+    .bind(resultSummary, now, now, jobId, ownerId, now)
     .run();
+
+  if (completion.meta.changes !== 1) {
+    throw new Error("Cannot complete job: execution lease expired or job state changed.");
+  }
 
   await db
     .prepare(
@@ -311,7 +327,7 @@ export async function failJobAttempt(
   const nextStatus: JobStatus = exhausted ? "failed_exhausted" : "retry_scheduled";
   const nextRetryAt = exhausted ? null : now + Math.max(1_000, retryDelayMs);
 
-  await db
+  const failure = await db
     .prepare(
       `UPDATE background_jobs
        SET status = ?,
@@ -319,10 +335,14 @@ export async function failJobAttempt(
            next_retry_at = ?,
            locked_until = NULL,
            updated_at = ?
-       WHERE id = ? AND owner_id = ?`
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND locked_until > ?`
     )
-    .bind(nextStatus, errorMessage, nextRetryAt, now, jobId, ownerId)
+    .bind(nextStatus, errorMessage, nextRetryAt, now, jobId, ownerId, now)
     .run();
+
+  if (failure.meta.changes !== 1) {
+    throw new Error("Cannot fail job: execution lease expired or job state changed.");
+  }
 
   await db
     .prepare(
