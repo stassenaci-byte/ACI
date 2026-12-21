@@ -76,6 +76,7 @@ fun StorageScreen(
     connectionState: BackendConnectionState,
     onInitiateSlotLink: (Int) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onRefreshDriveSlots: () -> Unit = {},
     modifier: Modifier = Modifier,
     onInitiateSlotLinkWithMode: (Int, DriveAccessMode) -> Unit = { idx, _ -> onInitiateSlotLink(idx) },
     onDisconnectSlot: (Int) -> Unit = {},
@@ -143,12 +144,19 @@ fun StorageScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StatusPill(
                             label = "$linkedCount / 5 LINKED",
                             dotColor = if (linkedCount > 0) StatusVerified else StatusIdle,
                             containerColor = if (linkedCount > 0) StatusVerifiedContainer else StatusIdleContainer,
                             contentColor = if (linkedCount > 0) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        TextButton(onClick = onRefreshDriveSlots, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Refresh connections")
+                        }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
