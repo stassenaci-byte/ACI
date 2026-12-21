@@ -125,6 +125,21 @@ suspend fun BackendGateway.sendGroundedChatTurn(
     api.postChatTurn(request)
 }
 
+suspend fun BackendGateway.fetchChatConversations(
+    rawUrl: String,
+    timeoutSeconds: Int
+): Result<List<ChatConversationSummaryDto>> = executeProtected(rawUrl, timeoutSeconds) { api ->
+    api.getChatConversations()
+}.map { it.conversations }
+
+suspend fun BackendGateway.fetchChatConversationTurns(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    conversationId: String
+): Result<ChatConversationTurnsResponse> = executeProtected(rawUrl, timeoutSeconds) { api ->
+    api.getChatConversationTurns(conversationId)
+}
+
 suspend fun BackendGateway.fetchDriveSlots(
     rawUrl: String,
     timeoutSeconds: Int
