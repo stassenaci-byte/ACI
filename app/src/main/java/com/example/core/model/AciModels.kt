@@ -126,6 +126,15 @@ data class CreationArtifact(
     val updatedAtMillis: Long
 )
 
+data class MemoryRecord(
+    val id: String,
+    val layer: MemoryLayer,
+    val title: String,
+    val contentSummary: String,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long
+)
+
 enum class MemoryLayer(
     val title: String,
     val subtitle: String,
