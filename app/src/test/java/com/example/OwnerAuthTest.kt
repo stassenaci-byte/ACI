@@ -517,6 +517,22 @@ class OwnerAuthTest {
     }
 
     @Test
+    fun `health probe propagates coroutine cancellation instead of reporting a connection error`() = runTest(testDispatcher) {
+        val gateway = BackendGateway(
+            ioDispatcher = testDispatcher,
+            clientBuilderCustomizer = { builder ->
+                builder.addInterceptor { throw CancellationException("probe cancelled") }
+            }
+        )
+
+        val result = runCatching {
+            gateway.probeHealth("https://aci.stassenaci.workers.dev", 15)
+        }
+
+        assertTrue(result.exceptionOrNull() is CancellationException)
+    }
+
+    @Test
     fun `logout propagates cancellation and still clears local owner session`() = runTest(testDispatcher) {
         val now = 1_700_000_000_000L
         val (store, dataStore) = createStore(this, clock = { now })
