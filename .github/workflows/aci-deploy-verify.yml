@@ -10,6 +10,14 @@ on:
       - "wrangler.toml"
       - ".nvmrc"
       - ".github/workflows/aci-deploy-verify.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "wrangler.toml"
+      - ".nvmrc"
+      - ".github/workflows/aci-deploy-verify.yml"
   workflow_dispatch:
     inputs:
       worker_url:
