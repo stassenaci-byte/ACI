@@ -16,6 +16,7 @@ import {
   insertChatTurn,
   insertChatTurnSources,
   listChatConversations,
+  searchChatHistory,
   listConversationTurns,
   listSourcesForTurn,
   touchChatConversation,
@@ -136,6 +137,30 @@ export async function handleListConversations(ctx: RouteContext): Promise<Respon
       created_at: c.created_at,
       updated_at: c.updated_at,
     })),
+  });
+}
+
+
+export async function handleSearchChatHistory(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const url = new URL(ctx.request.url);
+  const query = url.searchParams.get("q")?.trim() ?? "";
+  if (query.length < 2 || query.length > 200) {
+    return jsonError(400, "INVALID_SEARCH_QUERY", "q must contain between 2 and 200 characters.");
+  }
+  const requestedLimit = Number(url.searchParams.get("limit") ?? "20");
+  if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 50) {
+    return jsonError(400, "INVALID_SEARCH_LIMIT", "limit must be an integer between 1 and 50.");
+  }
+
+  const results = await searchChatHistory(ctx.env.DB, auth.owner.ownerId, query, requestedLimit);
+  return jsonOk({
+    query,
+    results,
+    result_count: results.length,
+    search_mode: "case_insensitive_substring",
   });
 }
 
