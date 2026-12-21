@@ -69,7 +69,7 @@ export async function handleCreateImprovementProposal(ctx: RouteContext): Promis
     `INSERT INTO aci_improvement_audit (id, owner_id, proposal_id, event_type, event_json, created_at)
      VALUES (?, ?, ?, 'created', ?, ?)`
   ).bind(crypto.randomUUID(), auth.owner.ownerId, id, JSON.stringify({ capability_id: capabilityId }), now).run();
-  return jsonOk({ proposal: { id, capability_id: capabilityId, ...proposal, status: "proposed", created_at: now } }, 201);
+  return jsonOk({ proposal: { ...proposal, id, capability_id: capabilityId, status: "proposed", created_at: now } }, 201);
 }
 
 export async function handleDecideImprovementProposal(ctx: RouteContext): Promise<Response> {
