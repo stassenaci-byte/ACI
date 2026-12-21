@@ -2,7 +2,7 @@
 
 ## What is implemented
 
-The owner-authenticated `GET /v1/improvements/plan` endpoint produces a deterministic, prioritized backlog from the repository capability catalogue. It ranks incomplete capabilities by declared impact and gap state, gives each task a concrete next step and acceptance evidence, and reports a conservative maturity estimate.
+The owner-authenticated `GET /v1/improvements/plan` endpoint produces a deterministic, prioritized backlog from the repository capability catalogue. It ranks incomplete capabilities by declared impact and gap state, gives each task a concrete next step and acceptance evidence, and reports a conservative maturity estimate. The owner can persist a proposal with `POST /v1/improvements/proposals`, list proposals with `GET /v1/improvements/proposals`, and approve or reject a proposed task with `PATCH /v1/improvements/proposals/:proposalId`. Proposal decisions are owner-scoped and recorded in an append-only audit table.
 
 The endpoint is assessment-only. It does not invoke an AI provider, modify source code, create a Git branch, start a background worker, spend money, change credentials, merge a pull request, or deploy.
 
@@ -12,8 +12,7 @@ A real self-improvement loop requires an isolated code-execution environment, a 
 
 ## Required next stages
 
-1. Persist improvement proposals and mission checkpoints using owner-scoped D1 records.
-2. Add an approval endpoint and append-only audit events.
+1. Persist mission checkpoints and execution attempts using the existing durable job system.
 3. Add a sandbox adapter that can only create isolated branches and propose patches; never merge or deploy.
 4. Run backend and Android tests, static analysis, dependency/security checks and regression benchmarks on each proposal.
 5. Reject failed or out-of-policy patches; preserve logs and allow retry with bounded backoff.
