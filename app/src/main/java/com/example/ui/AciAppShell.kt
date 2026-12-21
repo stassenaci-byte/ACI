@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
@@ -208,6 +209,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         else -> "ACI"
     }
 
+    SelectionContainer {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
@@ -472,5 +474,6 @@ fun AciAppShell(viewModel: AciViewModel) {
                 }
             }
         }
+    }
     }
 }
