@@ -284,20 +284,18 @@ fun StorageScreen(
             title = { Text("Authorize Drive Slot 0$targetSlot") },
             text = {
                 Text(
-                    "Choose OAuth permission level for Slot 0$targetSlot:\n\n" +
-                        "• Read-Only: Browse, search, download, sync, and ground Gemini chats safely.\n" +
-                        "• Read & Write: Also allows creating folders, uploading files, renaming, and confirmed deletion."
+                    "Start with the safer read-only permission for Slot 0$targetSlot. It supports browsing, search, downloads, sync, and using files in ACI. You can authorize write access later if you need uploads or file changes."
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         scopePickerSlot = null
-                        onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadWrite)
+                        onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadOnly)
                     },
-                    modifier = Modifier.testTag("dialog_oauth_readwrite")
+                    modifier = Modifier.testTag("dialog_oauth_readonly")
                 ) {
-                    Text("Read & Write", color = AciBlueBright)
+                    Text("Read-Only · Recommended", color = StatusVerified)
                 }
             },
             dismissButton = {
@@ -308,11 +306,11 @@ fun StorageScreen(
                     TextButton(
                         onClick = {
                             scopePickerSlot = null
-                            onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadOnly)
+                            onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadWrite)
                         },
-                        modifier = Modifier.testTag("dialog_oauth_readonly")
+                        modifier = Modifier.testTag("dialog_oauth_readwrite")
                     ) {
-                        Text("Read-Only", color = StatusVerified)
+                        Text("Read & Write", color = AciBlueBright)
                     }
                 }
             }
