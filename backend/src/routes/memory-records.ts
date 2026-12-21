@@ -134,3 +134,41 @@ export async function handleDeleteMemoryRecord(ctx: RouteContext): Promise<Respo
   }
   return jsonOk({ deleted: true, id });
 }
+
+export async function handleUpdateMemoryRecord(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const id = ctx.params.recordId?.trim();
+  if (!id || id.length > 128) {
+    return jsonError(400, "INVALID_MEMORY_ID", "A valid memory record ID is required.");
+  }
+  const parsed = await readJsonBody<MemoryBody>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const layer = typeof parsed.data.layer === "string" ? parsed.data.layer.trim() : "";
+  const title = typeof parsed.data.title === "string" ? parsed.data.title.trim() : "";
+  const summary = typeof parsed.data.content_summary === "string" ? parsed.data.content_summary.trim() : "";
+  if (!LAYERS.has(layer)) {
+    return jsonError(400, "INVALID_MEMORY_LAYER", "layer must be working, episodic, semantic, or procedural.");
+  }
+  if (!title || title.length > 200 || /[\\u0000-\\u001f\\u007f]/.test(title)) {
+    return jsonError(400, "INVALID_TITLE", "title must be 1–200 characters without control characters.");
+  }
+  if (!summary || summary.length > 2000) {
+    return jsonError(400, "INVALID_CONTENT", "content_summary must be 1–2,000 characters.");
+  }
+
+  const now = Date.now();
+  const result = await ctx.env.DB.prepare(
+    `UPDATE knowledge_records
+     SET layer = ?, title = ?, content_summary = ?, updated_at = ?
+     WHERE id = ? AND owner_id = ?`
+  ).bind(layer, title, summary, now, id, auth.owner.ownerId).run();
+  if ((result.meta?.changes ?? 0) === 0) {
+    return jsonError(404, "MEMORY_NOT_FOUND", "Memory record not found.");
+  }
+  return jsonOk({
+    record: { id, layer, title, content_summary: summary, updated_at: now },
+  });
+}
