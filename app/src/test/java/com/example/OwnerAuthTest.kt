@@ -54,6 +54,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -88,6 +89,13 @@ class OwnerAuthTest {
     private val jvmBase64 = object : Base64Codec {
         override fun encode(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
         override fun decode(value: String): ByteArray = Base64.getDecoder().decode(value)
+    }
+
+    @Before
+    fun installMainTestDispatcher() {
+        // Keep ViewModel/Main work on this test's scheduler so exceptions cannot leak
+        // from a real Main dispatcher into the next runTest invocation.
+        Dispatchers.setMain(testDispatcher)
     }
 
     @After
