@@ -254,6 +254,12 @@ export async function handleDriveOAuthCallback(
   };
 
   if (!tokenBody.access_token) {
+    await updateDriveSlotStatus(env.DB, {
+      slotId: slot.id,
+      status: "error",
+      statusNote: "Google token response was incomplete; restart linking to try again.",
+      now,
+    });
     throw new OAuthValidationError("Google token response did not include an access token.");
   }
 
@@ -267,6 +273,12 @@ export async function handleDriveOAuthCallback(
     headers: { Authorization: `Bearer ${tokenBody.access_token}` },
   });
   if (!userInfoRes.ok) {
+    await updateDriveSlotStatus(env.DB, {
+      slotId: slot.id,
+      status: "error",
+      statusNote: "Google account identity could not be verified; restart linking to try again.",
+      now,
+    });
     throw new OAuthValidationError(
       `Unable to verify Google account identity (HTTP ${userInfoRes.status}).`
     );
@@ -275,6 +287,12 @@ export async function handleDriveOAuthCallback(
   const userInfo = (await userInfoRes.json()) as { id?: string; email?: string };
   const linkedEmail = userInfo.email?.trim();
   if (!linkedEmail || !userInfo.id) {
+    await updateDriveSlotStatus(env.DB, {
+      slotId: slot.id,
+      status: "error",
+      statusNote: "Google account identity response was incomplete; restart linking to try again.",
+      now,
+    });
     throw new OAuthValidationError("Google userinfo did not return a verified account identity.");
   }
 
@@ -289,6 +307,12 @@ export async function handleDriveOAuthCallback(
       iv: existingTokenRecord.refresh_token_iv,
     };
   } else {
+    await updateDriveSlotStatus(env.DB, {
+      slotId: slot.id,
+      status: "error",
+      statusNote: "Google did not issue a refresh token for this account; reconnect after revoking prior ACI access.",
+      now,
+    });
     throw new OAuthValidationError(
       "Google did not issue a refresh token for this account. Revoke ACI access for this Google account and reconnect."
     );
