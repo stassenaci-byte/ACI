@@ -603,6 +603,19 @@ class OwnerAuthTest {
             assertEquals("ACI Owner", authed.owner.displayName)
             assertNotNull(store.getCachedValidToken())
 
+            // A bearer token issued by one Worker must never be forwarded to a newly configured endpoint.
+            viewModel.saveWorkerUrl("https://aci-next.stassenaci.workers.dev", runProbeAfterSave = false)
+            withTimeout(5_000) {
+                viewModel.ownerAuthState.first { it is OwnerAuthState.SignedOut }
+            }
+            assertNull(store.getCachedValidToken())
+            assertTrue(sessionDataStore.data.first().asMap().isEmpty())
+
+            viewModel.loginOwner("owner@aci.example", "correct-password-123")
+            withTimeout(5_000) {
+                viewModel.ownerAuthState.first { it is OwnerAuthState.Authenticated }
+            }
+
             // Verify session updates sessionId
             viewModel.verifyOwnerSession()
             val verified = withTimeout(5_000) {
