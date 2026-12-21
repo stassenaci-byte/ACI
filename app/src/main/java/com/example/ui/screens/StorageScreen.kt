@@ -227,10 +227,10 @@ fun StorageScreen(
                     slot = slot,
                     isActiveBrowser = browserState.activeSlotIndex == slot.slotIndex,
                     onLinkClick = {
-                        if (connectionState is BackendConnectionState.NotConfigured) {
-                            // Do not start OAuth before a Worker URL exists. The previous
-                            // flow launched a doomed request and then opened Settings,
-                            // adding an avoidable failure/retry to first-time setup.
+                        if (connectionState !is BackendConnectionState.Connected) {
+                            // OAuth cannot succeed until the Worker endpoint has passed
+                            // its health check. Avoid a doomed request while it is
+                            // unconfigured, saved-but-unverified, checking, or offline.
                             brokerDialogSlot = slot.slotIndex
                         } else {
                             scopePickerSlot = slot.slotIndex
@@ -252,11 +252,22 @@ fun StorageScreen(
             titleContentColor = MaterialTheme.colorScheme.onBackground,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = {
-                Text("Google Drive OAuth Broker Required")
+                Text("Connect ACI Worker First")
             },
             text = {
+                val readinessMessage = when (val state = connectionState) {
+                    BackendConnectionState.NotConfigured ->
+                        "Add your Cloudflare Worker HTTPS URL in Settings."
+                    is BackendConnectionState.SavedUnverified ->
+                        "Your Worker URL is saved but has not been verified. Open Settings and run Test Connection."
+                    is BackendConnectionState.Checking ->
+                        "ACI is still checking the Worker connection. Wait for the check to finish before linking Drive."
+                    is BackendConnectionState.Error ->
+                        "The Worker connection check failed: ${state.detail} Open Settings, correct the connection, and test it again."
+                    is BackendConnectionState.Connected -> ""
+                }
                 Text(
-                    "To keep OAuth client secrets and Drive refresh tokens off this device, linking Slot 0${brokerDialogSlot} calls POST /v1/drive/slots/${brokerDialogSlot}/oauth/start on your Cloudflare Worker.\n\nConfigure your Worker HTTPS URL in Settings first."
+                    "Drive linking is ready after the Worker is healthy. ${readinessMessage}\n\nOAuth client secrets and Drive refresh tokens stay on your Cloudflare Worker, not this device."
                 )
             },
             confirmButton = {
