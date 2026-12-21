@@ -157,6 +157,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val creationsState by viewModel.creationsState.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCreationCategory.collectAsStateWithLifecycle()
     val memoryState by viewModel.memoryState.collectAsStateWithLifecycle()
+    val memoryWorkspaceState by viewModel.memoryWorkspaceState.collectAsStateWithLifecycle()
     val driveSlots by viewModel.driveSlots.collectAsStateWithLifecycle()
     val driveBrowserState by viewModel.driveBrowserState.collectAsStateWithLifecycle()
     val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
@@ -428,9 +429,16 @@ fun AciAppShell(viewModel: AciViewModel) {
                             KnowledgeScreen(
                                 connectionState = connectionState,
                                 memoryState = memoryState,
+                                workspaceState = memoryWorkspaceState,
                                 stagedFileCount = stagedFiles.size,
                                 sessionTurnCount = turns.size,
-                                onRefreshMemory = viewModel::refreshMemorySummary,
+                                onRefreshMemory = {
+                                    viewModel.refreshMemorySummary()
+                                    viewModel.refreshMemoryRecords()
+                                },
+                                onSearchMemory = viewModel::searchMemoryRecords,
+                                onSaveMemoryRecord = viewModel::saveMemoryRecord,
+                                onDeleteMemoryRecord = viewModel::deleteMemoryRecord,
                                 onNavigateToSettings = { openSettings() }
                             )
                         }
