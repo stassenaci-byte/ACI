@@ -236,8 +236,8 @@ data class DriveIngestionReport(
 data class AiConfigInfo(
     val provider: String = "gemini",
     val configured: Boolean = false,
-    val defaultModel: String = "gemini-2.5-flash",
-    val allowedModels: List<String> = listOf("gemini-2.5-flash", "gemini-2.5-pro"),
+    val defaultModel: String = "gemini-3.5-flash-lite",
+    val allowedModels: List<String> = listOf("gemini-3.5-flash-lite"),
     val streamingSupported: Boolean = true,
     val structuredOutputSupported: Boolean = true
 )

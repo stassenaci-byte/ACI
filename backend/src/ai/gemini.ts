@@ -44,7 +44,7 @@ interface GeminiGenerateContentPayload {
 interface GeminiCandidateResponse {
   candidates?: Array<{
     content?: {
-      parts?: Array<{ text?: string }>;
+      parts?: Array<{ text?: string; thought?: boolean }>;
     };
     finishReason?: string;
   }>;
@@ -117,7 +117,10 @@ function extractCandidateText(data: GeminiCandidateResponse): {
 } {
   const candidate = data.candidates?.[0];
   const parts = candidate?.content?.parts ?? [];
-  const text = parts.map((p) => p.text ?? "").join("");
+  const text = parts
+    .filter((p) => p.thought !== true)
+    .map((p) => p.text ?? "")
+    .join("");
   const usage: InferenceUsage = {
     promptTokens: Number(data.usageMetadata?.promptTokenCount ?? 0),
     candidatesTokens: Number(data.usageMetadata?.candidatesTokenCount ?? 0),

@@ -48,7 +48,10 @@ function buildGeminiPayload(request) {
 function extractCandidateText(data) {
     const candidate = data.candidates?.[0];
     const parts = candidate?.content?.parts ?? [];
-    const text = parts.map((p) => p.text ?? "").join("");
+    const text = parts
+        .filter((p) => p.thought !== true)
+        .map((p) => p.text ?? "")
+        .join("");
     const usage = {
         promptTokens: Number(data.usageMetadata?.promptTokenCount ?? 0),
         candidatesTokens: Number(data.usageMetadata?.candidatesTokenCount ?? 0),

@@ -72,7 +72,7 @@ class GoogleConnectorController(
     private val _aiConfig = MutableStateFlow(AiConfigInfo())
     val aiConfig: StateFlow<AiConfigInfo> = _aiConfig.asStateFlow()
 
-    private val _selectedModel = MutableStateFlow("gemini-2.5-flash")
+    private val _selectedModel = MutableStateFlow("gemini-3.5-flash-lite")
     val selectedModel: StateFlow<String> = _selectedModel.asStateFlow()
 
     private val _driveSlots = MutableStateFlow(createInitialDriveSlots())

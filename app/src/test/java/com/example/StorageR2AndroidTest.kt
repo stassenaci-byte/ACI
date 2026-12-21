@@ -330,7 +330,7 @@ class StorageR2AndroidTest {
                         path == "/v1/ai/config" -> jsonResponse(
                             req,
                             200,
-                            """{"provider":"gemini","configured":true,"default_model":"gemini-2.5-flash","allowed_models":["gemini-2.5-flash"],"streaming_supported":true,"structured_output_supported":true}"""
+                            """{"provider":"gemini","configured":true,"default_model":"gemini-3.5-flash-lite","allowed_models":["gemini-3.5-flash-lite"],"streaming_supported":true,"structured_output_supported":true}"""
                         )
                         path == "/v1/drive/slots" -> jsonResponse(req, 200, """{"slots":[]}""")
                         path == "/v1/files/presign" && failPresign.get() -> jsonResponse(

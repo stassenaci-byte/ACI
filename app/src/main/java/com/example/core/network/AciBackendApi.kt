@@ -32,7 +32,7 @@ data class HealthResponse(
 data class AiConfigResponse(
     val provider: String = "gemini",
     val configured: Boolean = false,
-    @Json(name = "default_model") val defaultModel: String = "gemini-2.5-flash",
+    @Json(name = "default_model") val defaultModel: String = "gemini-3.5-flash-lite",
     @Json(name = "allowed_models") val allowedModels: List<String> = emptyList(),
     @Json(name = "streaming_supported") val streamingSupported: Boolean = true,
     @Json(name = "structured_output_supported") val structuredOutputSupported: Boolean = true

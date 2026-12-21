@@ -61,8 +61,8 @@ test("AI config and Gemini fail closed without exposing GEMINI_API_KEY, enforce 
     const secretKey = "AIzaSy-secret-gemini-key-never-leak";
     const { env } = createTestEnv({
         GEMINI_API_KEY: secretKey,
-        GEMINI_MODEL: "gemini-2.5-flash",
-        GEMINI_ALLOWED_MODELS: "gemini-2.5-flash,gemini-2.5-pro",
+        GEMINI_MODEL: "gemini-3.5-flash-lite",
+        GEMINI_ALLOWED_MODELS: "gemini-3.5-flash-lite,gemini-3.5-flash-lite-custom",
     });
     const token = await bootstrapOwner(env);
     // Disallowed model rejected
@@ -102,25 +102,26 @@ test("AI config and Gemini fail closed without exposing GEMINI_API_KEY, enforce 
     const turn1Text = await turn1Res.text();
     assert.ok(!turn1Text.includes(secretKey), "Response must never leak GEMINI_API_KEY");
     const turn1Json = JSON.parse(turn1Text);
-    assert.equal(turn1Json.model, "gemini-2.5-flash");
+    assert.equal(turn1Json.model, "gemini-3.5-flash-lite");
     assert.equal(turn1Json.usage.total_tokens, 37);
     // Verify Gemini API key was passed only via x-goog-api-key header, not URL query string
     assert.equal(requestsToGemini.length, 1);
+    assert.ok(requestsToGemini[0].url.includes("/models/gemini-3.5-flash-lite:generateContent"));
     assert.ok(!requestsToGemini[0].url.includes(secretKey));
     assert.equal(requestsToGemini[0].headers.get("x-goog-api-key"), secretKey);
-    // Turn 2 sends prior history to Gemini
+    // Turn 2 sends prior history to Gemini using explicit allowlisted model override
     const turn2Res = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/chat/turns", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
             conversation_id: turn1Json.conversation_id,
             prompt: "What about Drive tokens?",
-            model: "gemini-2.5-pro",
+            model: "gemini-3.5-flash-lite-custom",
         }),
     }), env, async (input, init) => {
         const url = typeof input === "string" ? input : input.toString();
         const body = JSON.parse(String(init?.body ?? "{}"));
-        assert.ok(url.includes("gemini-2.5-pro:generateContent"));
+        assert.ok(url.includes("gemini-3.5-flash-lite-custom:generateContent"));
         assert.equal(body.contents.length, 3); // prior user + prior model + current user
         return new Response(JSON.stringify({
             candidates: [{ content: { parts: [{ text: "Encrypted with AES-256-GCM in D1." }] }, finishReason: "STOP" }],
@@ -137,7 +138,7 @@ test("AI config and Gemini fail closed without exposing GEMINI_API_KEY, enforce 
 test("Gemini supports structured JSON output, SSE streaming, Drive grounding citations, creations, and saving back to Drive", async () => {
     const { env } = createTestEnv({
         GEMINI_API_KEY: "test-gemini-key",
-        GEMINI_MODEL: "gemini-2.5-flash",
+        GEMINI_MODEL: "gemini-3.5-flash-lite",
     });
     const token = await bootstrapOwner(env);
     await linkSlot(env, token, 1, "readonly");
@@ -282,5 +283,153 @@ test("Gemini supports structured JSON output, SSE streaming, Drive grounding cit
     });
     assert.equal(saveRoRes.status, 403);
     assert.equal((await saveRoRes.json()).code, "INSUFFICIENT_DRIVE_SCOPE");
+});
+test("gemini-3.5-flash-lite defaults reject retired model, preserve legacy D1 conversations, filter thought parts, and redact keys", async () => {
+    const secretKey = "AIzaSy-secret-35-key-never-expose";
+    const { env, db } = createTestEnv({
+        GEMINI_API_KEY: secretKey,
+    });
+    const token = await bootstrapOwner(env);
+    // 1. Default /v1/ai/config and /v1/health select gemini-3.5-flash-lite with no retired models
+    const cfgRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/ai/config", {
+        headers: { Authorization: `Bearer ${token}` },
+    }), env);
+    assert.equal(cfgRes.status, 200);
+    const cfgJson = (await cfgRes.json());
+    assert.equal(cfgJson.default_model, "gemini-3.5-flash-lite");
+    assert.deepEqual(cfgJson.allowed_models, ["gemini-3.5-flash-lite"]);
+    const healthRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/health"), env);
+    assert.equal(healthRes.status, 200);
+    const healthText = await healthRes.text();
+    assert.ok(!healthText.includes(secretKey));
+    const healthJson = JSON.parse(healthText);
+    assert.equal(healthJson.checks.ai.configured, true);
+    assert.equal(healthJson.checks.ai.model, "gemini-3.5-flash-lite");
+    // 2. Retired gemini-2.5-flash is rejected when not allowlisted
+    const retiredRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/chat/turns", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Hi", model: "gemini-2.5-flash" }),
+    }), env);
+    assert.equal(retiredRes.status, 400);
+    assert.equal((await retiredRes.json()).code, "AI_MODEL_NOT_ALLOWED");
+    // 3. Seed an existing D1 conversation originally created with gemini-2.5-flash
+    const ownerRow = await db.prepare("SELECT id FROM aci_owners LIMIT 1").first();
+    assert.ok(ownerRow?.id);
+    const legacyConvId = "conv-legacy-25-flash";
+    const now = Date.now() - 10_000;
+    await db
+        .prepare(`INSERT INTO chat_conversations (id, owner_id, title, system_instruction, default_model, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .bind(legacyConvId, ownerRow.id, "Legacy Thread", "Be concise.", "gemini-2.5-flash", now, now)
+        .run();
+    await db
+        .prepare(`INSERT INTO chat_turns (id, conversation_id, owner_id, role, content, provider, model, prompt_tokens, candidates_tokens, total_tokens, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind("turn-old-u", legacyConvId, ownerRow.id, "user", "Previous question", null, null, null, null, null, now)
+        .run();
+    await db
+        .prepare(`INSERT INTO chat_turns (id, conversation_id, owner_id, role, content, provider, model, prompt_tokens, candidates_tokens, total_tokens, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind("turn-old-m", legacyConvId, ownerRow.id, "model", "Previous answer", "gemini", "gemini-2.5-flash", 10, 8, 18, now + 1)
+        .run();
+    // Continuing without passing model uses gemini-3.5-flash-lite, ignores thought parts in JSON mode, and stores totalTokenCount including thoughtsTokenCount
+    const legacyContinueRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/chat/turns", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            conversation_id: legacyConvId,
+            prompt: "Continue in JSON",
+            response_mode: "json",
+            response_schema: { type: "OBJECT", properties: { status: { type: "STRING" } } },
+        }),
+    }), env, async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const headers = new Headers(init?.headers);
+        assert.ok(url.includes("/models/gemini-3.5-flash-lite:generateContent"));
+        assert.ok(!url.includes("gemini-2.5-flash"));
+        assert.ok(!url.includes(secretKey));
+        assert.equal(headers.get("x-goog-api-key"), secretKey);
+        return new Response(JSON.stringify({
+            candidates: [
+                {
+                    content: {
+                        parts: [
+                            { text: "internal reasoning should be filtered", thought: true },
+                            { text: '{"status":"migrated"}' },
+                        ],
+                    },
+                    finishReason: "STOP",
+                },
+            ],
+            usageMetadata: {
+                promptTokenCount: 20,
+                candidatesTokenCount: 6,
+                thoughtsTokenCount: 12,
+                totalTokenCount: 38,
+            },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    assert.equal(legacyContinueRes.status, 200);
+    const legacyJsonText = await legacyContinueRes.text();
+    assert.ok(!legacyJsonText.includes(secretKey));
+    assert.ok(!legacyJsonText.includes("internal reasoning should be filtered"));
+    const legacyJson = JSON.parse(legacyJsonText);
+    assert.equal(legacyJson.model, "gemini-3.5-flash-lite");
+    assert.equal(legacyJson.reply, '{"status":"migrated"}');
+    assert.equal(legacyJson.structured_output.status, "migrated");
+    assert.deepEqual(legacyJson.usage, { prompt_tokens: 20, candidates_tokens: 6, total_tokens: 38 });
+    // Verify D1 conversation updated default_model and preserved history
+    const convRow = await db
+        .prepare("SELECT default_model FROM chat_conversations WHERE id = ?")
+        .bind(legacyConvId)
+        .first();
+    assert.equal(convRow?.default_model, "gemini-3.5-flash-lite");
+    const turnsRes = await handleWorkerRequest(new Request(`https://aci.example.workers.dev/v1/chat/conversations/${legacyConvId}/turns`, {
+        headers: { Authorization: `Bearer ${token}` },
+    }), env);
+    assert.equal(turnsRes.status, 200);
+    const turnsJson = (await turnsRes.json());
+    assert.equal(turnsJson.turns.length, 4);
+    assert.equal(turnsJson.turns[1]?.model, "gemini-2.5-flash");
+    assert.equal(turnsJson.turns[3]?.model, "gemini-3.5-flash-lite");
+    assert.equal(turnsJson.turns[3]?.usage?.total_tokens, 38);
+    // 4. Streaming uses gemini-3.5-flash-lite:streamGenerateContent?alt=sse and filters thought chunks
+    const streamRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/chat/turns", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Stream check", stream: true }),
+    }), env, async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        assert.ok(url.includes("/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"));
+        assert.ok(!url.includes(secretKey));
+        assert.equal(new Headers(init?.headers).get("x-goog-api-key"), secretKey);
+        const ssePayload = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Hidden thought", thought: true }] } }] })}\n\n` +
+            `data: ${JSON.stringify({
+                candidates: [{ content: { parts: [{ text: "Visible answer" }] }, finishReason: "STOP" }],
+                usageMetadata: { promptTokenCount: 8, candidatesTokenCount: 4, thoughtsTokenCount: 5, totalTokenCount: 17 },
+            })}\n\n`;
+        return new Response(ssePayload, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+        });
+    });
+    assert.equal(streamRes.status, 200);
+    const streamText = await streamRes.text();
+    assert.ok(!streamText.includes("Hidden thought"));
+    assert.ok(!streamText.includes(secretKey));
+    assert.ok(streamText.includes("Visible answer"));
+    assert.ok(streamText.includes('"model":"gemini-3.5-flash-lite"'));
+    assert.ok(streamText.includes('"total_tokens":17'));
+    // 5. Upstream error message echoing API key is redacted
+    const errRes = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/chat/turns", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Trigger upstream error" }),
+    }), env, async () => new Response(JSON.stringify({ error: { message: `Bad request with key ${secretKey}` } }), { status: 400, headers: { "Content-Type": "application/json" } }));
+    assert.equal(errRes.status, 400);
+    const errText = await errRes.text();
+    assert.ok(!errText.includes(secretKey));
+    assert.ok(errText.includes("[REDACTED_KEY]"));
 });
 //# sourceMappingURL=gemini_chat.test.js.map

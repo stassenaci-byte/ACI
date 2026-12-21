@@ -332,7 +332,7 @@ class GoogleConnectorTest {
                         path == "/v1/ai/config" -> jsonResponse(
                             req,
                             200,
-                            """{"provider":"gemini","configured":true,"default_model":"gemini-2.5-flash","allowed_models":["gemini-2.5-flash","gemini-2.5-pro"],"streaming_supported":true,"structured_output_supported":true}"""
+                            """{"provider":"gemini","configured":true,"default_model":"gemini-3.5-flash-lite","allowed_models":["gemini-3.5-flash-lite"],"streaming_supported":true,"structured_output_supported":true}"""
                         )
                         path == "/v1/drive/slots" -> jsonResponse(
                             req,
@@ -345,7 +345,7 @@ class GoogleConnectorTest {
                             req.body?.writeTo(buf)
                             val reqJson = buf.readUtf8()
                             assertTrue(reqJson.contains("doc-spec-1"))
-                            assertTrue(reqJson.contains("gemini-2.5-pro"))
+                            assertTrue(reqJson.contains("gemini-3.5-flash-lite"))
                             jsonResponse(
                                 req,
                                 200,
@@ -353,7 +353,7 @@ class GoogleConnectorTest {
                                   "turn_id":"turn-101",
                                   "conversation_id":"conv-88",
                                   "provider":"gemini",
-                                  "model":"gemini-2.5-pro",
+                                  "model":"gemini-3.5-flash-lite",
                                   "reply":"Grounded summary from architecture.md",
                                   "usage":{"prompt_tokens":120,"candidates_tokens":45,"total_tokens":165},
                                   "latency_ms":420,
@@ -394,12 +394,13 @@ class GoogleConnectorTest {
                     }
                 }
 
-                assertEquals("gemini-2.5-flash", viewModel.aiConfig.value.defaultModel)
+                assertEquals("gemini-3.5-flash-lite", viewModel.aiConfig.value.defaultModel)
                 assertTrue(viewModel.aiConfig.value.configured)
                 assertEquals(DriveSlotStatus.Linked, viewModel.driveSlots.value.first().status)
                 assertEquals(DriveAccessMode.ReadWrite, viewModel.driveSlots.value.first().accessMode)
 
-                viewModel.selectGeminiModel("gemini-2.5-pro")
+                viewModel.selectGeminiModel("gemini-2.5-flash")
+                assertEquals("gemini-3.5-flash-lite", viewModel.selectedGeminiModel.value)
                 viewModel.toggleAttachDriveFile(
                     slotIndex = 1,
                     file = DriveFileItem(
@@ -423,7 +424,7 @@ class GoogleConnectorTest {
                 assertEquals("conv-88", viewModel.activeConversationId.value)
                 val assistantTurn = viewModel.conversationTurns.value.last { it.role == TurnRole.Assistant }
                 assertEquals("Grounded summary from architecture.md", assistantTurn.content)
-                assertEquals("gemini-2.5-pro", assistantTurn.model)
+                assertEquals("gemini-3.5-flash-lite", assistantTurn.model)
                 assertEquals(165, assistantTurn.usage?.totalTokens)
                 assertEquals(1, assistantTurn.sources.size)
                 assertEquals("architecture.md", assistantTurn.sources.first().fileName)

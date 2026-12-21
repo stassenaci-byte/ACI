@@ -1,4 +1,4 @@
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export interface Env {
   DB: D1Database;
@@ -58,7 +58,7 @@ export function getAllowedGeminiModels(env: Env): string[] {
   const defaultModel = getConfiguredGeminiModel(env);
   const rawList = env.GEMINI_ALLOWED_MODELS?.trim();
   if (!rawList) {
-    return Array.from(new Set([defaultModel, "gemini-2.5-flash", "gemini-2.5-pro"]));
+    return Array.from(new Set([defaultModel, DEFAULT_GEMINI_MODEL]));
   }
   const parsed = rawList
     .split(",")
