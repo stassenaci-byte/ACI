@@ -40,6 +40,8 @@ test("Router exposes all Android contract endpoints with security headers", asyn
     ["POST", "/v1/chat/turns"],
     ["GET", "/v1/creations"],
     ["GET", "/v1/memory/summary"],
+    ["GET", "/v1/memory/records"],
+    ["POST", "/v1/memory/records"],
     ["POST", "/v1/files/presign"],
     ["GET", "/v1/drive/slots"],
     ["POST", "/v1/drive/slots/1/oauth/start"],
