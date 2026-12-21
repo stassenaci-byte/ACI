@@ -50,6 +50,10 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // Keep the existing installed app and its local data safe while preview builds are tested.
+      // The preview package can be installed side-by-side with the stable package.
+      applicationIdSuffix = ".preview"
+      resValue("string", "app_name", "ACI Preview")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
