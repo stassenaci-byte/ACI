@@ -1049,6 +1049,7 @@ class AciViewModel(
                 _memoryWorkspaceState.update { it.copy(errorMessage = "A configured Worker and active owner session are required to save memory.") }
                 return@launch
             }
+            val requestAuthGeneration = authGeneration.get()
             _memoryWorkspaceState.update { it.copy(isSaving = true, errorMessage = null) }
             val taskId = taskTracker.startTask(
                 if (id == null) "Creating memory record" else "Updating memory record",
@@ -1060,11 +1061,19 @@ class AciViewModel(
                 gateway.updateMemoryRecord(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, id, layer, title, contentSummary)
             }
             result.onSuccess {
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory save completed after owner context changed")
+                    return@onSuccess
+                }
                 taskTracker.completeTask(taskId, "Memory record saved")
                 _memoryWorkspaceState.update { it.copy(isSaving = false) }
                 refreshMemorySummary()
                 loadMemoryRecords(_memoryWorkspaceState.value.query, _memoryWorkspaceState.value.selectedLayer)
             }.onFailure { error ->
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory save ended after owner context changed")
+                    return@onFailure
+                }
                 val message = error.localizedMessage ?: "Unable to save memory record"
                 taskTracker.failTask(taskId, message)
                 _memoryWorkspaceState.update { it.copy(isSaving = false, errorMessage = message) }
@@ -1079,13 +1088,22 @@ class AciViewModel(
                 _memoryWorkspaceState.update { it.copy(errorMessage = "An active owner session is required to delete memory.") }
                 return@launch
             }
+            val requestAuthGeneration = authGeneration.get()
             val taskId = taskTracker.startTask("Deleting memory record", "DELETE /v1/memory/records")
             val result = gateway.deleteMemoryRecord(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, id)
             result.onSuccess {
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory deletion completed after owner context changed")
+                    return@onSuccess
+                }
                 taskTracker.completeTask(taskId, "Memory record deleted")
                 loadMemoryRecords(_memoryWorkspaceState.value.query, _memoryWorkspaceState.value.selectedLayer)
                 refreshMemorySummary()
             }.onFailure { error ->
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory deletion ended after owner context changed")
+                    return@onFailure
+                }
                 val message = error.localizedMessage ?: "Unable to delete memory record"
                 taskTracker.failTask(taskId, message)
                 _memoryWorkspaceState.update { it.copy(errorMessage = message) }
