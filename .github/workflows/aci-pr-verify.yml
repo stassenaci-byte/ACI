@@ -1,6 +1,14 @@
 name: ACI Pull Request Verification
 
 on:
+  push:
+    branches:
+      - aci-complete-vision-specification
+    paths:
+      - "backend/**"
+      - "wrangler.toml"
+      - ".nvmrc"
+      - ".github/workflows/aci-pr-verify.yml"
   pull_request:
     branches:
       - main
