@@ -24,6 +24,7 @@ import com.example.core.security.Base64Codec
 import com.example.core.security.OwnerSessionStore
 import com.example.ui.AciViewModel
 import com.example.ui.CreationsUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -513,6 +514,34 @@ class OwnerAuthTest {
         assertEquals("RATE_LIMITED", rateErr.code)
         assertEquals(420L, rateErr.retryAfterSeconds)
         assertTrue(rateErr.message!!.contains("420s"))
+    }
+
+    @Test
+    fun `logout propagates cancellation and still clears local owner session`() = runTest(testDispatcher) {
+        val now = 1_700_000_000_000L
+        val (store, dataStore) = createStore(this, clock = { now })
+        store.saveSession(
+            OwnerSessionRecord(
+                sessionToken = "cancelled-logout-session-123456",
+                expiresAtMillis = now + 100_000L,
+                owner = OwnerProfile("owner-1", "owner@aci.example", "ACI Owner")
+            )
+        )
+        val gateway = BackendGateway(
+            sessionStore = store,
+            ioDispatcher = testDispatcher,
+            clientBuilderCustomizer = { builder ->
+                builder.addInterceptor { throw CancellationException("test cancellation") }
+            }
+        )
+
+        val result = runCatching {
+            gateway.logoutOwner("https://aci.stassenaci.workers.dev", 15)
+        }
+
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertNull(store.getCachedValidToken())
+        assertTrue(dataStore.data.first().asMap().isEmpty())
     }
 
     @Test
