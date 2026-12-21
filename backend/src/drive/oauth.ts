@@ -178,10 +178,6 @@ export async function handleDriveOAuthCallback(
   if (!params.state || params.state.trim().length < 16) {
     throw new OAuthValidationError("Missing or malformed OAuth state parameter.");
   }
-  if (!params.code || params.code.trim().length < 8) {
-    throw new OAuthValidationError("Missing authorization code from Google OAuth callback.");
-  }
-
   const secretStatus = inspectSecretStatus(env);
   if (!secretStatus.tokenEncryptionConfigured || !secretStatus.googleOAuthConfigured) {
     throw new OAuthConfigurationError("Worker OAuth or encryption secrets are not configured.");
@@ -206,6 +202,15 @@ export async function handleDriveOAuthCallback(
       now,
     });
     throw new OAuthValidationError("Google authorization was cancelled or denied. Start the connection again.");
+  }
+  if (!params.code || params.code.trim().length < 8) {
+    await updateDriveSlotStatus(env.DB, {
+      slotId: slot.id,
+      status: "error",
+      statusNote: "Google authorization callback was incomplete; restart linking to try again.",
+      now,
+    });
+    throw new OAuthValidationError("Missing authorization code from Google OAuth callback.");
   }
 
   const codeVerifier = await decryptSecret(
