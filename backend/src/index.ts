@@ -61,6 +61,7 @@ import {
   handleDeleteMemoryRecord,
   handleGetMemoryRecord,
   handleListMemoryRecords,
+  handleUpdateMemoryRecord,
 } from "./routes/memory-records.js";
 import {
   handleQuarantineFile,
@@ -172,6 +173,7 @@ export function createWorkerRouter(): Router {
   router.get("/v1/memory/records", withDatabase(handleListMemoryRecords));
   router.post("/v1/memory/records", withDatabase(handleCreateMemoryRecord));
   router.get("/v1/memory/records/:recordId", withDatabase(handleGetMemoryRecord));
+  router.put("/v1/memory/records/:recordId", withDatabase(handleUpdateMemoryRecord));
   router.delete("/v1/memory/records/:recordId", withDatabase(handleDeleteMemoryRecord));
 
   // Autonomous Storage Manager & Resilience
