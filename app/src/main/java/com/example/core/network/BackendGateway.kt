@@ -285,6 +285,8 @@ class BackendGateway(
                         retryable = response.code() >= 500 || response.code() == 429
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (io: IOException) {
                 BackendConnectionState.Error(
                     endpointUrl = normalizedUrl.trimEnd('/'),
