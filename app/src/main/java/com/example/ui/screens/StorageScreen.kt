@@ -113,6 +113,19 @@ fun StorageScreen(
         driveSlots.firstOrNull { it.slotIndex == browserState.activeSlotIndex }
     }
 
+    val driveSetupBlocker = when (val state = connectionState) {
+        BackendConnectionState.NotConfigured -> "Add your Cloudflare Worker HTTPS URL in Settings before linking Google Drive."
+        is BackendConnectionState.SavedUnverified -> "Your Worker URL is saved but has not been verified. Open Settings and run Test Connection first."
+        is BackendConnectionState.Checking -> "ACI is still checking the Worker connection. Wait for the check to finish, then try linking again."
+        is BackendConnectionState.Error -> "The Worker connection failed (${state.summary}). Fix the connection in Settings and test it again. ${state.detail}"
+        is BackendConnectionState.Connected -> when {
+            state.d1Ready == false -> "The Worker is reachable, but its D1 database is not ready. Attach the ACI D1 database and apply the required migrations before linking Drive."
+            state.googleOAuthReady == false -> "The Worker is reachable, but Google OAuth is not configured. Set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, and GOOGLE_OAUTH_REDIRECT_URI in Cloudflare Worker configuration/secrets."
+            state.tokenEncryptionReady == false -> "The Worker is reachable, but TOKEN_ENCRYPTION_KEY is missing. Configure it as a Cloudflare Worker secret before linking Drive."
+            else -> null
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -227,8 +240,7 @@ fun StorageScreen(
                     slot = slot,
                     isActiveBrowser = browserState.activeSlotIndex == slot.slotIndex,
                     onLinkClick = {
-                        if (connectionState is BackendConnectionState.NotConfigured) {
-                            onInitiateSlotLink(slot.slotIndex)
+                        if (driveSetupBlocker != null) {
                             brokerDialogSlot = slot.slotIndex
                         } else {
                             scopePickerSlot = slot.slotIndex
@@ -250,11 +262,12 @@ fun StorageScreen(
             titleContentColor = MaterialTheme.colorScheme.onBackground,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = {
-                Text("Google Drive OAuth Broker Required")
+                Text("Drive Setup Not Ready")
             },
             text = {
                 Text(
-                    "To keep OAuth client secrets and Drive refresh tokens off this device, linking Slot 0${brokerDialogSlot} calls POST /v1/drive/slots/${brokerDialogSlot}/oauth/start on your Cloudflare Worker.\n\nConfigure your Worker HTTPS URL in Settings first."
+                    driveSetupBlocker
+                        ?: "Verify the Cloudflare Worker connection before authorizing Drive Slot 0${brokerDialogSlot}."
                 )
             },
             confirmButton = {
