@@ -77,19 +77,21 @@ test("Memory records support authenticated create, search, read, update and dele
   const searchBody = (await searched.json()) as {
     result_count: number;
     search_mode: string;
-    records: Array<{ id: string; title: string }>;
+    records: Array<{ id: string; title: string; storage: string }>;
   };
   assert.equal(searchBody.result_count, 1);
   assert.equal(searchBody.search_mode, "case_insensitive_substring");
   assert.equal(searchBody.records[0]?.id, id);
+  assert.equal(searchBody.records[0]?.storage, "d1_text_only");
 
   const read = await handleWorkerRequest(
     new Request(`https://aci.example.workers.dev/v1/memory/records/${id}`, { headers }),
     env
   );
   assert.equal(read.status, 200);
-  const readBody = (await read.json()) as { record: { title: string }; sources: unknown[] };
+  const readBody = (await read.json()) as { record: { title: string; storage: string }; sources: unknown[] };
   assert.equal(readBody.record.title, "ACI memory architecture");
+  assert.equal(readBody.record.storage, "d1_text_only");
   assert.deepEqual(readBody.sources, []);
 
   const invalidLimit = await handleWorkerRequest(
