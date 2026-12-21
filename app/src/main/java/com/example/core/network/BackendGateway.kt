@@ -273,7 +273,9 @@ class BackendGateway(
                         workerVersion = body?.version,
                         d1Ready = body?.d1Ready,
                         r2Ready = body?.r2Ready,
-                        checkedAtMillis = System.currentTimeMillis()
+                        checkedAtMillis = System.currentTimeMillis(),
+                        googleOAuthReady = body?.checks?.secrets?.googleOAuthConfigured,
+                        tokenEncryptionReady = body?.checks?.secrets?.tokenEncryptionConfigured
                     )
                 } else {
                     val err = parseBackendApiException(response)
