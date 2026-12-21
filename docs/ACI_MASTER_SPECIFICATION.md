@@ -561,7 +561,7 @@ The following facts were observed in the repository audit on 2026-12-21; they ar
 - Cloudflare Worker and D1 backend exist.
 - Owner bootstrap/login/session endpoints exist.
 - Google Drive five-slot OAuth and file operations exist in backend code.
-- Gemini is the only provider currently wired into the chat route; provider-neutral inference types exist but chat route instantiates GeminiProvider directly.
+- At the initial main-branch audit, Gemini was the only provider wired directly into the chat route. PR #3 introduces a provider-neutral registry boundary, but Gemini remains the only real registered chat adapter until additional providers are implemented and verified.
 - D1-backed chat conversation/turn endpoints exist.
 - PR #2, `aci-chat-history-memory-foundation`, is open as a draft and has a successful Android PR build, but on-device restoration testing remains outstanding. Do not merge it automatically.
 - The test environment has previously returned a real Gemini chat response.
