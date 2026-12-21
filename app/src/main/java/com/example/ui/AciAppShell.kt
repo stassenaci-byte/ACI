@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -50,6 +51,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -135,6 +139,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val isSettingsRoute = currentRoute == AciRoutes.ROUTE_SETTINGS
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     val deviceNetworkStatus by viewModel.deviceNetworkStatus.collectAsStateWithLifecycle()
@@ -162,6 +167,17 @@ fun AciAppShell(viewModel: AciViewModel) {
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
+
+    DisposableEffect(lifecycleOwner, settings.workerBaseUrl) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && settings.workerBaseUrl.isNotBlank()) {
+                // Google OAuth returns through the browser; refresh connection state on return.
+                viewModel.refreshDriveSlots()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(uiNotice) {
         val message = uiNotice
@@ -417,6 +433,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 connectionState = connectionState,
                                 onInitiateSlotLink = { idx -> viewModel.initiateDriveSlotLink(idx) },
                                 onNavigateToSettings = { openSettings() },
+                                onRefreshDriveSlots = viewModel::refreshDriveSlots,
                                 onInitiateSlotLinkWithMode = viewModel::initiateDriveSlotLink,
                                 onDisconnectSlot = viewModel::disconnectDriveSlot,
                                 onRefreshSlotToken = viewModel::refreshDriveSlotToken,
