@@ -289,6 +289,7 @@ test("A Drive slot never reuses a previous account refresh token for a different
   assert.match(await secondCallback.text(), /did not issue a refresh token/i);
 
   const slot = await getDriveSlot(env.DB, owner.id, 1);
+  assert.equal(slot?.status, "error");
   assert.equal(slot?.google_sub, "google-account-A");
   assert.equal(slot?.linked_email, "first@gmail.com");
   const token = await getDriveTokenMetadataForSlot(env.DB, owner.id, slot!.id);
