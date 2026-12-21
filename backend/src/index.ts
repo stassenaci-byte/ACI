@@ -57,6 +57,12 @@ import { handleListCapabilities } from "./routes/capabilities.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
 import { handleMemorySummary } from "./routes/memory.js";
 import {
+  handleCreateMemoryRecord,
+  handleDeleteMemoryRecord,
+  handleGetMemoryRecord,
+  handleListMemoryRecords,
+} from "./routes/memory-records.js";
+import {
   handleQuarantineFile,
   handleRestoreFile,
   handleStorageAudit,
@@ -163,6 +169,10 @@ export function createWorkerRouter(): Router {
   router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
   router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
+  router.get("/v1/memory/records", withDatabase(handleListMemoryRecords));
+  router.post("/v1/memory/records", withDatabase(handleCreateMemoryRecord));
+  router.get("/v1/memory/records/:recordId", withDatabase(handleGetMemoryRecord));
+  router.delete("/v1/memory/records/:recordId", withDatabase(handleDeleteMemoryRecord));
 
   // Autonomous Storage Manager & Resilience
   router.get("/v1/storage/status", withDatabase(handleStorageStatus));
