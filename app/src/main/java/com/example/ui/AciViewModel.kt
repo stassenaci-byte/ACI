@@ -133,6 +133,7 @@ class AciViewModel(
 
     private val _memoryWorkspaceState = MutableStateFlow(MemoryWorkspaceState())
     val memoryWorkspaceState: StateFlow<MemoryWorkspaceState> = _memoryWorkspaceState.asStateFlow()
+    private val memoryLoadGeneration = AtomicLong(0L)
 
     private val _uiNotice = MutableStateFlow<String?>(null)
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
@@ -969,6 +970,7 @@ class AciViewModel(
     }
 
     private fun loadMemoryRecords(query: String, layer: MemoryLayer?) {
+        val requestGeneration = memoryLoadGeneration.incrementAndGet()
         viewModelScope.launch {
             val currentSettings = effectiveSettings()
             if (currentSettings.workerBaseUrl.isBlank()) {
@@ -981,6 +983,7 @@ class AciViewModel(
                 _memoryWorkspaceState.update { it.copy(errorMessage = "Owner sign-in required to access saved memory.") }
                 return@launch
             }
+            if (memoryLoadGeneration.get() != requestGeneration) return@launch
             _memoryWorkspaceState.update { it.copy(isLoading = true, errorMessage = null) }
             val taskId = taskTracker.startTask("Loading saved memory", "GET /v1/memory/records")
             val result = gateway.listMemoryRecords(
@@ -990,9 +993,17 @@ class AciViewModel(
                 layer = layer
             )
             result.onSuccess { records ->
+                if (memoryLoadGeneration.get() != requestGeneration) {
+                    taskTracker.completeTask(taskId, "Superseded by a newer memory query")
+                    return@onSuccess
+                }
                 taskTracker.completeTask(taskId, "Loaded ${records.size} memory record(s)")
                 _memoryWorkspaceState.update { it.copy(isLoading = false, records = records, errorMessage = null) }
             }.onFailure { error ->
+                if (memoryLoadGeneration.get() != requestGeneration) {
+                    taskTracker.completeTask(taskId, "Superseded by a newer memory query")
+                    return@onFailure
+                }
                 val message = error.localizedMessage ?: "Unable to load saved memory"
                 taskTracker.failTask(taskId, message)
                 _memoryWorkspaceState.update { it.copy(isLoading = false, errorMessage = message) }
