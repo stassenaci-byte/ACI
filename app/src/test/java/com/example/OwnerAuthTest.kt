@@ -517,6 +517,29 @@ class OwnerAuthTest {
     }
 
     @Test
+    fun `health probe exposes OAuth and encryption readiness without exposing secrets`() = runTest(testDispatcher) {
+        val gateway = BackendGateway(
+            ioDispatcher = testDispatcher,
+            clientBuilderCustomizer = { builder ->
+                builder.addInterceptor { chain ->
+                    jsonResponse(
+                        chain.request(),
+                        200,
+                        """{"status":"ok","version":"test","d1_ready":true,"r2_ready":false,"checks":{"secrets":{"google_oauth_configured":false,"token_encryption_configured":true}}}"""
+                    )
+                }
+            }
+        )
+
+        val state = gateway.probeHealth("https://aci.stassenaci.workers.dev", 15)
+            as BackendConnectionState.Connected
+
+        assertEquals(true, state.d1Ready)
+        assertEquals(false, state.googleOAuthReady)
+        assertEquals(true, state.tokenEncryptionReady)
+    }
+
+    @Test
     fun `health probe propagates coroutine cancellation instead of reporting a connection error`() = runTest(testDispatcher) {
         val gateway = BackendGateway(
             ioDispatcher = testDispatcher,
