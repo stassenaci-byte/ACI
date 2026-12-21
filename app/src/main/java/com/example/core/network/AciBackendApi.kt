@@ -25,7 +25,19 @@ data class HealthResponse(
     val status: String = "ok",
     val version: String? = null,
     @Json(name = "d1_ready") val d1Ready: Boolean? = null,
-    @Json(name = "r2_ready") val r2Ready: Boolean? = null
+    @Json(name = "r2_ready") val r2Ready: Boolean? = null,
+    val checks: HealthChecksDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class HealthChecksDto(
+    val secrets: HealthSecretStatusDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class HealthSecretStatusDto(
+    @Json(name = "token_encryption_configured") val tokenEncryptionConfigured: Boolean? = null,
+    @Json(name = "google_oauth_configured") val googleOAuthConfigured: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)
