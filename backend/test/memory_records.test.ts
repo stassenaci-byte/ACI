@@ -90,6 +90,40 @@ test("Memory records support authenticated create, search, read, update and dele
   assert.equal(readBody.record.title, "ACI memory architecture");
   assert.deepEqual(readBody.sources, []);
 
+  const invalidLimit = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/records?limit=0", { headers }),
+    env
+  );
+  assert.equal(invalidLimit.status, 400);
+
+  const oversizedQuery = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/memory/records?q=${"x".repeat(201)}`, { headers }),
+    env
+  );
+  assert.equal(oversizedQuery.status, 400);
+
+  const invalidUpdate = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/memory/records/${id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        layer: "semantic",
+        title: "Invalid\\u0000title",
+        content_summary: "This update must be rejected without changing the saved record.",
+      }),
+    }),
+    env
+  );
+  assert.equal(invalidUpdate.status, 400);
+
+  const unchangedAfterRejectedUpdate = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/memory/records/${id}`, { headers }),
+    env
+  );
+  assert.equal(unchangedAfterRejectedUpdate.status, 200);
+  const unchangedBody = (await unchangedAfterRejectedUpdate.json()) as { record: { title: string } };
+  assert.equal(unchangedBody.record.title, "ACI memory architecture");
+
   const updated = await handleWorkerRequest(
     new Request(`https://aci.example.workers.dev/v1/memory/records/${id}`, {
       method: "PUT",
