@@ -3,17 +3,6 @@ name: ACI Android APK Build
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "app/**"
-      - "gradle/**"
-      - "gradle.properties"
-      - "settings.gradle.kts"
-      - "build.gradle.kts"
-      - "gradle/libs.versions.toml"
-      - ".github/workflows/android-apk.yml"
 
 permissions:
   contents: read
