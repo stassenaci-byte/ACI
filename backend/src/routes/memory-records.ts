@@ -168,7 +168,20 @@ export async function handleUpdateMemoryRecord(ctx: RouteContext): Promise<Respo
   if ((result.meta?.changes ?? 0) === 0) {
     return jsonError(404, "MEMORY_NOT_FOUND", "Memory record not found.");
   }
+  const updatedRecord = await ctx.env.DB.prepare(
+    "SELECT created_at FROM knowledge_records WHERE id = ? AND owner_id = ? LIMIT 1"
+  ).bind(id, auth.owner.ownerId).first<{ created_at: number }>();
+  if (!updatedRecord) {
+    return jsonError(404, "MEMORY_NOT_FOUND", "Memory record not found.");
+  }
   return jsonOk({
-    record: { id, layer, title, content_summary: summary, updated_at: now },
+    record: {
+      id,
+      layer,
+      title,
+      content_summary: summary,
+      created_at: updatedRecord.created_at,
+      updated_at: now,
+    },
   });
 }
