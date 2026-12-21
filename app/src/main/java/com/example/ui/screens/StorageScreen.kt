@@ -136,6 +136,7 @@ fun StorageScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
+                .testTag("storage_list")
         ) {
             item(key = "storage_overview") {
                 AciCard(elevated = true) {
