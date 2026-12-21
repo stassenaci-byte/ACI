@@ -54,6 +54,7 @@ import {
 import { handleHealthCheck } from "./routes/health.js";
 import { handleAnalyzeSignal } from "./routes/signal.js";
 import { handleListCapabilities } from "./routes/capabilities.js";
+import { handleGetImprovementPlan } from "./routes/improvements.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
 import { handleMemorySummary } from "./routes/memory.js";
 import {
@@ -100,6 +101,7 @@ export function createWorkerRouter(): Router {
 
   // Owner-visible capability catalogue; read-only and independent of media storage.
   router.get("/v1/capabilities", withDatabase(handleListCapabilities));
+  router.get("/v1/improvements/plan", withDatabase(handleGetImprovementPlan));
 
   // Single-owner account bootstrap & session auth
   router.post("/v1/owner/bootstrap", withDatabase(handleOwnerBootstrap));
