@@ -58,12 +58,14 @@ test("Memory records support authenticated create, search, read, update and dele
   );
   assert.equal(created.status, 201);
   const createdBody = (await created.json()) as {
-    record: { id: string; layer: string; title: string; content_summary: string; storage: string };
+    record: { id: string; layer: string; title: string; content_summary: string; storage: string; created_at: number };
   };
   assert.equal(createdBody.record.layer, "semantic");
   assert.equal(createdBody.record.storage, "d1_text_only");
   const id = createdBody.record.id;
+  const createdAt = createdBody.record.created_at;
   assert.ok(id);
+  assert.ok(Number.isFinite(createdAt) && createdAt > 0);
 
   const searched = await handleWorkerRequest(
     new Request("https://aci.example.workers.dev/v1/memory/records?q=OWNER-SCOPED&layer=semantic", {
@@ -137,9 +139,13 @@ test("Memory records support authenticated create, search, read, update and dele
     env
   );
   assert.equal(updated.status, 200);
-  const updateBody = (await updated.json()) as { record: { layer: string; title: string } };
+  const updateBody = (await updated.json()) as {
+    record: { layer: string; title: string; created_at: number; updated_at: number };
+  };
   assert.equal(updateBody.record.layer, "procedural");
   assert.equal(updateBody.record.title, "Verified memory workflow");
+  assert.equal(updateBody.record.created_at, createdAt);
+  assert.ok(updateBody.record.updated_at >= createdAt);
 
   const deleted = await handleWorkerRequest(
     new Request(`https://aci.example.workers.dev/v1/memory/records/${id}`, {
