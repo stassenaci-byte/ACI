@@ -18,7 +18,9 @@ sealed interface BackendConnectionState {
         val workerVersion: String?,
         val d1Ready: Boolean?,
         val r2Ready: Boolean?,
-        val checkedAtMillis: Long
+        val checkedAtMillis: Long,
+        val googleOAuthReady: Boolean? = null,
+        val tokenEncryptionReady: Boolean? = null
     ) : BackendConnectionState
 
     data class Error(
