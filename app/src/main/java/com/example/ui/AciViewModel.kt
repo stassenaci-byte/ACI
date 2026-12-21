@@ -836,6 +836,9 @@ class AciViewModel(
                 _uiNotice.value = "Cleared backend endpoint URL."
             } else if (runProbeAfterSave) {
                 probeBackendHealth(overrideUrl = trimmed)
+            } else if (trimmed != previousUrl) {
+                _connectionState.value = BackendConnectionState.SavedUnverified(trimmed)
+                _creationsState.value = CreationsUiState.ReadyToSync
             }
         }
     }
