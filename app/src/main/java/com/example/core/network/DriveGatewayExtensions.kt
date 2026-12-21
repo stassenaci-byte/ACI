@@ -79,7 +79,7 @@ private fun DriveSlotDto.toModel(): DriveAccountSlot {
         "linked" -> DriveSlotStatus.Linked
         "token_expired" -> DriveSlotStatus.TokenExpired
         "error" -> DriveSlotStatus.Error
-        "oauth_pending" -> DriveSlotStatus.WorkerBrokerRequired
+        "oauth_pending" -> DriveSlotStatus.OAuthPending
         else -> if (linked) DriveSlotStatus.Linked else DriveSlotStatus.Unlinked
     }
     val mappedMode = when (accessMode?.lowercase()) {
