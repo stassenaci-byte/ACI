@@ -228,7 +228,9 @@ fun StorageScreen(
                     isActiveBrowser = browserState.activeSlotIndex == slot.slotIndex,
                     onLinkClick = {
                         if (connectionState is BackendConnectionState.NotConfigured) {
-                            onInitiateSlotLink(slot.slotIndex)
+                            // Do not start OAuth before a Worker URL exists. The previous
+                            // flow launched a doomed request and then opened Settings,
+                            // adding an avoidable failure/retry to first-time setup.
                             brokerDialogSlot = slot.slotIndex
                         } else {
                             scopePickerSlot = slot.slotIndex
