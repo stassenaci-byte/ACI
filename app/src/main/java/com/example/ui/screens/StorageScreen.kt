@@ -350,6 +350,12 @@ private fun DriveSlotCard(
             StatusWarningContainer,
             StatusWarning
         )
+        DriveSlotStatus.OAuthPending -> DriveSlotBadgeStyle(
+            "AUTHORIZING",
+            StatusWarning,
+            StatusWarningContainer,
+            StatusWarning
+        )
         DriveSlotStatus.Linked -> DriveSlotBadgeStyle(
             if (slot.canWrite) "LINKED · R/W" else "LINKED · RO",
             StatusVerified,
@@ -450,6 +456,7 @@ private fun DriveSlotCard(
                     when (slot.status) {
                         DriveSlotStatus.Linked -> "Scope"
                         DriveSlotStatus.TokenExpired -> "Reconnect"
+                        DriveSlotStatus.OAuthPending -> "Retry"
                         else -> "Link"
                     }
                 )
