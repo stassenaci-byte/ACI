@@ -78,6 +78,8 @@ fun KnowledgeScreen(
 ) {
     val isConnected = connectionState is BackendConnectionState.Connected
     var searchText by remember { mutableStateOf("") }
+    var filterLayer by remember { mutableStateOf<MemoryLayer?>(null) }
+    var filterMenuExpanded by remember { mutableStateOf(false) }
     var editorOpen by remember { mutableStateOf(false) }
     var editingRecord by remember { mutableStateOf<MemoryRecord?>(null) }
     var titleDraft by remember { mutableStateOf("") }
@@ -174,9 +176,52 @@ fun KnowledgeScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Button(
-                                onClick = { onSearchMemory(searchText, null) },
+                                onClick = { onSearchMemory(searchText, filterLayer) },
                                 enabled = isConnected && !workspaceState.isLoading
                             ) { Text("Search") }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Filter:", style = MaterialTheme.typography.labelMedium)
+                            Box {
+                                TextButton(
+                                    onClick = { filterMenuExpanded = true },
+                                    enabled = isConnected && !workspaceState.isLoading
+                                ) { Text(filterLayer?.title ?: "All memory layers") }
+                                DropdownMenu(
+                                    expanded = filterMenuExpanded,
+                                    onDismissRequest = { filterMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("All memory layers") },
+                                        onClick = {
+                                            filterLayer = null
+                                            filterMenuExpanded = false
+                                        }
+                                    )
+                                    MemoryLayer.entries.forEach { layer ->
+                                        DropdownMenuItem(
+                                            text = { Text(layer.title) },
+                                            onClick = {
+                                                filterLayer = layer
+                                                filterMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    filterLayer = null
+                                    searchText = ""
+                                    onSearchMemory("", null)
+                                },
+                                enabled = isConnected && !workspaceState.isLoading &&
+                                    (filterLayer != null || searchText.isNotBlank())
+                            ) { Text("Clear") }
                         }
                         if (workspaceState.isLoading) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
