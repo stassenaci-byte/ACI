@@ -502,6 +502,8 @@ class BackendGateway(
             } else {
                 Result.success(OwnerLogoutResponse(revoked = true))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ex: Exception) {
             Result.failure(ex)
         } finally {
