@@ -223,12 +223,12 @@ export async function listConversationTurns(
   const res = await db
     .prepare(
       `SELECT * FROM (
-         SELECT * FROM chat_turns
+         SELECT rowid AS _sequence, * FROM chat_turns
          WHERE owner_id = ? AND conversation_id = ?
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC, rowid DESC
          LIMIT ?
        )
-       ORDER BY created_at ASC`
+       ORDER BY created_at ASC, _sequence ASC`
     )
     .bind(ownerId, conversationId, bounded)
     .all<ChatTurnRow>();
@@ -340,4 +340,58 @@ export async function createCreationRecord(
     category: params.category,
     updatedAt: now,
   };
+}
+
+export interface ChatSearchResultRow {
+  conversation_id: string;
+  title: string | null;
+  turn_id: string;
+  role: "user" | "model";
+  content_preview: string;
+  matched_at: number;
+  match_type: "title" | "message";
+}
+
+/**
+ * Owner-scoped, case-insensitive phrase search across conversation titles and
+ * turn content. Uses instr() rather than LIKE so user wildcards are literal.
+ */
+export async function searchChatHistory(
+  db: D1Database,
+  ownerId: string,
+  query: string,
+  limit = 20
+): Promise<ChatSearchResultRow[]> {
+  const normalized = query.trim();
+  if (normalized.length < 2 || normalized.length > 200) {
+    throw new Error("Search query must contain between 2 and 200 characters.");
+  }
+  const bounded = Math.min(50, Math.max(1, Math.trunc(limit) || 20));
+  const res = await db
+    .prepare(
+      `SELECT
+         c.id AS conversation_id,
+         c.title AS title,
+         t.id AS turn_id,
+         t.role AS role,
+         substr(t.content, 1, 320) AS content_preview,
+         t.created_at AS matched_at,
+         CASE
+           WHEN instr(lower(COALESCE(c.title, '')), lower(?)) > 0 THEN 'title'
+           ELSE 'message'
+         END AS match_type
+       FROM chat_conversations c
+       INNER JOIN chat_turns t
+         ON t.conversation_id = c.id AND t.owner_id = c.owner_id
+       WHERE c.owner_id = ?
+         AND (
+           instr(lower(COALESCE(c.title, '')), lower(?)) > 0
+           OR instr(lower(t.content), lower(?)) > 0
+         )
+       ORDER BY t.created_at DESC, t.rowid DESC
+       LIMIT ?`
+    )
+    .bind(normalized, ownerId, normalized, normalized, bounded)
+    .all<ChatSearchResultRow>();
+  return res.results;
 }

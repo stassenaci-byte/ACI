@@ -1,0 +1,138 @@
+name: ACI Pull Request Verification
+
+on:
+  push:
+    branches:
+      - aci-complete-vision-specification
+    paths:
+      - "backend/**"
+      - "app/**"
+      - "gradle/**"
+      - "gradle.properties"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "wrangler.toml"
+      - ".nvmrc"
+      - ".github/workflows/aci-pr-verify.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "app/**"
+      - "gradle/**"
+      - "gradle.properties"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "wrangler.toml"
+      - ".nvmrc"
+      - ".github/workflows/aci-pr-verify.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aci-pr-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-verify:
+    name: Backend Typecheck, Tests & Dry-Runs (No Deploy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run backend test suite
+        run: npm test
+
+      - name: Validate isolated test configuration
+        run: npm run test:env:validate
+
+      - name: Wrangler production-config dry-run (no deploy)
+        run: npx wrangler deploy --config wrangler.toml --dry-run
+
+      - name: Wrangler storage-config dry-run (no deploy)
+        run: npx wrangler deploy --config wrangler.storage.toml --dry-run
+
+  android-preview:
+    name: Android Unit Tests & Preview APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+      - name: Restore stable debug signing key
+        id: debug-keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: aci-debug-signing-v1-${{ runner.os }}
+
+      - name: Generate debug signing key on first build only
+        if: steps.debug-keystore-cache.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkeypair -noprompt -storetype JKS \
+            -keystore debug.keystore \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=ACI Debug,O=ACI,C=NA"
+          test -s debug.keystore
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android unit tests and assemble preview APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Upload ACI Android Preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ACI-Android-Preview-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

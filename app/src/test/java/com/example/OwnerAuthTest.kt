@@ -24,6 +24,7 @@ import com.example.core.security.Base64Codec
 import com.example.core.security.OwnerSessionStore
 import com.example.ui.AciViewModel
 import com.example.ui.CreationsUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -54,6 +55,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -88,6 +90,13 @@ class OwnerAuthTest {
     private val jvmBase64 = object : Base64Codec {
         override fun encode(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
         override fun decode(value: String): ByteArray = Base64.getDecoder().decode(value)
+    }
+
+    @Before
+    fun installMainTestDispatcher() {
+        // Keep ViewModel/Main work on this test's scheduler so exceptions cannot leak
+        // from a real Main dispatcher into the next runTest invocation.
+        Dispatchers.setMain(testDispatcher)
     }
 
     @After
@@ -505,6 +514,73 @@ class OwnerAuthTest {
         assertEquals("RATE_LIMITED", rateErr.code)
         assertEquals(420L, rateErr.retryAfterSeconds)
         assertTrue(rateErr.message!!.contains("420s"))
+    }
+
+    @Test
+    fun `health probe exposes OAuth and encryption readiness without exposing secrets`() = runTest(testDispatcher) {
+        val gateway = BackendGateway(
+            ioDispatcher = testDispatcher,
+            clientBuilderCustomizer = { builder ->
+                builder.addInterceptor { chain ->
+                    jsonResponse(
+                        chain.request(),
+                        200,
+                        """{"status":"ok","version":"test","d1_ready":true,"r2_ready":false,"checks":{"secrets":{"google_oauth_configured":false,"token_encryption_configured":true}}}"""
+                    )
+                }
+            }
+        )
+
+        val state = gateway.probeHealth("https://aci.stassenaci.workers.dev", 15)
+            as BackendConnectionState.Connected
+
+        assertEquals(true, state.d1Ready)
+        assertEquals(false, state.googleOAuthReady)
+        assertEquals(true, state.tokenEncryptionReady)
+    }
+
+    @Test
+    fun `health probe propagates coroutine cancellation instead of reporting a connection error`() = runTest(testDispatcher) {
+        val gateway = BackendGateway(
+            ioDispatcher = testDispatcher,
+            clientBuilderCustomizer = { builder ->
+                builder.addInterceptor { throw CancellationException("probe cancelled") }
+            }
+        )
+
+        val result = runCatching {
+            gateway.probeHealth("https://aci.stassenaci.workers.dev", 15)
+        }
+
+        assertTrue(result.exceptionOrNull() is CancellationException)
+    }
+
+    @Test
+    fun `logout propagates cancellation and still clears local owner session`() = runTest(testDispatcher) {
+        val now = 1_700_000_000_000L
+        val (store, dataStore) = createStore(this, clock = { now })
+        store.saveSession(
+            OwnerSessionRecord(
+                sessionToken = "cancelled-logout-session-123456",
+                expiresAtMillis = now + 100_000L,
+                owner = OwnerProfile("owner-1", "owner@aci.example", "ACI Owner")
+            )
+        )
+        val gateway = BackendGateway(
+            sessionStore = store,
+            ioDispatcher = testDispatcher,
+            clientBuilderCustomizer = { builder ->
+                builder.addInterceptor { throw CancellationException("test cancellation") }
+            }
+        )
+
+        val result = runCatching {
+            gateway.logoutOwner("https://aci.stassenaci.workers.dev", 15)
+        }
+
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertNull(store.getCachedValidToken())
+        assertTrue(dataStore.data.first().asMap().isEmpty())
     }
 
     @Test

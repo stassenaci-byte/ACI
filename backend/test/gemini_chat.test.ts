@@ -435,7 +435,7 @@ test("gemini-3.5-flash-lite defaults reject retired model, preserve legacy D1 co
   );
   assert.equal(cfgRes.status, 200);
   const cfgJson = (await cfgRes.json()) as { default_model: string; allowed_models: string[] };
-  assert.equal(cfgJson.default_model, "gemini-3.5-flash-lite");
+  assert.equal(cfgJson.default_model, "gemini-3.5-flash-lite", "AI config default_model");
   assert.deepEqual(cfgJson.allowed_models, ["gemini-3.5-flash-lite"]);
 
   const healthRes = await handleWorkerRequest(
@@ -447,7 +447,7 @@ test("gemini-3.5-flash-lite defaults reject retired model, preserve legacy D1 co
   assert.ok(!healthText.includes(secretKey));
   const healthJson = JSON.parse(healthText) as { checks: { ai: { model: string; configured: boolean } } };
   assert.equal(healthJson.checks.ai.configured, true);
-  assert.equal(healthJson.checks.ai.model, "gemini-3.5-flash-lite");
+  assert.equal(healthJson.checks.ai.model, "gemini-3.5-flash-lite", "health AI model");
 
   // 2. Retired gemini-2.5-flash is rejected when not allowlisted
   const retiredRes = await handleWorkerRequest(
@@ -542,7 +542,7 @@ test("gemini-3.5-flash-lite defaults reject retired model, preserve legacy D1 co
     structured_output: { status: string };
     usage: { prompt_tokens: number; candidates_tokens: number; total_tokens: number };
   };
-  assert.equal(legacyJson.model, "gemini-3.5-flash-lite");
+  assert.equal(legacyJson.model, "gemini-3.5-flash-lite", "chat response model");
   assert.equal(legacyJson.reply, '{"status":"migrated"}');
   assert.equal(legacyJson.structured_output.status, "migrated");
   assert.deepEqual(legacyJson.usage, { prompt_tokens: 20, candidates_tokens: 6, total_tokens: 38 });
@@ -552,7 +552,7 @@ test("gemini-3.5-flash-lite defaults reject retired model, preserve legacy D1 co
     .prepare("SELECT default_model FROM chat_conversations WHERE id = ?")
     .bind(legacyConvId)
     .first<{ default_model: string }>();
-  assert.equal(convRow?.default_model, "gemini-3.5-flash-lite");
+  assert.equal(convRow?.default_model, "gemini-3.5-flash-lite", "conversation default_model persisted");
 
   const turnsRes = await handleWorkerRequest(
     new Request(`https://aci.example.workers.dev/v1/chat/conversations/${legacyConvId}/turns`, {
@@ -566,7 +566,7 @@ test("gemini-3.5-flash-lite defaults reject retired model, preserve legacy D1 co
   };
   assert.equal(turnsJson.turns.length, 4);
   assert.equal(turnsJson.turns[1]?.model, "gemini-2.5-flash");
-  assert.equal(turnsJson.turns[3]?.model, "gemini-3.5-flash-lite");
+  assert.equal(turnsJson.turns[3]?.model, "gemini-3.5-flash-lite", "stored assistant turn model");
   assert.equal(turnsJson.turns[3]?.usage?.total_tokens, 38);
 
   // 4. Streaming uses gemini-3.5-flash-lite:streamGenerateContent?alt=sse and filters thought chunks

@@ -57,7 +57,12 @@ export class Router {
     let pathMatched = false;
 
     for (const route of this.routes) {
-      const params = matchSegments(route.segments, reqSegments);
+      let params: Record<string, string> | null;
+      try {
+        params = matchSegments(route.segments, reqSegments);
+      } catch {
+        return jsonError(400, "INVALID_PATH_ENCODING", "The request path contains invalid percent-encoding.");
+      }
       if (!params) continue;
       pathMatched = true;
       if (route.method === reqMethod) {

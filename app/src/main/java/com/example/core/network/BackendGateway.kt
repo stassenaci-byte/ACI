@@ -3,6 +3,8 @@ package com.example.core.network
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
+import com.example.core.model.MemoryLayer
+import com.example.core.model.MemoryRecord
 import com.example.core.model.OwnerProfile
 import com.example.core.model.OwnerSessionRecord
 import com.example.core.security.OwnerSessionStore
@@ -25,6 +27,16 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+private fun Throwable.findCancellationCause(): CancellationException? {
+    var current: Throwable? = this
+    val seen = mutableSetOf<Throwable>()
+    while (current != null && seen.add(current)) {
+        if (current is CancellationException) return current
+        current = current.cause
+    }
+    return null
+}
 
 class BackendApiException(
     val httpCode: Int,
@@ -271,7 +283,9 @@ class BackendGateway(
                         workerVersion = body?.version,
                         d1Ready = body?.d1Ready,
                         r2Ready = body?.r2Ready,
-                        checkedAtMillis = System.currentTimeMillis()
+                        checkedAtMillis = System.currentTimeMillis(),
+                        googleOAuthReady = body?.checks?.secrets?.googleOAuthConfigured,
+                        tokenEncryptionReady = body?.checks?.secrets?.tokenEncryptionConfigured
                     )
                 } else {
                     val err = parseBackendApiException(response)
@@ -283,7 +297,10 @@ class BackendGateway(
                         retryable = response.code() >= 500 || response.code() == 429
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (io: IOException) {
+                io.findCancellationCause()?.let { throw it }
                 BackendConnectionState.Error(
                     endpointUrl = normalizedUrl.trimEnd('/'),
                     httpCode = null,
@@ -500,7 +517,10 @@ class BackendGateway(
             } else {
                 Result.success(OwnerLogoutResponse(revoked = true))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (ex: Exception) {
+            ex.findCancellationCause()?.let { throw it }
             Result.failure(ex)
         } finally {
             sessionStore?.clearSession()
@@ -603,6 +623,127 @@ class BackendGateway(
             Result.failure(ex)
         }
     }
+
+    suspend fun listMemoryRecords(
+        rawUrl: String,
+        timeoutSeconds: Int,
+        query: String = "",
+        layer: MemoryLayer? = null
+    ): Result<List<MemoryRecord>> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) return@withContext Result.failure(
+            validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+        )
+        sessionStore?.hydrateCacheIfNeeded()
+        try {
+            val response = createApi(validation.getOrThrow(), timeoutSeconds)
+                .listMemoryRecords(query.trim().ifEmpty { null }, layer?.toApiValue(), 100)
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                Result.success(body.records.map { it.toMemoryRecord() })
+            } else Result.failure(handleProtectedFailure(response))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    suspend fun createMemoryRecord(
+        rawUrl: String,
+        timeoutSeconds: Int,
+        layer: MemoryLayer,
+        title: String,
+        contentSummary: String
+    ): Result<MemoryRecord> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) return@withContext Result.failure(
+            validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+        )
+        sessionStore?.hydrateCacheIfNeeded()
+        try {
+            val request = MemoryRecordMutationRequest(layer.toApiValue(), title, contentSummary)
+            val response = createApi(validation.getOrThrow(), timeoutSeconds).createMemoryRecord(request)
+            val body = response.body()
+            if (response.isSuccessful && body != null) Result.success(body.record.toMemoryRecord())
+            else Result.failure(handleProtectedFailure(response))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    suspend fun updateMemoryRecord(
+        rawUrl: String,
+        timeoutSeconds: Int,
+        id: String,
+        layer: MemoryLayer,
+        title: String,
+        contentSummary: String
+    ): Result<MemoryRecord> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) return@withContext Result.failure(
+            validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+        )
+        sessionStore?.hydrateCacheIfNeeded()
+        try {
+            val request = MemoryRecordMutationRequest(layer.toApiValue(), title, contentSummary)
+            val response = createApi(validation.getOrThrow(), timeoutSeconds).updateMemoryRecord(id, request)
+            val body = response.body()
+            if (response.isSuccessful && body != null) Result.success(body.record.toMemoryRecord())
+            else Result.failure(handleProtectedFailure(response))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    suspend fun deleteMemoryRecord(
+        rawUrl: String,
+        timeoutSeconds: Int,
+        id: String
+    ): Result<Unit> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) return@withContext Result.failure(
+            validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+        )
+        sessionStore?.hydrateCacheIfNeeded()
+        try {
+            val response = createApi(validation.getOrThrow(), timeoutSeconds).deleteMemoryRecord(id)
+            val body = response.body()
+            if (response.isSuccessful && body?.deleted == true) Result.success(Unit)
+            else if (!response.isSuccessful) Result.failure(handleProtectedFailure(response))
+            else Result.failure(IllegalStateException("Worker did not confirm memory deletion."))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+    }
+
+    private fun MemoryLayer.toApiValue(): String = when (this) {
+        MemoryLayer.Working -> "working"
+        MemoryLayer.Episodic -> "episodic"
+        MemoryLayer.Semantic -> "semantic"
+        MemoryLayer.Procedural -> "procedural"
+    }
+
+    private fun MemoryRecordDto.toMemoryRecord(): MemoryRecord = MemoryRecord(
+        id = id,
+        layer = when (layer) {
+            "working" -> MemoryLayer.Working
+            "episodic" -> MemoryLayer.Episodic
+            "semantic" -> MemoryLayer.Semantic
+            "procedural" -> MemoryLayer.Procedural
+            else -> MemoryLayer.Semantic
+        },
+        title = title,
+        contentSummary = contentSummary,
+        createdAtMillis = createdAt,
+        updatedAtMillis = updatedAt
+    )
 
     suspend fun startDriveOAuth(
         rawUrl: String,

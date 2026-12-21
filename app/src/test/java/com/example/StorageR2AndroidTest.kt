@@ -29,6 +29,8 @@ import com.example.core.model.BackendConnectionState
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
 import com.example.core.model.DeviceNetworkStatus
+import com.example.core.model.DriveAccountSlot
+import com.example.core.model.DriveSlotStatus
 import com.example.core.model.FileSyncState
 import com.example.core.model.OwnerProfile
 import com.example.core.model.OwnerSessionRecord
@@ -54,6 +56,7 @@ import com.example.ui.AutonomousStorageUiState
 import com.example.ui.RemoteFilesUiState
 import com.example.ui.screens.AutonomousStorageSection
 import com.example.ui.screens.FilesScreen
+import com.example.ui.screens.StorageScreen
 import com.example.ui.theme.AciTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -95,7 +98,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class StorageR2AndroidTest {
 
     @get:Rule
@@ -156,6 +159,78 @@ class StorageR2AndroidTest {
             .message(if (code in 200..299) "OK" else "Error")
             .body(json.toResponseBody("application/json; charset=utf-8".toMediaType()))
             .build()
+
+    @Test
+    fun `Drive linking does not start OAuth when Worker URL is not configured`() {
+        val oauthCalls = AtomicInteger(0)
+        val settingsCalls = AtomicInteger(0)
+        composeRule.setContent {
+            AciTheme {
+                StorageScreen(
+                    driveSlots = listOf(
+                        DriveAccountSlot(
+                            slotIndex = 1,
+                            slotCode = "DRV-01",
+                            linkedEmail = null,
+                            displayLabel = null,
+                            status = DriveSlotStatus.Unlinked,
+                            statusNote = "Not linked"
+                        )
+                    ),
+                    connectionState = BackendConnectionState.NotConfigured,
+                    onInitiateSlotLink = { oauthCalls.incrementAndGet() },
+                    onNavigateToSettings = { settingsCalls.incrementAndGet() }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("storage_list")
+            .performScrollToNode(hasTestTag("drive_slot_link_1"))
+        composeRule.onNodeWithTag("drive_slot_link_1").performClick()
+        composeRule.onNodeWithTag("dialog_go_settings").assertIsDisplayed()
+        assertEquals(0, oauthCalls.get())
+
+        composeRule.onNodeWithTag("dialog_go_settings").performClick()
+        assertEquals(1, settingsCalls.get())
+        assertEquals(0, oauthCalls.get())
+    }
+
+    @Test
+    fun `Drive linking is blocked when backend reports missing Google OAuth configuration`() {
+        val oauthCalls = AtomicInteger(0)
+        composeRule.setContent {
+            AciTheme {
+                StorageScreen(
+                    driveSlots = listOf(
+                        DriveAccountSlot(
+                            slotIndex = 1,
+                            slotCode = "DRV-01",
+                            linkedEmail = null,
+                            displayLabel = null,
+                            status = DriveSlotStatus.Unlinked,
+                            statusNote = "Not linked"
+                        )
+                    ),
+                    connectionState = BackendConnectionState.Connected(
+                        endpointUrl = "https://aci-test.stassenaci.workers.dev",
+                        latencyMs = 12,
+                        workerVersion = "test",
+                        d1Ready = true,
+                        r2Ready = false,
+                        checkedAtMillis = 1_700_000_000_000L,
+                        googleOAuthReady = false,
+                        tokenEncryptionReady = true
+                    ),
+                    onInitiateSlotLink = { oauthCalls.incrementAndGet() },
+                    onNavigateToSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("drive_slot_link_1").performClick()
+        composeRule.onNodeWithTag("dialog_go_settings").assertIsDisplayed()
+        assertEquals(0, oauthCalls.get())
+    }
 
     @Test
     fun `R2 presign PUT upload list download and confirmed delete roundtrip cleanly`() =

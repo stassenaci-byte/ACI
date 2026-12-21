@@ -429,7 +429,7 @@ test("Expired sessions fail authentication and cleanup helpers prune stale sessi
   assert.deepEqual(remainingLimits.map((r) => r.rate_key), ["active-lock-key"]);
 });
 
-test("OAuth error callback HTML escapes untrusted query input to prevent XSS", async () => {
+test("OAuth error callback does not reflect untrusted query input into HTML", async () => {
   const { env } = createTestEnv();
 
   const res = await handleWorkerRequest(
@@ -440,6 +440,8 @@ test("OAuth error callback HTML escapes untrusted query input to prevent XSS", a
   );
   assert.equal(res.status, 400);
   const html = await res.text();
+  // Missing state is rejected before any provider-supplied error is considered.
+  assert.ok(html.includes("Missing or malformed OAuth state"));
   assert.ok(!html.includes("<script>"));
-  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.ok(!html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
 });

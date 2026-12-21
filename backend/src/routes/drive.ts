@@ -134,7 +134,7 @@ export async function handleDriveOAuthCallbackRoute(ctx: RouteContext): Promise<
 <head><meta charset="utf-8"><title>ACI Drive Linked</title>
 <style>body{background:#0E1116;color:#ECEFF4;font-family:system-ui,sans-serif;padding:2rem;max-width:520px;margin:0 auto;} .card{background:#141820;border:1px solid #283040;border-radius:12px;padding:1.5rem;} h1{font-size:1.25rem;color:#7EB0FF;margin-top:0;} p{color:#9BA4B5;line-height:1.5;}</style>
 </head>
-<body><div class="card"><h1>Google Drive Account Linked</h1><p>Slot <strong>${safeSlot}</strong> is now authorized for <strong>${safeEmail}</strong> (${accessLabel}).</p><p>Tokens are encrypted and stored on the ACI backend. You may close this browser tab and return to the ACI Android app.</p></div></body></html>`,
+<body><div class="card"><h1>Google Drive Account Linked</h1><p>Slot <strong>${safeSlot}</strong> is now authorized for <strong>${safeEmail}</strong> (${accessLabel}).</p><p>Tokens are encrypted and stored on the ACI backend. Return to the ACI Android app; its connection status refreshes automatically. If it does not, open Storage and tap <strong>Refresh connections</strong>.</p></div></body></html>`,
       200
     );
   } catch (err) {

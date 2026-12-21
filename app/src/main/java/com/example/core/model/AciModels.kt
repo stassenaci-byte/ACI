@@ -18,7 +18,9 @@ sealed interface BackendConnectionState {
         val workerVersion: String?,
         val d1Ready: Boolean?,
         val r2Ready: Boolean?,
-        val checkedAtMillis: Long
+        val checkedAtMillis: Long,
+        val googleOAuthReady: Boolean? = null,
+        val tokenEncryptionReady: Boolean? = null
     ) : BackendConnectionState
 
     data class Error(
@@ -126,6 +128,15 @@ data class CreationArtifact(
     val updatedAtMillis: Long
 )
 
+data class MemoryRecord(
+    val id: String,
+    val layer: MemoryLayer,
+    val title: String,
+    val contentSummary: String,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long
+)
+
 enum class MemoryLayer(
     val title: String,
     val subtitle: String,
@@ -156,6 +167,7 @@ enum class MemoryLayer(
 enum class DriveSlotStatus {
     Unlinked,
     WorkerBrokerRequired,
+    OAuthPending,
     Linked,
     TokenExpired,
     Error
