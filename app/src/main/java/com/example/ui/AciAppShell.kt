@@ -63,6 +63,7 @@ import com.example.ui.screens.CreationsScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.KnowledgeScreen
+import com.example.ui.screens.SelfImprovementScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageScreen
 import com.example.ui.theme.AciBlueBright
@@ -77,6 +78,7 @@ object AciRoutes {
     const val ROUTE_MEMORY = "memory"
     const val ROUTE_STORAGE = "storage"
     const val ROUTE_SETTINGS = "settings"
+    const val ROUTE_IMPROVEMENTS = "improvements"
 }
 
 private data class TopLevelDestination(
@@ -132,6 +134,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val currentDestination = backStackEntry?.destination
     val currentRoute = currentDestination?.route ?: AciRoutes.ROUTE_HOME
     val isSettingsRoute = currentRoute == AciRoutes.ROUTE_SETTINGS
+    val isSecondaryRoute = isSettingsRoute || currentRoute == AciRoutes.ROUTE_IMPROVEMENTS
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -159,6 +162,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val remoteFilesState by viewModel.remoteFilesState.collectAsStateWithLifecycle()
     val storageManagerState by viewModel.storageManagerState.collectAsStateWithLifecycle()
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
+    val selfImprovementState by viewModel.selfImprovementState.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
 
@@ -205,6 +209,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_MEMORY -> stringResource(R.string.nav_memory)
         AciRoutes.ROUTE_STORAGE -> stringResource(R.string.nav_storage)
         AciRoutes.ROUTE_SETTINGS -> stringResource(R.string.nav_settings)
+        AciRoutes.ROUTE_IMPROVEMENTS -> stringResource(R.string.nav_improvements)
         else -> "ACI"
     }
 
@@ -230,7 +235,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                         },
                         onSettingsClick = { openSettings() },
                         showSettingsButton = !isSettingsRoute,
-                        navigationIcon = if (isSettingsRoute) {
+                        navigationIcon = if (isSecondaryRoute) {
                             {
                                 IconButton(
                                     onClick = { navController.popBackStack() },
@@ -252,7 +257,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                 }
             },
             bottomBar = {
-                if (!useNavigationRail && !isSettingsRoute) {
+                if (!useNavigationRail && !isSecondaryRoute) {
                     Column {
                         HorizontalDivider(color = CharcoalHairlineSubtle)
                         NavigationBar(
@@ -299,7 +304,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavigationRail && !isSettingsRoute) {
+                if (useNavigationRail && !isSecondaryRoute) {
                     NavigationRail(
                         containerColor = CharcoalBase,
                         modifier = Modifier.fillMaxHeight()
@@ -405,6 +410,32 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 stagedFileCount = stagedFiles.size,
                                 sessionTurnCount = turns.size,
                                 onRefreshMemory = viewModel::refreshMemorySummary,
+                                onNavigateToSettings = { openSettings() },
+                                onNavigateToImprovements = {
+                                    navController.navigate(AciRoutes.ROUTE_IMPROVEMENTS) {
+                                        launchSingleTop = true
+                                    }
+                                    viewModel.refreshSelfImprovements()
+                                }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_IMPROVEMENTS) {
+                            SelfImprovementScreen(
+                                connectionState = connectionState,
+                                state = selfImprovementState,
+                                onRefresh = viewModel::refreshSelfImprovements,
+                                onRunAnalysis = viewModel::runSelfImprovementAnalysis,
+                                onOpenProposal = viewModel::loadImprovementProposalDetail,
+                                onDismissProposal = viewModel::dismissImprovementProposalDetail,
+                                onPlanProposal = viewModel::planImprovementProposal,
+                                onDecideProposal = viewModel::decideImprovementProposal,
+                                onCreateMission = viewModel::createImprovementMission,
+                                onPauseMission = viewModel::pauseImprovementMission,
+                                onResumeMission = viewModel::resumeImprovementMission,
+                                onStepMission = viewModel::stepImprovementMission,
+                                onLearningQueryChange = viewModel::updateImprovementLearningQuery,
+                                onSearchLearning = viewModel::searchImprovementLearning,
                                 onNavigateToSettings = { openSettings() }
                             )
                         }

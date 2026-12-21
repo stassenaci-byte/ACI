@@ -12,6 +12,10 @@ export interface Env {
   GOOGLE_OAUTH_REDIRECT_URI?: string;
   GEMINI_MODEL?: string;
   GEMINI_ALLOWED_MODELS?: string;
+  GITHUB_REPO?: string;
+  GITHUB_BASE_BRANCH?: string;
+  SELF_IMPROVEMENT_MAX_RETRIES?: string;
+  SELF_IMPROVEMENT_MAX_CONCURRENCY?: string;
 
   // Cloudflare Secrets (configured via `wrangler secret put`)
   TOKEN_ENCRYPTION_KEY?: string;
@@ -19,6 +23,7 @@ export interface Env {
   GOOGLE_OAUTH_CLIENT_SECRET?: string;
   ACI_BOOTSTRAP_SECRET?: string;
   GEMINI_API_KEY?: string;
+  GITHUB_TOKEN?: string;
 }
 
 export interface SecretStatus {
@@ -68,4 +73,45 @@ export function getAllowedGeminiModels(env: Env): string[] {
     parsed.unshift(defaultModel);
   }
   return Array.from(new Set(parsed));
+}
+
+export interface GitHubConfigStatus {
+  configured: boolean;
+  repo: string | null;
+  baseBranch: string;
+  hasToken: boolean;
+  missing: string[];
+}
+
+const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+
+export function inspectGitHubConfig(env: Env): GitHubConfigStatus {
+  const token = env.GITHUB_TOKEN?.trim() ?? "";
+  const repo = env.GITHUB_REPO?.trim() ?? "";
+  const baseBranch = env.GITHUB_BASE_BRANCH?.trim() || "main";
+  const missing: string[] = [];
+  if (!token) missing.push("GITHUB_TOKEN");
+  if (!repo || !GITHUB_REPO_PATTERN.test(repo)) missing.push("GITHUB_REPO");
+
+  return {
+    configured: missing.length === 0,
+    repo: GITHUB_REPO_PATTERN.test(repo) ? repo : null,
+    baseBranch,
+    hasToken: token.length > 0,
+    missing,
+  };
+}
+
+export function getSelfImprovementLimits(env: Env): {
+  maxRetries: number;
+  maxConcurrency: number;
+} {
+  const parsedRetries = Number.parseInt(env.SELF_IMPROVEMENT_MAX_RETRIES ?? "", 10);
+  const parsedConcurrency = Number.parseInt(env.SELF_IMPROVEMENT_MAX_CONCURRENCY ?? "", 10);
+  return {
+    maxRetries: Number.isInteger(parsedRetries) ? Math.min(5, Math.max(0, parsedRetries)) : 2,
+    maxConcurrency: Number.isInteger(parsedConcurrency)
+      ? Math.min(5, Math.max(1, parsedConcurrency))
+      : 1,
+  };
 }

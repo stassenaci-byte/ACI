@@ -60,6 +60,30 @@ import {
   handleStorageMaintain,
   handleStorageStatus,
 } from "./routes/storage.js";
+import {
+  handleCreateMission,
+  handleCreateProposal,
+  handleGenerateCodeChange,
+  handleGetAuditTrail,
+  handleGetMetrics,
+  handleGetProposalDetail,
+  handleGitHubCheck,
+  handleImprovementsAnalyze,
+  handleImprovementsStatus,
+  handleListCapabilities,
+  handleListMissions,
+  handleListProposals,
+  handlePauseMission,
+  handlePlanProposal,
+  handleProposalDecision,
+  handleResumeMission,
+  handleSearchLearning,
+  handleStepMission,
+  handleSubmitProposalPr,
+  handleVerifyProposal,
+} from "./routes/improvements.js";
+import { listMissions } from "./db/improvements.js";
+import { runMissionSchedulerStep } from "./ai/improvement-engine.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -163,6 +187,28 @@ export function createWorkerRouter(): Router {
   router.post("/v1/storage/files/:fileId/quarantine", withDatabase(handleQuarantineFile));
   router.post("/v1/storage/files/:fileId/restore", withDatabase(handleRestoreFile));
 
+  // Autonomous Self-Improvement Engine (owner-authenticated)
+  router.get("/v1/improvements/status", withDatabase(handleImprovementsStatus));
+  router.post("/v1/improvements/analyze", withDatabase(handleImprovementsAnalyze));
+  router.get("/v1/improvements/capabilities", withDatabase(handleListCapabilities));
+  router.get("/v1/improvements/proposals", withDatabase(handleListProposals));
+  router.post("/v1/improvements/proposals", withDatabase(handleCreateProposal));
+  router.get("/v1/improvements/proposals/:proposalId", withDatabase(handleGetProposalDetail));
+  router.post("/v1/improvements/proposals/:proposalId/plan", withDatabase(handlePlanProposal));
+  router.post("/v1/improvements/proposals/:proposalId/generate", withDatabase(handleGenerateCodeChange));
+  router.post("/v1/improvements/proposals/:proposalId/submit-pr", withDatabase(handleSubmitProposalPr));
+  router.post("/v1/improvements/proposals/:proposalId/verify", withDatabase(handleVerifyProposal));
+  router.post("/v1/improvements/proposals/:proposalId/decision", withDatabase(handleProposalDecision));
+  router.get("/v1/improvements/missions", withDatabase(handleListMissions));
+  router.post("/v1/improvements/missions", withDatabase(handleCreateMission));
+  router.post("/v1/improvements/missions/:missionId/pause", withDatabase(handlePauseMission));
+  router.post("/v1/improvements/missions/:missionId/resume", withDatabase(handleResumeMission));
+  router.post("/v1/improvements/missions/:missionId/step", withDatabase(handleStepMission));
+  router.get("/v1/improvements/metrics", withDatabase(handleGetMetrics));
+  router.get("/v1/improvements/learning", withDatabase(handleSearchLearning));
+  router.get("/v1/improvements/audit", withDatabase(handleGetAuditTrail));
+  router.post("/v1/improvements/github/check", withDatabase(handleGitHubCheck));
+
   return router;
 }
 
@@ -183,5 +229,26 @@ export async function handleWorkerRequest(
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     return handleWorkerRequest(request, env);
+  },
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    if (!env.DB || typeof env.DB.prepare !== "function") return;
+    try {
+      const ownerRow = await env.DB
+        .prepare("SELECT id FROM aci_owners LIMIT 1")
+        .first<{ id: string }>();
+      if (!ownerRow?.id) return;
+      const missions = await listMissions(env.DB, ownerRow.id);
+      const active = missions.find((m) => m.status === "active");
+      if (active) {
+        await runMissionSchedulerStep(env, ownerRow.id, active.id, {
+          leaseOwner: "cloudflare-cron",
+        });
+      }
+    } catch (err) {
+      console.error(
+        "Scheduled self-improvement tick failed:",
+        err instanceof Error ? err.message : "unknown"
+      );
+    }
   },
 };

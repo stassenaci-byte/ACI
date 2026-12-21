@@ -155,6 +155,20 @@ class AciViewModel(
         }
     )
 
+    private val selfImprovementController = SelfImprovementController(
+        container = container,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        taskTracker = taskTracker,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
     val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
     val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
@@ -165,6 +179,7 @@ class AciViewModel(
     val remoteFilesState: StateFlow<RemoteFilesUiState> = storageController.remoteFilesState
     val storageManagerState: StateFlow<AutonomousStorageUiState> = storageController.storageManagerState
     val saveReplyAsCreationTitle: StateFlow<String?> = storageController.saveReplyAsCreationTitle
+    val selfImprovementState: StateFlow<SelfImprovementUiState> = selfImprovementController.state
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
@@ -179,6 +194,7 @@ class AciViewModel(
                     _ownerAuthState.value = OwnerAuthState.SignedOut
                     connector.resetOnUrlClearedOrSignOut()
                     storageController.resetOnUrlClearedOrSignOut()
+                    selfImprovementController.resetOnUrlClearedOrSignOut()
                     _uiNotice.value = notice
                 }
             }
@@ -533,6 +549,7 @@ class AciViewModel(
                 _ownerAuthState.value = OwnerAuthState.SignedOut
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
+                selfImprovementController.resetOnUrlClearedOrSignOut()
                 _activeConversationId.value = null
             }
             result.onSuccess {
@@ -802,6 +819,7 @@ class AciViewModel(
                 _memoryState.value = MemoryTelemetryState()
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
+                selfImprovementController.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
             } else if (runProbeAfterSave) {
                 probeBackendHealth(overrideUrl = trimmed)
@@ -1011,6 +1029,32 @@ class AciViewModel(
     fun runStorageMaintenance() = storageController.runStorageMaintenance()
 
     fun refreshStorageAudit() = storageController.refreshStorageAudit()
+
+    fun refreshSelfImprovements() = selfImprovementController.refreshAll()
+
+    fun runSelfImprovementAnalysis(useAi: Boolean = false) = selfImprovementController.runAnalysis(useAi)
+
+    fun loadImprovementProposalDetail(proposalId: String) = selfImprovementController.loadProposalDetail(proposalId)
+
+    fun dismissImprovementProposalDetail() = selfImprovementController.dismissProposalDetail()
+
+    fun planImprovementProposal(proposalId: String) = selfImprovementController.planProposal(proposalId)
+
+    fun decideImprovementProposal(proposalId: String, decision: String, note: String? = null) =
+        selfImprovementController.decideProposal(proposalId, decision, note)
+
+    fun createImprovementMission(title: String, objective: String) =
+        selfImprovementController.createMission(title, objective)
+
+    fun pauseImprovementMission(missionId: String) = selfImprovementController.pauseMission(missionId)
+
+    fun resumeImprovementMission(missionId: String) = selfImprovementController.resumeMission(missionId)
+
+    fun stepImprovementMission(missionId: String) = selfImprovementController.stepMission(missionId)
+
+    fun updateImprovementLearningQuery(query: String) = selfImprovementController.updateLearningQuery(query)
+
+    fun searchImprovementLearning() = selfImprovementController.searchLearning()
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

@@ -716,4 +716,70 @@ interface AciBackendApi {
 
     @GET("v1/storage/audit")
     suspend fun getStorageAudit(): Response<StorageAuditResponse>
+
+    @GET("v1/improvements/status")
+    suspend fun getImprovementStatus(): Response<ImprovementStatusResponse>
+
+    @POST("v1/improvements/analyze")
+    suspend fun analyzeImprovements(
+        @Body request: ImprovementAnalyzeRequest
+    ): Response<ImprovementAnalyzeResponse>
+
+    @GET("v1/improvements/capabilities")
+    suspend fun listImprovementCapabilities(): Response<ImprovementCapabilitiesResponse>
+
+    @GET("v1/improvements/proposals")
+    suspend fun listImprovementProposals(
+        @Query("status") status: String? = null,
+        @Query("limit") limit: Int = 50
+    ): Response<ImprovementProposalsResponse>
+
+    @GET("v1/improvements/proposals/{proposalId}")
+    suspend fun getImprovementProposalDetail(
+        @Path("proposalId") proposalId: String
+    ): Response<ImprovementProposalDetailResponse>
+
+    @POST("v1/improvements/proposals/{proposalId}/plan")
+    suspend fun planImprovementProposal(
+        @Path("proposalId") proposalId: String
+    ): Response<ImprovementPlanResponse>
+
+    @POST("v1/improvements/proposals/{proposalId}/decision")
+    suspend fun submitImprovementDecision(
+        @Path("proposalId") proposalId: String,
+        @Body request: ImprovementDecisionRequest
+    ): Response<ImprovementDecisionResponse>
+
+    @GET("v1/improvements/missions")
+    suspend fun listImprovementMissions(): Response<ImprovementMissionsResponse>
+
+    @POST("v1/improvements/missions")
+    suspend fun createImprovementMission(
+        @Body request: ImprovementCreateMissionRequest
+    ): Response<ImprovementMissionMutationResponse>
+
+    @POST("v1/improvements/missions/{missionId}/pause")
+    suspend fun pauseImprovementMission(
+        @Path("missionId") missionId: String
+    ): Response<ImprovementMissionMutationResponse>
+
+    @POST("v1/improvements/missions/{missionId}/resume")
+    suspend fun resumeImprovementMission(
+        @Path("missionId") missionId: String
+    ): Response<ImprovementMissionMutationResponse>
+
+    @POST("v1/improvements/missions/{missionId}/step")
+    suspend fun stepImprovementMission(
+        @Path("missionId") missionId: String
+    ): Response<ImprovementStepMissionResponse>
+
+    @GET("v1/improvements/learning")
+    suspend fun searchImprovementLearning(
+        @Query("q") query: String = ""
+    ): Response<ImprovementLearningResponse>
+
+    @GET("v1/improvements/audit")
+    suspend fun getImprovementAudit(
+        @Query("limit") limit: Int = 60
+    ): Response<ImprovementAuditResponse>
 }

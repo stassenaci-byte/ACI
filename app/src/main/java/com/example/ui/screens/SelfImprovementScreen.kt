@@ -1,0 +1,803 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.model.BackendConnectionState
+import com.example.core.model.ImprovementMissionItem
+import com.example.core.model.ImprovementProposalDetail
+import com.example.core.model.ImprovementProposalItem
+import com.example.ui.SelfImprovementUiState
+import com.example.ui.components.AciCard
+import com.example.ui.components.HonestStateCard
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.AciBlueBright
+import com.example.ui.theme.AciBlueContainer
+import com.example.ui.theme.CharcoalHairlineSubtle
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusErrorContainer
+import com.example.ui.theme.StatusIdle
+import com.example.ui.theme.StatusIdleContainer
+import com.example.ui.theme.StatusVerified
+import com.example.ui.theme.StatusVerifiedContainer
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningContainer
+import kotlin.math.roundToInt
+
+private enum class ImprovementTab(val label: String, val tag: String) {
+    Proposals("Proposals", "si_tab_proposals"),
+    Missions("Missions", "si_tab_missions"),
+    Capabilities("Capabilities", "si_tab_capabilities"),
+    Learning("Learning", "si_tab_learning"),
+    Audit("Audit", "si_tab_audit")
+}
+
+@Composable
+fun SelfImprovementScreen(
+    connectionState: BackendConnectionState,
+    state: SelfImprovementUiState,
+    onRefresh: () -> Unit,
+    onRunAnalysis: (Boolean) -> Unit,
+    onOpenProposal: (String) -> Unit,
+    onDismissProposal: () -> Unit,
+    onPlanProposal: (String) -> Unit,
+    onDecideProposal: (String, String, String?) -> Unit,
+    onCreateMission: (String, String) -> Unit,
+    onPauseMission: (String) -> Unit,
+    onResumeMission: (String) -> Unit,
+    onStepMission: (String) -> Unit,
+    onLearningQueryChange: (String) -> Unit,
+    onSearchLearning: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var activeTab by remember { mutableStateOf(ImprovementTab.Proposals) }
+    var showCreateMission by remember { mutableStateOf(false) }
+
+    val status = state.status
+    val metrics = status?.metrics
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize()
+                .testTag("si_list")
+        ) {
+            item(key = "si_header") {
+                AciCard(elevated = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Self-Improvement Engine",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Owner-controlled discovery, isolated PRs, bounded repairs, and honest verification.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (state.isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = AciBlueBright
+                            )
+                        } else {
+                            IconButton(
+                                onClick = onRefresh,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("si_refresh_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = stringResource(R.string.cd_refresh_status),
+                                    tint = AciBlueBright
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatusPill(
+                            label = if (status?.githubConfigured == true) "GITHUB READY" else "GITHUB UNCONFIGURED",
+                            dotColor = if (status?.githubConfigured == true) StatusVerified else StatusWarning,
+                            containerColor = if (status?.githubConfigured == true) StatusVerifiedContainer else StatusWarningContainer,
+                            contentColor = if (status?.githubConfigured == true) StatusVerified else StatusWarning
+                        )
+                        StatusPill(
+                            label = if (status?.aiConfigured == true) "AI CONFIGURED" else "AI UNCONFIGURED",
+                            dotColor = if (status?.aiConfigured == true) AciBlueBright else StatusIdle,
+                            containerColor = if (status?.aiConfigured == true) AciBlueContainer else StatusIdleContainer,
+                            contentColor = if (status?.aiConfigured == true) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StatusPill(
+                            label = if (state.auditChainValid) "AUDIT INTACT" else "AUDIT BROKEN",
+                            dotColor = if (state.auditChainValid) StatusVerified else StatusError,
+                            containerColor = if (state.auditChainValid) StatusVerifiedContainer else StatusErrorContainer,
+                            contentColor = if (state.auditChainValid) StatusVerified else StatusError
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onRunAnalysis(false) },
+                            enabled = !state.isAnalyzing,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("si_analyze_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoFixHigh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(if (state.isAnalyzing) "Scanning..." else "Run Scan")
+                        }
+                        if (activeTab == ImprovementTab.Missions) {
+                            OutlinedButton(
+                                onClick = { showCreateMission = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("si_new_mission_button")
+                            ) {
+                                Text("New Mission")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (metrics != null) {
+                item(key = "si_metrics") {
+                    AciCard {
+                        Text(
+                            text = "Honest Coverage & Health",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CoverageBarRow(
+                            label = "Implemented",
+                            pct = metrics.implementationCoveragePct,
+                            color = AciBlueBright
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        CoverageBarRow(
+                            label = "Verified Operational",
+                            pct = metrics.verifiedOperationalPct,
+                            color = StatusVerified
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Backlog: ${metrics.backlogCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Test Pass: ${metrics.testSuccessRate.roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Fixed: ${metrics.defectsFixed}/${metrics.defectsDetected}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.errorMessage != null) {
+                item(key = "si_error") {
+                    HonestStateCard(
+                        icon = Icons.Outlined.ErrorOutline,
+                        title = "Self-Improvement Engine Notice",
+                        body = state.errorMessage,
+                        badgeLabel = if (connectionState is BackendConnectionState.Connected) "CHECK STATUS" else "OFFLINE",
+                        actionLabel = if (connectionState is BackendConnectionState.Connected) "Retry" else "Open Settings",
+                        onActionClick = if (connectionState is BackendConnectionState.Connected) onRefresh else onNavigateToSettings,
+                        actionTestTag = "si_error_action",
+                        isError = true
+                    )
+                }
+            }
+
+            item(key = "si_tabs") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ImprovementTab.entries.forEach { tab ->
+                        FilterChip(
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab },
+                            label = { Text(tab.label) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag(tab.tag)
+                        )
+                    }
+                }
+            }
+
+            when (activeTab) {
+                ImprovementTab.Proposals -> {
+                    if (state.proposals.isEmpty()) {
+                        item(key = "si_proposals_empty") {
+                            AciCard {
+                                Text(
+                                    text = "No proposals yet. Tap Run Scan or sync with the backend to inspect discoveries.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(state.proposals, key = { it.id }) { proposal ->
+                            ProposalCard(proposal = proposal, onClick = { onOpenProposal(proposal.id) })
+                        }
+                    }
+                }
+
+                ImprovementTab.Missions -> {
+                    if (state.missions.isEmpty()) {
+                        item(key = "si_missions_empty") {
+                            AciCard {
+                                Text(
+                                    text = "No missions scheduled. Create a mission to manage bounded autonomous work.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(state.missions, key = { it.id }) { mission ->
+                            MissionCard(
+                                mission = mission,
+                                onPause = { onPauseMission(mission.id) },
+                                onResume = { onResumeMission(mission.id) },
+                                onStep = { onStepMission(mission.id) }
+                            )
+                        }
+                    }
+                }
+
+                ImprovementTab.Capabilities -> {
+                    if (state.capabilities.isEmpty()) {
+                        item(key = "si_caps_empty") {
+                            AciCard {
+                                Text(
+                                    text = "Capability inventory has not been scanned yet.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(state.capabilities, key = { it.id }) { cap ->
+                            AciCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = cap.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatusPill(
+                                        label = cap.status.uppercase().replace("_", " "),
+                                        dotColor = capabilityColor(cap.status),
+                                        containerColor = capabilityContainer(cap.status),
+                                        contentColor = capabilityColor(cap.status)
+                                    )
+                                }
+                                if (!cap.notes.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = cap.notes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ImprovementTab.Learning -> {
+                    item(key = "si_learning_search") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = state.learningQuery,
+                                onValueChange = onLearningQueryChange,
+                                label = { Text("Search lessons & root causes") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("si_learning_search_input")
+                            )
+                            IconButton(
+                                onClick = onSearchLearning,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("si_learning_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = "Search learning memory",
+                                    tint = AciBlueBright
+                                )
+                            }
+                        }
+                    }
+                    if (state.learningRecords.isEmpty()) {
+                        item(key = "si_learning_empty") {
+                            AciCard {
+                                Text(
+                                    text = "No learning records match this query yet.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(state.learningRecords, key = { it.id }) { rec ->
+                            AciCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = rec.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatusPill(
+                                        label = rec.recordType.uppercase(),
+                                        dotColor = AciBlueBright,
+                                        containerColor = AciBlueContainer,
+                                        contentColor = AciBlueBright
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = rec.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ImprovementTab.Audit -> {
+                    if (state.auditEvents.isEmpty()) {
+                        item(key = "si_audit_empty") {
+                            AciCard {
+                                Text(
+                                    text = "No audit events recorded yet.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(state.auditEvents, key = { it.id }) { evt ->
+                            AciCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = evt.eventType,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = evt.actor.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AciBlueBright
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = evt.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Hash: ${evt.eventHash.take(14)}...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = StatusIdle
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    state.selectedDetail?.let { detail ->
+        ProposalDetailDialog(
+            detail = detail,
+            onDismiss = onDismissProposal,
+            onPlan = { onPlanProposal(detail.proposal.id) },
+            onApprove = { onDecideProposal(detail.proposal.id, "approved", "Approved from Android owner console") },
+            onReject = { onDecideProposal(detail.proposal.id, "rejected", "Rejected from Android owner console") }
+        )
+    }
+
+    if (showCreateMission) {
+        CreateMissionDialog(
+            onDismiss = { showCreateMission = false },
+            onCreate = { title, objective ->
+                showCreateMission = false
+                onCreateMission(title, objective)
+            }
+        )
+    }
+}
+
+@Composable
+private fun CoverageBarRow(label: String, pct: Double, color: androidx.compose.ui.graphics.Color) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "${pct.roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                color = color
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        LinearProgressIndicator(
+            progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
+            color = color,
+            trackColor = CharcoalHairlineSubtle,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+        )
+    }
+}
+
+@Composable
+private fun ProposalCard(proposal: ImprovementProposalItem, onClick: () -> Unit) {
+    AciCard(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .testTag("si_proposal_card_${proposal.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = proposal.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(
+                label = proposal.status.uppercase().replace("_", " "),
+                dotColor = capabilityColor(proposal.status),
+                containerColor = capabilityContainer(proposal.status),
+                contentColor = capabilityColor(proposal.status)
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = proposal.problemDescription,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Risk: ${proposal.riskLevel.uppercase()} · Priority: ${proposal.priorityScore} · Effort: ${proposal.effortEstimate}",
+            style = MaterialTheme.typography.labelSmall,
+            color = AciBlueBright
+        )
+    }
+}
+
+@Composable
+private fun MissionCard(
+    mission: ImprovementMissionItem,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onStep: () -> Unit
+) {
+    AciCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = mission.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(
+                label = mission.status.uppercase().replace("_", " "),
+                dotColor = if (mission.status == "active") StatusVerified else StatusWarning,
+                containerColor = if (mission.status == "active") StatusVerifiedContainer else StatusWarningContainer,
+                contentColor = if (mission.status == "active") StatusVerified else StatusWarning
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = mission.objective,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (mission.status == "active") {
+                OutlinedButton(
+                    onClick = onPause,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("si_mission_pause_${mission.id}")
+                ) {
+                    Icon(Icons.Outlined.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text("Pause")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onResume,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("si_mission_resume_${mission.id}")
+                ) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text("Resume")
+                }
+            }
+            Button(
+                onClick = onStep,
+                enabled = mission.status == "active",
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("si_mission_step_${mission.id}")
+            ) {
+                Text("Run Step")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProposalDetailDialog(
+    detail: ImprovementProposalDetail,
+    onDismiss: () -> Unit,
+    onPlan: () -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit
+) {
+    val p = detail.proposal
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(p.title) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Problem: ${p.problemDescription}", style = MaterialTheme.typography.bodySmall)
+                Text("Solution: ${p.proposedSolution}", style = MaterialTheme.typography.bodySmall)
+                Text("Risk (${p.riskLevel}): ${p.riskAssessment}", style = MaterialTheme.typography.bodySmall)
+                Text("Verification: ${p.verificationMethod}", style = MaterialTheme.typography.bodySmall)
+                if (detail.codeChanges.isNotEmpty()) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    Text("Code Changes (${detail.codeChanges.size})", style = MaterialTheme.typography.labelLarge)
+                    detail.codeChanges.take(3).forEach { cc ->
+                        Text(
+                            "• ${cc.branchName} [${cc.safetyCheckStatus}]${cc.prNumber?.let { " PR #$it" } ?: ""}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (detail.testRuns.isNotEmpty()) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    Text("Test Runs (${detail.testRuns.size})", style = MaterialTheme.typography.labelLarge)
+                    detail.testRuns.take(3).forEach { tr ->
+                        Text(
+                            "• ${tr.suiteName}: ${tr.status} (${tr.passedCount} pass / ${tr.failedCount} fail)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (detail.repairAttempts.isNotEmpty()) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    Text("Repairs (${detail.repairAttempts.size})", style = MaterialTheme.typography.labelLarge)
+                    detail.repairAttempts.take(3).forEach { ra ->
+                        Text("• #${ra.attemptNumber} [${ra.outcome}]: ${ra.diagnosis}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onApprove,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("si_approve_button")
+            ) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(4.dp))
+                Text("Approve")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onPlan,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("si_plan_button")
+                ) { Text("Plan") }
+                TextButton(
+                    onClick = onReject,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("si_reject_button")
+                ) { Text("Reject", color = StatusError) }
+                TextButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Text("Close")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun CreateMissionDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String, String) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var objective by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Improvement Mission") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Mission Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("si_mission_title_input")
+                )
+                OutlinedTextField(
+                    value = objective,
+                    onValueChange = { objective = it },
+                    label = { Text("Objective") },
+                    modifier = Modifier.fillMaxWidth().testTag("si_mission_objective_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(title, objective) },
+                enabled = title.isNotBlank() && objective.isNotBlank(),
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("si_mission_create_confirm")
+            ) { Text("Create") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+private fun capabilityColor(status: String) = when (status.lowercase()) {
+    "verified_operational", "verified", "approved", "passed" -> StatusVerified
+    "blocked", "failed", "rejected", "critical" -> StatusError
+    "repairing", "awaiting_approval", "testing", "pr_opened" -> StatusWarning
+    "implemented", "tested", "planned", "in_progress" -> AciBlueBright
+    else -> StatusIdle
+}
+
+private fun capabilityContainer(status: String) = when (status.lowercase()) {
+    "verified_operational", "verified", "approved", "passed" -> StatusVerifiedContainer
+    "blocked", "failed", "rejected", "critical" -> StatusErrorContainer
+    "repairing", "awaiting_approval", "testing", "pr_opened" -> StatusWarningContainer
+    "implemented", "tested", "planned", "in_progress" -> AciBlueContainer
+    else -> StatusIdleContainer
+}

@@ -58,6 +58,7 @@ fun KnowledgeScreen(
     sessionTurnCount: Int,
     onRefreshMemory: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToImprovements: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isConnected = connectionState is BackendConnectionState.Connected
@@ -129,6 +130,38 @@ fun KnowledgeScreen(
                         actionTestTag = "memory_error_action",
                         isError = connectionState is BackendConnectionState.Error
                     )
+                }
+            }
+
+            item(key = "self_improvement_entry") {
+                AciCard(elevated = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Self-Improvement Engine",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Inspect discoveries, approve proposals, control missions, and review verified progress.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        androidx.compose.material3.Button(
+                            onClick = onNavigateToImprovements,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_self_improvement_button")
+                        ) {
+                            Text("Open")
+                        }
+                    }
                 }
             }
 

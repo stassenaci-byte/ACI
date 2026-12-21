@@ -65,6 +65,74 @@ export const EXPECTED_MIGRATIONS = [
     "0002_owner_singleton_and_auth_limits.sql",
     "0003_google_connector_foundation.sql",
 ];
+export const EXPECTED_ACI_0004_TABLES = [
+    "improvement_repo_snapshots",
+    "improvement_capabilities",
+    "improvement_missions",
+    "improvement_proposals",
+    "improvement_tasks",
+    "improvement_code_changes",
+    "improvement_test_runs",
+    "improvement_repair_attempts",
+    "improvement_approvals",
+    "improvement_metrics_snapshots",
+    "improvement_learning_records",
+    "improvement_audit_events",
+];
+export const EXPECTED_ACI_0004_INDEXES = [
+    "idx_improvement_proposals_owner_fingerprint",
+    "idx_improvement_repo_snapshots_owner",
+    "idx_improvement_capabilities_owner_status",
+    "idx_improvement_missions_owner_status",
+    "idx_improvement_proposals_owner_status",
+    "idx_improvement_tasks_mission_status",
+    "idx_improvement_tasks_proposal",
+    "idx_improvement_code_changes_proposal",
+    "idx_improvement_test_runs_proposal",
+    "idx_improvement_repair_attempts_proposal",
+    "idx_improvement_approvals_proposal",
+    "idx_improvement_metrics_owner_time",
+    "idx_improvement_learning_owner_type",
+    "idx_improvement_audit_owner_time",
+];
+export const EXPECTED_MIGRATION_0004 = "0004_self_improvement_proposals.sql";
+/**
+ * Verifies optional migration 0004 (autonomous self-improvement engine) tables and indexes.
+ *
+ * @param {SqliteMasterRow[]} rows
+ * @param {MigrationHistoryRow[]} migrationRows
+ */
+export function verifySelfImprovementSchemaRows(rows, migrationRows = []) {
+    const tables = new Set();
+    const indexes = new Set();
+    const migrations = new Set();
+    for (const row of rows) {
+        if (!row || typeof row.name !== "string")
+            continue;
+        if (row.type === "table")
+            tables.add(row.name);
+        else if (row.type === "index")
+            indexes.add(row.name);
+    }
+    for (const row of migrationRows) {
+        if (!row || typeof row.name !== "string")
+            continue;
+        const trimmed = row.name.trim();
+        if (trimmed.length > 0)
+            migrations.add(trimmed);
+    }
+    const missingTables = EXPECTED_ACI_0004_TABLES.filter((t) => !tables.has(t));
+    const missingIndexes = EXPECTED_ACI_0004_INDEXES.filter((idx) => !indexes.has(idx));
+    const migrationApplied = migrations.has(EXPECTED_MIGRATION_0004);
+    return {
+        passed: missingTables.length === 0 && missingIndexes.length === 0 && migrationApplied,
+        presentTables: EXPECTED_ACI_0004_TABLES.filter((t) => tables.has(t)),
+        missingTables,
+        presentIndexes: EXPECTED_ACI_0004_INDEXES.filter((idx) => indexes.has(idx)),
+        missingIndexes,
+        migrationApplied,
+    };
+}
 /**
  * @typedef {{ type?: string; name?: string; tbl_name?: string }} SqliteMasterRow
  * @typedef {{ name?: string; id?: number; applied_at?: string }} MigrationHistoryRow

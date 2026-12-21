@@ -1,0 +1,258 @@
+package com.example.ui
+
+import com.example.core.data.TaskTracker
+import com.example.core.di.AciDependencies
+import com.example.core.model.AciSettings
+import com.example.core.model.ImprovementAuditItem
+import com.example.core.model.ImprovementCapabilityItem
+import com.example.core.model.ImprovementLearningItem
+import com.example.core.model.ImprovementMissionItem
+import com.example.core.model.ImprovementProposalDetail
+import com.example.core.model.ImprovementProposalItem
+import com.example.core.model.ImprovementReadinessStatus
+import com.example.core.network.BackendApiException
+import com.example.core.network.createImprovementMission
+import com.example.core.network.decideImprovementProposal
+import com.example.core.network.fetchImprovementAudit
+import com.example.core.network.fetchImprovementCapabilities
+import com.example.core.network.fetchImprovementMissions
+import com.example.core.network.fetchImprovementProposalDetail
+import com.example.core.network.fetchImprovementProposals
+import com.example.core.network.fetchImprovementStatus
+import com.example.core.network.pauseImprovementMission
+import com.example.core.network.planImprovementProposal
+import com.example.core.network.resumeImprovementMission
+import com.example.core.network.runImprovementAnalysis
+import com.example.core.network.searchImprovementLearning
+import com.example.core.network.stepImprovementMission
+import com.example.core.security.OwnerSessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class SelfImprovementUiState(
+    val status: ImprovementReadinessStatus? = null,
+    val proposals: List<ImprovementProposalItem> = emptyList(),
+    val selectedDetail: ImprovementProposalDetail? = null,
+    val missions: List<ImprovementMissionItem> = emptyList(),
+    val capabilities: List<ImprovementCapabilityItem> = emptyList(),
+    val learningRecords: List<ImprovementLearningItem> = emptyList(),
+    val learningQuery: String = "",
+    val auditEvents: List<ImprovementAuditItem> = emptyList(),
+    val auditChainValid: Boolean = true,
+    val isLoading: Boolean = false,
+    val isAnalyzing: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class SelfImprovementController(
+    private val container: AciDependencies,
+    private val scope: CoroutineScope,
+    private val sessionStore: OwnerSessionStore,
+    private val taskTracker: TaskTracker,
+    private val effectiveSettings: suspend () -> AciSettings,
+    private val onNotice: (String) -> Unit,
+    private val onRequireSignedOutState: () -> Unit
+) {
+    private val gateway = container.backendGateway
+
+    private val _state = MutableStateFlow(SelfImprovementUiState())
+    val state: StateFlow<SelfImprovementUiState> = _state.asStateFlow()
+
+    fun resetOnUrlClearedOrSignOut() {
+        _state.value = SelfImprovementUiState()
+    }
+
+    private suspend fun requireConfiguredAndSignedIn(actionLabel: String): AciSettings? {
+        val current = effectiveSettings()
+        if (current.workerBaseUrl.isBlank()) {
+            onNotice("Configure your Cloudflare Worker HTTPS URL in Settings first.")
+            return null
+        }
+        if (sessionStore.hydrateCacheIfNeeded() == null) {
+            onRequireSignedOutState()
+            onNotice("Owner sign-in required before $actionLabel.")
+            return null
+        }
+        return current
+    }
+
+    fun refreshAll() {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("loading self-improvement status") ?: return@launch
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            val taskId = taskTracker.startTask("Syncing self-improvement", "GET /v1/improvements/status")
+
+            val statusRes = gateway.fetchImprovementStatus(s.workerBaseUrl, s.timeoutSeconds)
+            val proposalsRes = gateway.fetchImprovementProposals(s.workerBaseUrl, s.timeoutSeconds)
+            val missionsRes = gateway.fetchImprovementMissions(s.workerBaseUrl, s.timeoutSeconds)
+            val capsRes = gateway.fetchImprovementCapabilities(s.workerBaseUrl, s.timeoutSeconds)
+            val learningRes = gateway.searchImprovementLearning(s.workerBaseUrl, s.timeoutSeconds, _state.value.learningQuery)
+            val auditRes = gateway.fetchImprovementAudit(s.workerBaseUrl, s.timeoutSeconds)
+
+            val firstError = listOf(statusRes, proposalsRes, missionsRes, capsRes, learningRes, auditRes)
+                .firstNotNullOfOrNull { it.exceptionOrNull() }
+
+            if (firstError != null && statusRes.isFailure) {
+                val msg = (firstError as? BackendApiException)?.message
+                    ?: firstError.localizedMessage
+                    ?: "Self-improvement backend unavailable."
+                taskTracker.failTask(taskId, msg)
+                _state.update { it.copy(isLoading = false, errorMessage = msg) }
+                return@launch
+            }
+
+            taskTracker.completeTask(taskId, "Self-improvement telemetry synced")
+            _state.update { prev ->
+                prev.copy(
+                    status = statusRes.getOrNull() ?: prev.status,
+                    proposals = proposalsRes.getOrNull() ?: prev.proposals,
+                    missions = missionsRes.getOrNull() ?: prev.missions,
+                    capabilities = capsRes.getOrNull() ?: prev.capabilities,
+                    learningRecords = learningRes.getOrNull() ?: prev.learningRecords,
+                    auditChainValid = auditRes.getOrNull()?.first ?: prev.auditChainValid,
+                    auditEvents = auditRes.getOrNull()?.second ?: prev.auditEvents,
+                    isLoading = false,
+                    errorMessage = firstError?.let { (it as? BackendApiException)?.message ?: it.localizedMessage }
+                )
+            }
+        }
+    }
+
+    fun runAnalysis(useAi: Boolean = false) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("running repository analysis") ?: return@launch
+            _state.update { it.copy(isAnalyzing = true, errorMessage = null) }
+            gateway.runImprovementAnalysis(s.workerBaseUrl, s.timeoutSeconds, useAi = useAi)
+                .onSuccess { res ->
+                    onNotice("Analyzed ${res.fileCount} files: ${res.proposalsCreated} new, ${res.proposalsDeduplicated} deduplicated.")
+                    _state.update { it.copy(isAnalyzing = false) }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "Analysis failed."
+                    _state.update { it.copy(isAnalyzing = false, errorMessage = msg) }
+                    onNotice(msg)
+                }
+        }
+    }
+
+    fun loadProposalDetail(proposalId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("inspecting proposal details") ?: return@launch
+            gateway.fetchImprovementProposalDetail(s.workerBaseUrl, s.timeoutSeconds, proposalId)
+                .onSuccess { detail -> _state.update { it.copy(selectedDetail = detail) } }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Could not load proposal.")
+                }
+        }
+    }
+
+    fun dismissProposalDetail() {
+        _state.update { it.copy(selectedDetail = null) }
+    }
+
+    fun planProposal(proposalId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("planning proposal") ?: return@launch
+            gateway.planImprovementProposal(s.workerBaseUrl, s.timeoutSeconds, proposalId)
+                .onSuccess {
+                    onNotice("Implementation plan generated.")
+                    loadProposalDetail(proposalId)
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Planning failed.")
+                }
+        }
+    }
+
+    fun decideProposal(proposalId: String, decision: String, note: String? = null) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("recording owner decision") ?: return@launch
+            gateway.decideImprovementProposal(s.workerBaseUrl, s.timeoutSeconds, proposalId, decision, note)
+                .onSuccess {
+                    onNotice("Decision recorded: $decision")
+                    loadProposalDetail(proposalId)
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Decision failed.")
+                }
+        }
+    }
+
+    fun createMission(title: String, objective: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("creating mission") ?: return@launch
+            gateway.createImprovementMission(s.workerBaseUrl, s.timeoutSeconds, title.trim(), objective.trim())
+                .onSuccess {
+                    onNotice("Mission created.")
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Mission creation failed.")
+                }
+        }
+    }
+
+    fun pauseMission(missionId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("pausing mission") ?: return@launch
+            gateway.pauseImprovementMission(s.workerBaseUrl, s.timeoutSeconds, missionId)
+                .onSuccess {
+                    onNotice("Mission paused.")
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Pause failed.")
+                }
+        }
+    }
+
+    fun resumeMission(missionId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("resuming mission") ?: return@launch
+            gateway.resumeImprovementMission(s.workerBaseUrl, s.timeoutSeconds, missionId)
+                .onSuccess {
+                    onNotice("Mission resumed.")
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Resume failed.")
+                }
+        }
+    }
+
+    fun stepMission(missionId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("running mission step") ?: return@launch
+            gateway.stepImprovementMission(s.workerBaseUrl, s.timeoutSeconds, missionId)
+                .onSuccess { res ->
+                    onNotice(res.message.ifBlank { "Mission step: ${res.status}" })
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Step failed.")
+                }
+        }
+    }
+
+    fun updateLearningQuery(query: String) {
+        _state.update { it.copy(learningQuery = query) }
+    }
+
+    fun searchLearning() {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("searching learning memory") ?: return@launch
+            gateway.searchImprovementLearning(s.workerBaseUrl, s.timeoutSeconds, _state.value.learningQuery)
+                .onSuccess { records -> _state.update { it.copy(learningRecords = records) } }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Search failed.")
+                }
+        }
+    }
+}
