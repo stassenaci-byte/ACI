@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.content.Intent
 import android.net.Uri
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -140,6 +141,7 @@ fun AciAppShell(viewModel: AciViewModel) {
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val refreshDriveAfterOAuthReturn = remember { AtomicBoolean(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val deviceNetworkStatus by viewModel.deviceNetworkStatus.collectAsStateWithLifecycle()
@@ -170,8 +172,12 @@ fun AciAppShell(viewModel: AciViewModel) {
 
     DisposableEffect(lifecycleOwner, settings.workerBaseUrl) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && settings.workerBaseUrl.isNotBlank()) {
-                // Google OAuth returns through the browser; refresh connection state on return.
+            if (
+                event == Lifecycle.Event.ON_RESUME &&
+                settings.workerBaseUrl.isNotBlank() &&
+                refreshDriveAfterOAuthReturn.compareAndSet(true, false)
+            ) {
+                // Refresh once after the external Google consent flow returns to ACI.
                 viewModel.refreshDriveSlots()
             }
         }
@@ -190,9 +196,11 @@ fun AciAppShell(viewModel: AciViewModel) {
     LaunchedEffect(pendingOAuthUrl) {
         val url = pendingOAuthUrl
         if (url != null) {
+            refreshDriveAfterOAuthReturn.set(true)
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }.onFailure {
+                refreshDriveAfterOAuthReturn.set(false)
                 snackbarHostState.showSnackbar("No browser available to open OAuth URL.")
             }
             viewModel.consumePendingOAuthUrl()
