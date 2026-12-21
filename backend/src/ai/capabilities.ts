@@ -53,8 +53,8 @@ export const ACI_CAPABILITIES: readonly CapabilityDescriptor[] = [
   },
   {
     id: "chat_history",
-    name: "Conversation history",
-    description: "D1-backed conversation and turn persistence with history retrieval.",
+    name: "Conversation history and search",
+    description: "D1-backed conversation persistence, reopenable turns and owner-scoped substring search.",
     status: "implemented",
     executionModes: ["d1"],
     storageIndependent: true,
@@ -126,9 +126,9 @@ export const ACI_CAPABILITIES: readonly CapabilityDescriptor[] = [
   {
     id: "signal_analysis",
     name: "Frequency and vibration analysis",
-    description: "FFT, filtering, spectrograms, signal visualization and repeatable numerical analysis.",
-    status: "planned",
-    executionModes: ["dsp", "fft", "spectrogram"],
+    description: "Hann-windowed radix-2 FFT, frequency peaks, RMS, crest factor and bounded spectrum output.",
+    status: "implemented",
+    executionModes: ["dsp", "fft", "spectrum"],
     storageIndependent: true,
     requiresExternalCompute: false,
   },
