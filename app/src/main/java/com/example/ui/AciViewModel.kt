@@ -191,6 +191,7 @@ class AciViewModel(
             gateway.sessionInvalidatedEvents.collect { notice ->
                 if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
                     authGeneration.incrementAndGet()
+                    resetOwnerScopedMemory()
                     _ownerAuthState.value = OwnerAuthState.SignedOut
                     connector.resetOnUrlClearedOrSignOut()
                     storageController.resetOnUrlClearedOrSignOut()
@@ -534,6 +535,7 @@ class AciViewModel(
 
     fun logoutOwner() {
         val opGeneration = authGeneration.incrementAndGet()
+        resetOwnerScopedMemory()
         viewModelScope.launch {
             val currentSettings = effectiveSettings()
             val taskId = taskTracker.startTask(
@@ -810,12 +812,25 @@ class AciViewModel(
     fun saveWorkerUrl(rawUrl: String, runProbeAfterSave: Boolean = true) {
         viewModelScope.launch {
             val trimmed = rawUrl.trim()
+            val previousUrl = settingsRepo.settingsFlow.first().workerBaseUrl.trim()
+            if (trimmed != previousUrl) {
+                // A bearer session belongs to the Worker it was issued by. Never carry it
+                // to a different endpoint, where it could be disclosed to an unrelated host.
+                authGeneration.incrementAndGet()
+                resetOwnerScopedMemory()
+                sessionStore.clearSession()
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+                _activeConversationId.value = null
+                _conversationTurns.value = emptyList()
+                connector.resetOnUrlClearedOrSignOut()
+                storageController.resetOnUrlClearedOrSignOut()
+            }
             settingsRepo.updateWorkerBaseUrl(trimmed)
             if (trimmed.isEmpty()) {
                 _connectionState.value = BackendConnectionState.NotConfigured
                 _creationsState.value = CreationsUiState.NotConfigured
                 _memoryState.value = MemoryTelemetryState()
-                _memoryWorkspaceState.value = MemoryWorkspaceState()
+                resetOwnerScopedMemory()
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
@@ -910,6 +925,16 @@ class AciViewModel(
                 _creationsState.value = CreationsUiState.Error(msg)
             }
         }
+    }
+
+    /**
+     * Invalidates in-flight memory reads and removes owner-scoped records from the UI.
+     * Called whenever the owner session or its backend boundary changes.
+     */
+    private fun resetOwnerScopedMemory() {
+        memoryLoadGeneration.incrementAndGet()
+        _memoryState.value = MemoryTelemetryState()
+        _memoryWorkspaceState.value = MemoryWorkspaceState()
     }
 
     fun refreshMemorySummary() {
