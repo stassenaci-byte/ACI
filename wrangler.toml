@@ -1,6 +1,6 @@
 # Root Wrangler configuration (D1-only default for Root directory "/" or "backend").
-# D1 (`aci-core-db`) is mandatory structured storage; Google Drive is the primary file archive.
-# Optional future R2 bindings are preserved in `backend/wrangler.storage.toml` and commented below.
+# Production uses aci-core-db. Branch Previews are explicitly isolated on aci-test-db.
+# Google Drive remains the primary file archive; optional R2 bindings stay disabled until provisioned.
 name = "aci"
 main = "backend/src/index.ts"
 compatibility_date = "2025-05-01"
@@ -16,15 +16,18 @@ binding = "DB"
 database_name = "aci-core-db"
 database_id = "7a4cdb16-fc7b-42cf-b7a9-f904aaf4a34c"
 migrations_dir = "backend/migrations"
-#
-# [[r2_buckets]]
-# binding = "ORIGINAL_FILES"
-# bucket_name = "aci-original-files"
-#
-# [[r2_buckets]]
-# binding = "DERIVED_FILES"
-# bucket_name = "aci-derived-files"
-#
-# [[r2_buckets]]
-# binding = "CREATIONS_BUCKET"
-# bucket_name = "aci-creations"
+
+# Cloudflare Worker Previews never inherit production bindings or variables.
+# Keep every branch Preview on the isolated test database and test OAuth callback.
+[previews.vars]
+ACI_VERSION = "0.1.0-preview"
+ACI_ENVIRONMENT = "test"
+GOOGLE_OAUTH_REDIRECT_URI = "https://aci-test.stassenaci.workers.dev/v1/drive/oauth/callback"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_ALLOWED_MODELS = "gemini-3.5-flash-lite"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "aci-test-db"
+database_id = "4a51965d-eae0-4413-b360-a07f778849f9"
+migrations_dir = "backend/migrations"
