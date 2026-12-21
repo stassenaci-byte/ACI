@@ -156,6 +156,7 @@ enum class MemoryLayer(
 enum class DriveSlotStatus {
     Unlinked,
     WorkerBrokerRequired,
+    OAuthPending,
     Linked,
     TokenExpired,
     Error
