@@ -76,6 +76,7 @@ fun StorageScreen(
     connectionState: BackendConnectionState,
     onInitiateSlotLink: (Int) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onRefreshDriveSlots: () -> Unit = {},
     modifier: Modifier = Modifier,
     onInitiateSlotLinkWithMode: (Int, DriveAccessMode) -> Unit = { idx, _ -> onInitiateSlotLink(idx) },
     onDisconnectSlot: (Int) -> Unit = {},
@@ -143,12 +144,19 @@ fun StorageScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StatusPill(
                             label = "$linkedCount / 5 LINKED",
                             dotColor = if (linkedCount > 0) StatusVerified else StatusIdle,
                             containerColor = if (linkedCount > 0) StatusVerifiedContainer else StatusIdleContainer,
                             contentColor = if (linkedCount > 0) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        TextButton(onClick = onRefreshDriveSlots, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Refresh connections")
+                        }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -219,8 +227,10 @@ fun StorageScreen(
                     slot = slot,
                     isActiveBrowser = browserState.activeSlotIndex == slot.slotIndex,
                     onLinkClick = {
-                        if (connectionState is BackendConnectionState.NotConfigured) {
-                            onInitiateSlotLink(slot.slotIndex)
+                        if (connectionState !is BackendConnectionState.Connected) {
+                            // OAuth cannot succeed until the Worker endpoint has passed
+                            // its health check. Avoid a doomed request while it is
+                            // unconfigured, saved-but-unverified, checking, or offline.
                             brokerDialogSlot = slot.slotIndex
                         } else {
                             scopePickerSlot = slot.slotIndex
@@ -242,11 +252,22 @@ fun StorageScreen(
             titleContentColor = MaterialTheme.colorScheme.onBackground,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = {
-                Text("Google Drive OAuth Broker Required")
+                Text("Connect ACI Worker First")
             },
             text = {
+                val readinessMessage = when (val state = connectionState) {
+                    BackendConnectionState.NotConfigured ->
+                        "Add your Cloudflare Worker HTTPS URL in Settings."
+                    is BackendConnectionState.SavedUnverified ->
+                        "Your Worker URL is saved but has not been verified. Open Settings and run Test Connection."
+                    is BackendConnectionState.Checking ->
+                        "ACI is still checking the Worker connection. Wait for the check to finish before linking Drive."
+                    is BackendConnectionState.Error ->
+                        "The Worker connection check failed: ${state.detail} Open Settings, correct the connection, and test it again."
+                    is BackendConnectionState.Connected -> ""
+                }
                 Text(
-                    "To keep OAuth client secrets and Drive refresh tokens off this device, linking Slot 0${brokerDialogSlot} calls POST /v1/drive/slots/${brokerDialogSlot}/oauth/start on your Cloudflare Worker.\n\nConfigure your Worker HTTPS URL in Settings first."
+                    "Drive linking is ready after the Worker is healthy. ${readinessMessage}\n\nOAuth client secrets and Drive refresh tokens stay on your Cloudflare Worker, not this device."
                 )
             },
             confirmButton = {
@@ -276,20 +297,18 @@ fun StorageScreen(
             title = { Text("Authorize Drive Slot 0$targetSlot") },
             text = {
                 Text(
-                    "Choose OAuth permission level for Slot 0$targetSlot:\n\n" +
-                        "• Read-Only: Browse, search, download, sync, and ground Gemini chats safely.\n" +
-                        "• Read & Write: Also allows creating folders, uploading files, renaming, and confirmed deletion."
+                    "Start with the safer read-only permission for Slot 0$targetSlot. It supports browsing, search, downloads, sync, and using files in ACI. You can authorize write access later if you need uploads or file changes."
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         scopePickerSlot = null
-                        onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadWrite)
+                        onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadOnly)
                     },
-                    modifier = Modifier.testTag("dialog_oauth_readwrite")
+                    modifier = Modifier.testTag("dialog_oauth_readonly")
                 ) {
-                    Text("Read & Write", color = AciBlueBright)
+                    Text("Read-Only · Recommended", color = StatusVerified)
                 }
             },
             dismissButton = {
@@ -300,11 +319,11 @@ fun StorageScreen(
                     TextButton(
                         onClick = {
                             scopePickerSlot = null
-                            onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadOnly)
+                            onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadWrite)
                         },
-                        modifier = Modifier.testTag("dialog_oauth_readonly")
+                        modifier = Modifier.testTag("dialog_oauth_readwrite")
                     ) {
-                        Text("Read-Only", color = StatusVerified)
+                        Text("Read & Write", color = AciBlueBright)
                     }
                 }
             }
@@ -338,6 +357,12 @@ private fun DriveSlotCard(
         )
         DriveSlotStatus.WorkerBrokerRequired -> DriveSlotBadgeStyle(
             "BROKER REQ",
+            StatusWarning,
+            StatusWarningContainer,
+            StatusWarning
+        )
+        DriveSlotStatus.OAuthPending -> DriveSlotBadgeStyle(
+            "AUTHORIZING",
             StatusWarning,
             StatusWarningContainer,
             StatusWarning
@@ -442,6 +467,7 @@ private fun DriveSlotCard(
                     when (slot.status) {
                         DriveSlotStatus.Linked -> "Scope"
                         DriveSlotStatus.TokenExpired -> "Reconnect"
+                        DriveSlotStatus.OAuthPending -> "Retry"
                         else -> "Link"
                     }
                 )

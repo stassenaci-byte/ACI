@@ -1,4 +1,4 @@
-import { GeminiProvider } from "../ai/gemini.js";
+import { createInferenceProviderRegistry } from "../ai/registry.js";
 import {
   prepareDriveGroundingContext,
   saveInferenceOutputToDrive,
@@ -16,6 +16,7 @@ import {
   insertChatTurn,
   insertChatTurnSources,
   listChatConversations,
+  searchChatHistory,
   listConversationTurns,
   listSourcesForTurn,
   touchChatConversation,
@@ -117,6 +118,7 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
     configured: inspectSecretStatus(ctx.env).geminiConfigured,
     default_model: getConfiguredGeminiModel(ctx.env),
     allowed_models: getAllowedGeminiModels(ctx.env),
+    models: createInferenceProviderRegistry(ctx.env).listModels(),
     streaming_supported: true,
     structured_output_supported: true,
   });
@@ -135,6 +137,30 @@ export async function handleListConversations(ctx: RouteContext): Promise<Respon
       created_at: c.created_at,
       updated_at: c.updated_at,
     })),
+  });
+}
+
+
+export async function handleSearchChatHistory(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const url = new URL(ctx.request.url);
+  const query = url.searchParams.get("q")?.trim() ?? "";
+  if (query.length < 2 || query.length > 200) {
+    return jsonError(400, "INVALID_SEARCH_QUERY", "q must contain between 2 and 200 characters.");
+  }
+  const requestedLimit = Number(url.searchParams.get("limit") ?? "20");
+  if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 50) {
+    return jsonError(400, "INVALID_SEARCH_LIMIT", "limit must be an integer between 1 and 50.");
+  }
+
+  const results = await searchChatHistory(ctx.env.DB, auth.owner.ownerId, query, requestedLimit);
+  return jsonOk({
+    query,
+    results,
+    result_count: results.length,
+    search_mode: "case_insensitive_substring",
   });
 }
 
@@ -243,9 +269,10 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
   }
 
   const requestedModel = body.model?.trim() || getConfiguredGeminiModel(ctx.env);
-  const provider = new GeminiProvider(ctx.env);
 
   try {
+    const registration = createInferenceProviderRegistry(ctx.env).resolve(requestedModel);
+    const provider = registration.provider;
     // 1. Resolve or create conversation
     const now = Date.now();
     let conversation = body.conversation_id?.trim()
@@ -301,7 +328,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     messages.push({ role: "user", parts: userParts });
 
     const inferenceReq = {
-      model: requestedModel,
+      model: registration.modelId,
       systemInstruction: effectiveSystemInstruction,
       messages,
       temperature: body.temperature ?? undefined,
@@ -348,7 +375,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
 
           sendEvent("meta", {
             conversation_id: conversationId,
-            provider: "gemini",
+            provider: provider.name,
             model: requestedModel,
             sources: grounding.sources.map((s) => ({
               source_type: s.sourceType,

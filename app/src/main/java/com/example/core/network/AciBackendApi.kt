@@ -138,6 +138,41 @@ data class MemoryCountsResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class MemoryRecordDto(
+    val id: String,
+    val layer: String,
+    val title: String,
+    @Json(name = "content_summary") val contentSummary: String,
+    @Json(name = "created_at") val createdAt: Long = 0L,
+    @Json(name = "updated_at") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryRecordsResponse(
+    val records: List<MemoryRecordDto> = emptyList(),
+    @Json(name = "result_count") val resultCount: Int = 0,
+    @Json(name = "search_mode") val searchMode: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryRecordEnvelope(
+    val record: MemoryRecordDto
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryRecordMutationRequest(
+    val layer: String,
+    val title: String,
+    @Json(name = "content_summary") val contentSummary: String
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryRecordDeleteResponse(
+    val deleted: Boolean,
+    val id: String
+)
+
+@JsonClass(generateAdapter = true)
 data class DriveSlotDto(
     @Json(name = "slot_index") val slotIndex: Int,
     @Json(name = "slot_code") val slotCode: String? = null,
@@ -569,6 +604,25 @@ interface AciBackendApi {
 
     @GET("v1/memory/summary")
     suspend fun getMemorySummary(): Response<MemoryCountsResponse>
+
+    @GET("v1/memory/records")
+    suspend fun listMemoryRecords(
+        @Query("q") query: String? = null,
+        @Query("layer") layer: String? = null,
+        @Query("limit") limit: Int = 100
+    ): Response<MemoryRecordsResponse>
+
+    @POST("v1/memory/records")
+    suspend fun createMemoryRecord(@Body request: MemoryRecordMutationRequest): Response<MemoryRecordEnvelope>
+
+    @PUT("v1/memory/records/{recordId}")
+    suspend fun updateMemoryRecord(
+        @Path("recordId") recordId: String,
+        @Body request: MemoryRecordMutationRequest
+    ): Response<MemoryRecordEnvelope>
+
+    @HTTP(method = "DELETE", path = "v1/memory/records/{recordId}", hasBody = false)
+    suspend fun deleteMemoryRecord(@Path("recordId") recordId: String): Response<MemoryRecordDeleteResponse>
 
     @GET("v1/drive/slots")
     suspend fun getDriveSlots(): Response<DriveSlotsResponse>

@@ -15,6 +15,8 @@ import com.example.core.model.ChatUsageMetrics
 import com.example.core.model.ConversationTurn
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
+import com.example.core.model.MemoryLayer
+import com.example.core.model.MemoryRecord
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
@@ -55,6 +57,15 @@ data class MemoryTelemetryState(
     val episodicCount: Int? = null,
     val semanticCount: Int? = null,
     val proceduralCount: Int? = null,
+    val errorMessage: String? = null
+)
+
+data class MemoryWorkspaceState(
+    val isLoading: Boolean = false,
+    val isSaving: Boolean = false,
+    val records: List<MemoryRecord> = emptyList(),
+    val query: String = "",
+    val selectedLayer: MemoryLayer? = null,
     val errorMessage: String? = null
 )
 
@@ -120,6 +131,10 @@ class AciViewModel(
     private val _memoryState = MutableStateFlow(MemoryTelemetryState())
     val memoryState: StateFlow<MemoryTelemetryState> = _memoryState.asStateFlow()
 
+    private val _memoryWorkspaceState = MutableStateFlow(MemoryWorkspaceState())
+    val memoryWorkspaceState: StateFlow<MemoryWorkspaceState> = _memoryWorkspaceState.asStateFlow()
+    private val memoryLoadGeneration = AtomicLong(0L)
+
     private val _uiNotice = MutableStateFlow<String?>(null)
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
 
@@ -176,6 +191,7 @@ class AciViewModel(
             gateway.sessionInvalidatedEvents.collect { notice ->
                 if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
                     authGeneration.incrementAndGet()
+                    resetOwnerScopedMemory()
                     _ownerAuthState.value = OwnerAuthState.SignedOut
                     connector.resetOnUrlClearedOrSignOut()
                     storageController.resetOnUrlClearedOrSignOut()
@@ -519,6 +535,7 @@ class AciViewModel(
 
     fun logoutOwner() {
         val opGeneration = authGeneration.incrementAndGet()
+        resetOwnerScopedMemory()
         viewModelScope.launch {
             val currentSettings = effectiveSettings()
             val taskId = taskTracker.startTask(
@@ -795,16 +812,33 @@ class AciViewModel(
     fun saveWorkerUrl(rawUrl: String, runProbeAfterSave: Boolean = true) {
         viewModelScope.launch {
             val trimmed = rawUrl.trim()
+            val previousUrl = settingsRepo.settingsFlow.first().workerBaseUrl.trim()
+            if (trimmed != previousUrl) {
+                // A bearer session belongs to the Worker it was issued by. Never carry it
+                // to a different endpoint, where it could be disclosed to an unrelated host.
+                authGeneration.incrementAndGet()
+                resetOwnerScopedMemory()
+                sessionStore.clearSession()
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+                _activeConversationId.value = null
+                _conversationTurns.value = emptyList()
+                connector.resetOnUrlClearedOrSignOut()
+                storageController.resetOnUrlClearedOrSignOut()
+            }
             settingsRepo.updateWorkerBaseUrl(trimmed)
             if (trimmed.isEmpty()) {
                 _connectionState.value = BackendConnectionState.NotConfigured
                 _creationsState.value = CreationsUiState.NotConfigured
                 _memoryState.value = MemoryTelemetryState()
+                resetOwnerScopedMemory()
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
             } else if (runProbeAfterSave) {
                 probeBackendHealth(overrideUrl = trimmed)
+            } else if (trimmed != previousUrl) {
+                _connectionState.value = BackendConnectionState.SavedUnverified(trimmed)
+                _creationsState.value = CreationsUiState.ReadyToSync
             }
         }
     }
@@ -896,6 +930,16 @@ class AciViewModel(
         }
     }
 
+    /**
+     * Invalidates in-flight memory reads and removes owner-scoped records from the UI.
+     * Called whenever the owner session or its backend boundary changes.
+     */
+    private fun resetOwnerScopedMemory() {
+        memoryLoadGeneration.incrementAndGet()
+        _memoryState.value = MemoryTelemetryState()
+        _memoryWorkspaceState.value = MemoryWorkspaceState()
+    }
+
     fun refreshMemorySummary() {
         viewModelScope.launch {
             val currentSettings = effectiveSettings()
@@ -940,6 +984,132 @@ class AciViewModel(
                     isLoading = false,
                     errorMessage = msg
                 )
+            }
+        }
+    }
+
+    fun refreshMemoryRecords() {
+        loadMemoryRecords(_memoryWorkspaceState.value.query, _memoryWorkspaceState.value.selectedLayer)
+    }
+
+    fun searchMemoryRecords(query: String, layer: MemoryLayer? = _memoryWorkspaceState.value.selectedLayer) {
+        _memoryWorkspaceState.update { it.copy(query = query, selectedLayer = layer) }
+        loadMemoryRecords(query, layer)
+    }
+
+    private fun loadMemoryRecords(query: String, layer: MemoryLayer?) {
+        val requestGeneration = memoryLoadGeneration.incrementAndGet()
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank()) {
+                _memoryWorkspaceState.update { it.copy(errorMessage = "Configure the Worker URL in Settings before accessing saved memory.") }
+                return@launch
+            }
+            val session = sessionStore.hydrateCacheIfNeeded()
+            if (session == null) {
+                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) _ownerAuthState.value = OwnerAuthState.SignedOut
+                _memoryWorkspaceState.update { it.copy(errorMessage = "Owner sign-in required to access saved memory.") }
+                return@launch
+            }
+            if (memoryLoadGeneration.get() != requestGeneration) return@launch
+            _memoryWorkspaceState.update { it.copy(isLoading = true, errorMessage = null) }
+            val taskId = taskTracker.startTask("Loading saved memory", "GET /v1/memory/records")
+            val result = gateway.listMemoryRecords(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                query = query,
+                layer = layer
+            )
+            result.onSuccess { records ->
+                if (memoryLoadGeneration.get() != requestGeneration) {
+                    taskTracker.completeTask(taskId, "Superseded by a newer memory query")
+                    return@onSuccess
+                }
+                taskTracker.completeTask(taskId, "Loaded ${records.size} memory record(s)")
+                _memoryWorkspaceState.update { it.copy(isLoading = false, records = records, errorMessage = null) }
+            }.onFailure { error ->
+                if (memoryLoadGeneration.get() != requestGeneration) {
+                    taskTracker.completeTask(taskId, "Superseded by a newer memory query")
+                    return@onFailure
+                }
+                val message = error.localizedMessage ?: "Unable to load saved memory"
+                taskTracker.failTask(taskId, message)
+                _memoryWorkspaceState.update { it.copy(isLoading = false, errorMessage = message) }
+            }
+        }
+    }
+
+    fun saveMemoryRecord(
+        id: String?,
+        layer: MemoryLayer,
+        title: String,
+        contentSummary: String
+    ) {
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            val session = sessionStore.hydrateCacheIfNeeded()
+            if (currentSettings.workerBaseUrl.isBlank() || session == null) {
+                _memoryWorkspaceState.update { it.copy(errorMessage = "A configured Worker and active owner session are required to save memory.") }
+                return@launch
+            }
+            val requestAuthGeneration = authGeneration.get()
+            _memoryWorkspaceState.update { it.copy(isSaving = true, errorMessage = null) }
+            val taskId = taskTracker.startTask(
+                if (id == null) "Creating memory record" else "Updating memory record",
+                "Owner-scoped D1 memory"
+            )
+            val result = if (id == null) {
+                gateway.createMemoryRecord(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, layer, title, contentSummary)
+            } else {
+                gateway.updateMemoryRecord(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, id, layer, title, contentSummary)
+            }
+            result.onSuccess {
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory save completed after owner context changed")
+                    return@onSuccess
+                }
+                taskTracker.completeTask(taskId, "Memory record saved")
+                _memoryWorkspaceState.update { it.copy(isSaving = false) }
+                refreshMemorySummary()
+                loadMemoryRecords(_memoryWorkspaceState.value.query, _memoryWorkspaceState.value.selectedLayer)
+            }.onFailure { error ->
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory save ended after owner context changed")
+                    return@onFailure
+                }
+                val message = error.localizedMessage ?: "Unable to save memory record"
+                taskTracker.failTask(taskId, message)
+                _memoryWorkspaceState.update { it.copy(isSaving = false, errorMessage = message) }
+            }
+        }
+    }
+
+    fun deleteMemoryRecord(id: String) {
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank() || sessionStore.hydrateCacheIfNeeded() == null) {
+                _memoryWorkspaceState.update { it.copy(errorMessage = "An active owner session is required to delete memory.") }
+                return@launch
+            }
+            val requestAuthGeneration = authGeneration.get()
+            val taskId = taskTracker.startTask("Deleting memory record", "DELETE /v1/memory/records")
+            val result = gateway.deleteMemoryRecord(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, id)
+            result.onSuccess {
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory deletion completed after owner context changed")
+                    return@onSuccess
+                }
+                taskTracker.completeTask(taskId, "Memory record deleted")
+                loadMemoryRecords(_memoryWorkspaceState.value.query, _memoryWorkspaceState.value.selectedLayer)
+                refreshMemorySummary()
+            }.onFailure { error ->
+                if (authGeneration.get() != requestAuthGeneration) {
+                    taskTracker.completeTask(taskId, "Memory deletion ended after owner context changed")
+                    return@onFailure
+                }
+                val message = error.localizedMessage ?: "Unable to delete memory record"
+                taskTracker.failTask(taskId, message)
+                _memoryWorkspaceState.update { it.copy(errorMessage = message) }
             }
         }
     }

@@ -189,3 +189,116 @@ test("Invalid slotIndex outside 1..5 is rejected", async () => {
     assert.equal(res.status, 400);
   }
 });
+
+
+test("Denied Drive OAuth callback consumes state and clears the pending UI state", async () => {
+  const { env } = createTestEnv();
+  const { owner, session_token } = await bootstrapOwner(env);
+  const startRes = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/drive/slots/2/oauth/start", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session_token}` },
+    }),
+    env
+  );
+  assert.equal(startRes.status, 200);
+  const startJson = (await startRes.json()) as { authorization_url: string };
+  const state = new URL(startJson.authorization_url).searchParams.get("state")!;
+
+  const denied = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/drive/oauth/callback?error=access_denied&state=${encodeURIComponent(state)}`),
+    env
+  );
+  assert.equal(denied.status, 400);
+  const slot = await getDriveSlot(env.DB, owner.id, 2);
+  assert.equal(slot?.status, "error");
+  assert.match(slot?.status_note ?? "", /cancelled or denied/i);
+
+  const replay = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/drive/oauth/callback?error=access_denied&state=${encodeURIComponent(state)}`),
+    env
+  );
+  assert.equal(replay.status, 400);
+  assert.match(await replay.text(), /invalid, expired, or already used/i);
+});
+
+test("A Drive slot never reuses a previous account refresh token for a different Google identity", async () => {
+  const { env } = createTestEnv();
+  const { owner, session_token } = await bootstrapOwner(env);
+
+  const start = async () => {
+    const response = await handleWorkerRequest(
+      new Request("https://aci.example.workers.dev/v1/drive/slots/1/oauth/start", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session_token}` },
+      }),
+      env
+    );
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { authorization_url: string };
+    return new URL(body.authorization_url).searchParams.get("state")!;
+  };
+
+  const firstState = await start();
+  const firstRefreshToken = "1//original-account-refresh-token";
+  const firstCallback = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/drive/oauth/callback?code=first_auth_code&state=${encodeURIComponent(firstState)}`),
+    env,
+    async (input) => {
+      const target = typeof input === "string" ? input : input.toString();
+      if (target === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({
+          access_token: "ya29.first-account-access",
+          refresh_token: firstRefreshToken,
+          expires_in: 3600,
+          scope: "https://www.googleapis.com/auth/drive.readonly",
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (target === "https://www.googleapis.com/oauth2/v2/userinfo") {
+        return new Response(JSON.stringify({ id: "google-account-A", email: "first@gmail.com" }), {
+          status: 200, headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    }
+  );
+  assert.equal(firstCallback.status, 200);
+
+  const secondState = await start();
+  const secondCallback = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/drive/oauth/callback?code=second_auth_code&state=${encodeURIComponent(secondState)}`),
+    env,
+    async (input) => {
+      const target = typeof input === "string" ? input : input.toString();
+      if (target === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({
+          access_token: "ya29.second-account-access",
+          expires_in: 3600,
+          scope: "https://www.googleapis.com/auth/drive.readonly",
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (target === "https://www.googleapis.com/oauth2/v2/userinfo") {
+        return new Response(JSON.stringify({ id: "google-account-B", email: "second@gmail.com" }), {
+          status: 200, headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    }
+  );
+  assert.equal(secondCallback.status, 400);
+  assert.match(await secondCallback.text(), /did not issue a refresh token/i);
+
+  const slot = await getDriveSlot(env.DB, owner.id, 1);
+  assert.equal(slot?.status, "error");
+  assert.equal(slot?.google_sub, "google-account-A");
+  assert.equal(slot?.linked_email, "first@gmail.com");
+  const token = await getDriveTokenMetadataForSlot(env.DB, owner.id, slot!.id);
+  assert.ok(token);
+  assert.equal(
+    await decryptSecret(
+      { ciphertext: token.encrypted_refresh_token, iv: token.refresh_token_iv },
+      env.TOKEN_ENCRYPTION_KEY!
+    ),
+    firstRefreshToken
+  );
+});

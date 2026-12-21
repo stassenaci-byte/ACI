@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.content.Intent
 import android.net.Uri
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
@@ -40,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,6 +52,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -134,6 +140,8 @@ fun AciAppShell(viewModel: AciViewModel) {
     val isSettingsRoute = currentRoute == AciRoutes.ROUTE_SETTINGS
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val refreshDriveAfterOAuthReturn = remember { AtomicBoolean(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val deviceNetworkStatus by viewModel.deviceNetworkStatus.collectAsStateWithLifecycle()
@@ -149,6 +157,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val creationsState by viewModel.creationsState.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCreationCategory.collectAsStateWithLifecycle()
     val memoryState by viewModel.memoryState.collectAsStateWithLifecycle()
+    val memoryWorkspaceState by viewModel.memoryWorkspaceState.collectAsStateWithLifecycle()
     val driveSlots by viewModel.driveSlots.collectAsStateWithLifecycle()
     val driveBrowserState by viewModel.driveBrowserState.collectAsStateWithLifecycle()
     val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
@@ -162,6 +171,28 @@ fun AciAppShell(viewModel: AciViewModel) {
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
 
+    DisposableEffect(lifecycleOwner, settings.workerBaseUrl) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (
+                event == Lifecycle.Event.ON_RESUME &&
+                settings.workerBaseUrl.isNotBlank() &&
+                refreshDriveAfterOAuthReturn.compareAndSet(true, false)
+            ) {
+                // Refresh once after the external Google consent flow returns to ACI.
+                viewModel.refreshDriveSlots()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(currentRoute, settings.workerBaseUrl) {
+        if (currentRoute == AciRoutes.ROUTE_MEMORY && settings.workerBaseUrl.isNotBlank()) {
+            viewModel.refreshMemorySummary()
+            viewModel.refreshMemoryRecords()
+        }
+    }
+
     LaunchedEffect(uiNotice) {
         val message = uiNotice
         if (message != null) {
@@ -173,9 +204,11 @@ fun AciAppShell(viewModel: AciViewModel) {
     LaunchedEffect(pendingOAuthUrl) {
         val url = pendingOAuthUrl
         if (url != null) {
+            refreshDriveAfterOAuthReturn.set(true)
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }.onFailure {
+                refreshDriveAfterOAuthReturn.set(false)
                 snackbarHostState.showSnackbar("No browser available to open OAuth URL.")
             }
             viewModel.consumePendingOAuthUrl()
@@ -208,6 +241,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         else -> "ACI"
     }
 
+    SelectionContainer {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
@@ -402,9 +436,16 @@ fun AciAppShell(viewModel: AciViewModel) {
                             KnowledgeScreen(
                                 connectionState = connectionState,
                                 memoryState = memoryState,
+                                workspaceState = memoryWorkspaceState,
                                 stagedFileCount = stagedFiles.size,
                                 sessionTurnCount = turns.size,
-                                onRefreshMemory = viewModel::refreshMemorySummary,
+                                onRefreshMemory = {
+                                    viewModel.refreshMemorySummary()
+                                    viewModel.refreshMemoryRecords()
+                                },
+                                onSearchMemory = viewModel::searchMemoryRecords,
+                                onSaveMemoryRecord = viewModel::saveMemoryRecord,
+                                onDeleteMemoryRecord = viewModel::deleteMemoryRecord,
                                 onNavigateToSettings = { openSettings() }
                             )
                         }
@@ -415,6 +456,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 connectionState = connectionState,
                                 onInitiateSlotLink = { idx -> viewModel.initiateDriveSlotLink(idx) },
                                 onNavigateToSettings = { openSettings() },
+                                onRefreshDriveSlots = viewModel::refreshDriveSlots,
                                 onInitiateSlotLinkWithMode = viewModel::initiateDriveSlotLink,
                                 onDisconnectSlot = viewModel::disconnectDriveSlot,
                                 onRefreshSlotToken = viewModel::refreshDriveSlotToken,
@@ -472,5 +514,6 @@ fun AciAppShell(viewModel: AciViewModel) {
                 }
             }
         }
+    }
     }
 }

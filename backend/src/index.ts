@@ -12,6 +12,7 @@ import {
   handleGetAiConfig,
   handleGetConversationTurns,
   handleListConversations,
+  handleSearchChatHistory,
 } from "./routes/chat.js";
 import {
   handleDeleteCreation,
@@ -51,8 +52,17 @@ import {
   handlePutFileUpload,
 } from "./routes/files.js";
 import { handleHealthCheck } from "./routes/health.js";
+import { handleAnalyzeSignal } from "./routes/signal.js";
+import { handleListCapabilities } from "./routes/capabilities.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
 import { handleMemorySummary } from "./routes/memory.js";
+import {
+  handleCreateMemoryRecord,
+  handleDeleteMemoryRecord,
+  handleGetMemoryRecord,
+  handleListMemoryRecords,
+  handleUpdateMemoryRecord,
+} from "./routes/memory-records.js";
 import {
   handleQuarantineFile,
   handleRestoreFile,
@@ -86,6 +96,10 @@ export function createWorkerRouter(): Router {
     })
   );
   router.get("/v1/health", handleHealthCheck);
+  router.post("/v1/analysis/signal", withDatabase(handleAnalyzeSignal));
+
+  // Owner-visible capability catalogue; read-only and independent of media storage.
+  router.get("/v1/capabilities", withDatabase(handleListCapabilities));
 
   // Single-owner account bootstrap & session auth
   router.post("/v1/owner/bootstrap", withDatabase(handleOwnerBootstrap));
@@ -132,6 +146,7 @@ export function createWorkerRouter(): Router {
   // Server-side Gemini AI configuration & grounded chat runtime
   router.get("/v1/ai/config", withDatabase(handleGetAiConfig));
   router.get("/v1/chat/conversations", withDatabase(handleListConversations));
+  router.get("/v1/chat/search", withDatabase(handleSearchChatHistory));
   router.get(
     "/v1/chat/conversations/:conversationId/turns",
     withDatabase(handleGetConversationTurns)
@@ -155,6 +170,11 @@ export function createWorkerRouter(): Router {
   router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
   router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
+  router.get("/v1/memory/records", withDatabase(handleListMemoryRecords));
+  router.post("/v1/memory/records", withDatabase(handleCreateMemoryRecord));
+  router.get("/v1/memory/records/:recordId", withDatabase(handleGetMemoryRecord));
+  router.put("/v1/memory/records/:recordId", withDatabase(handleUpdateMemoryRecord));
+  router.delete("/v1/memory/records/:recordId", withDatabase(handleDeleteMemoryRecord));
 
   // Autonomous Storage Manager & Resilience
   router.get("/v1/storage/status", withDatabase(handleStorageStatus));

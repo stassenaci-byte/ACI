@@ -147,9 +147,7 @@ class GoogleConnectorController(
 
                 gateway.fetchDriveSlots(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
                     .onSuccess { slots ->
-                        if (slots.isNotEmpty()) {
-                            _driveSlots.value = slots
-                        }
+                        _driveSlots.value = slots
                     }
             }
         }
@@ -167,9 +165,9 @@ class GoogleConnectorController(
             val taskId = taskTracker.startTask("Refreshing Drive slots", "GET /v1/drive/slots")
             gateway.fetchDriveSlots(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
                 .onSuccess { slots ->
-                    if (slots.isNotEmpty()) {
-                        _driveSlots.value = slots
-                    }
+                    // Replace the complete server snapshot, including an empty result, so stale
+                    // local connection state cannot survive a successful refresh.
+                    _driveSlots.value = slots
                     taskTracker.completeTask(taskId, "Loaded ${slots.size} Drive slot(s)")
                 }
                 .onFailure { err ->

@@ -14,6 +14,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.aci.k7m4xp"
+    manifestPlaceholders["appLabel"] = "ACI"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -50,6 +51,10 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // Keep the existing installed app and its local data safe while preview builds are tested.
+      // The preview package can be installed side-by-side with the stable package.
+      applicationIdSuffix = ".preview"
+      manifestPlaceholders["appLabel"] = "ACI Preview"
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
