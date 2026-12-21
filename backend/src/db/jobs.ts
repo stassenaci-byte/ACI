@@ -254,20 +254,28 @@ export async function saveJobCheckpoint(
   now = Date.now()
 ): Promise<void> {
   const checkpointJson = JSON.stringify(checkpoint);
-  await db
+  const checkpointUpdate = await db
     .prepare(
       `UPDATE background_jobs
        SET checkpoint_json = ?, updated_at = ?
-       WHERE id = ? AND owner_id = ?`
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND locked_until > ?
+         AND EXISTS (
+           SELECT 1 FROM job_executions e
+           WHERE e.id = ? AND e.job_id = background_jobs.id
+             AND e.status = 'running' AND e.attempt_number = background_jobs.attempt_count
+         )`
     )
-    .bind(checkpointJson, now, jobId, ownerId)
+    .bind(checkpointJson, now, jobId, ownerId, now, executionId)
     .run();
+  if (checkpointUpdate.meta.changes !== 1) {
+    throw new Error("Cannot save checkpoint: execution lease expired or attempt is no longer current.");
+  }
 
   await db
     .prepare(
       `UPDATE job_executions
        SET checkpoint_json = ?
-       WHERE id = ? AND job_id = ?`
+       WHERE id = ? AND job_id = ? AND status = 'running'`
     )
     .bind(checkpointJson, executionId, jobId)
     .run();
