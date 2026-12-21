@@ -93,8 +93,15 @@ test("Durable jobs support idempotency, checkpoints, retry limits, and execution
   );
   assert.equal(statusAfterFail1, "retry_scheduled");
 
-  // 3. Attempt 2: reaches max_attempts=2 -> failed_exhausted
-  const attempt2 = await startJobAttempt(env.DB, ownerId, first.job.id, 60_000, 8000);
+  // 3. Attempt 2: wait for the actual jittered retry deadline, not a guessed fixed delay.
+  const retryScheduledJob = await getJobById(env.DB, ownerId, first.job.id);
+  assert.ok(retryScheduledJob?.nextRetryAt !== null && retryScheduledJob?.nextRetryAt !== undefined);
+  await assert.rejects(() =>
+    startJobAttempt(env.DB, ownerId, first.job.id, 60_000, retryScheduledJob.nextRetryAt! - 1),
+    /not due yet/
+  );
+  const retryDueAt = retryScheduledJob.nextRetryAt!;
+  const attempt2 = await startJobAttempt(env.DB, ownerId, first.job.id, 60_000, retryDueAt);
   const statusAfterFail2 = await failJobAttempt(
     env.DB,
     ownerId,
@@ -102,7 +109,7 @@ test("Durable jobs support idempotency, checkpoints, retry limits, and execution
     attempt2.executionId,
     "Permanent failure",
     5000,
-    8100
+    retryDueAt + 100
   );
   assert.equal(statusAfterFail2, "failed_exhausted");
 
