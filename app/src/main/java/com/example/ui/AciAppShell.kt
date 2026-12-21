@@ -186,6 +186,13 @@ fun AciAppShell(viewModel: AciViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(currentRoute, settings.workerBaseUrl) {
+        if (currentRoute == AciRoutes.ROUTE_MEMORY && settings.workerBaseUrl.isNotBlank()) {
+            viewModel.refreshMemorySummary()
+            viewModel.refreshMemoryRecords()
+        }
+    }
+
     LaunchedEffect(uiNotice) {
         val message = uiNotice
         if (message != null) {
