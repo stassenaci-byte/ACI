@@ -330,7 +330,8 @@ export async function failJobAttempt(
   executionId: string,
   errorMessage: string,
   retryDelayMs = 30_000,
-  now = Date.now()
+  now = Date.now(),
+  retryable = true
 ): Promise<JobStatus> {
   const job = await getJobById(db, ownerId, jobId);
   if (!job) {
@@ -340,7 +341,7 @@ export async function failJobAttempt(
   const decision = decideJobFailure({
     attemptCount: job.attemptCount,
     maxAttempts: job.maxAttempts,
-    retryable: true,
+    retryable,
     now,
     seed: job.id,
     policy: { baseDelayMs: retryDelayMs, maxDelayMs: 15 * 60_000 },
