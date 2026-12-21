@@ -48,7 +48,7 @@ export async function handleListMemoryRecords(ctx: RouteContext): Promise<Respon
   ).bind(...bindings).all();
 
   return jsonOk({
-    records: result.results,
+    records: result.results.map((record) => ({ ...record, storage: "d1_text_only" })),
     result_count: result.results.length,
     search_mode: query ? "case_insensitive_substring" : "list",
   });
@@ -114,7 +114,7 @@ export async function handleGetMemoryRecord(ctx: RouteContext): Promise<Response
      ORDER BY p.created_at ASC`
   ).bind(id, auth.owner.ownerId).all();
 
-  return jsonOk({ record, sources: sources.results });
+  return jsonOk({ record: { ...record, storage: "d1_text_only" }, sources: sources.results });
 }
 
 export async function handleDeleteMemoryRecord(ctx: RouteContext): Promise<Response> {
