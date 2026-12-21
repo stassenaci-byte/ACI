@@ -68,7 +68,7 @@ test("chat search finds message content case-insensitively and returns reopenabl
   assert.equal(body.results[0]?.conversation_id, "conversation-search-1");
   assert.equal(body.results[0]?.turn_id, "turn-search-1");
   assert.equal(body.results[0]?.role, "user");
-  assert.equal(body.results[0]?.match_type, "title");
+  assert.equal(body.results[0]?.match_type, "message");
 });
 
 test("chat search rejects short queries and invalid limits", async () => {
