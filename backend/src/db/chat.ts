@@ -223,12 +223,12 @@ export async function listConversationTurns(
   const res = await db
     .prepare(
       `SELECT * FROM (
-         SELECT * FROM chat_turns
+         SELECT rowid AS _sequence, * FROM chat_turns
          WHERE owner_id = ? AND conversation_id = ?
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC, rowid DESC
          LIMIT ?
        )
-       ORDER BY created_at ASC`
+       ORDER BY created_at ASC, _sequence ASC`
     )
     .bind(ownerId, conversationId, bounded)
     .all<ChatTurnRow>();
@@ -388,7 +388,7 @@ export async function searchChatHistory(
            instr(lower(COALESCE(c.title, '')), lower(?)) > 0
            OR instr(lower(t.content), lower(?)) > 0
          )
-       ORDER BY t.created_at DESC
+       ORDER BY t.created_at DESC, t.rowid DESC
        LIMIT ?`
     )
     .bind(normalized, ownerId, normalized, normalized, bounded)
