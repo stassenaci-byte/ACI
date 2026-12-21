@@ -11,20 +11,26 @@ import com.example.core.model.ImprovementProposalDetail
 import com.example.core.model.ImprovementProposalItem
 import com.example.core.model.ImprovementReadinessStatus
 import com.example.core.network.BackendApiException
+import com.example.core.network.checkImprovementCi
+import com.example.core.network.checkImprovementGitHub
 import com.example.core.network.createImprovementMission
 import com.example.core.network.decideImprovementProposal
 import com.example.core.network.fetchImprovementAudit
 import com.example.core.network.fetchImprovementCapabilities
+import com.example.core.network.fetchImprovementMetrics
 import com.example.core.network.fetchImprovementMissions
 import com.example.core.network.fetchImprovementProposalDetail
 import com.example.core.network.fetchImprovementProposals
 import com.example.core.network.fetchImprovementStatus
+import com.example.core.network.generateImprovementCode
 import com.example.core.network.pauseImprovementMission
 import com.example.core.network.planImprovementProposal
+import com.example.core.network.repairImprovementProposal
 import com.example.core.network.resumeImprovementMission
 import com.example.core.network.runImprovementAnalysis
 import com.example.core.network.searchImprovementLearning
 import com.example.core.network.stepImprovementMission
+import com.example.core.network.submitImprovementPr
 import com.example.core.security.OwnerSessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,8 +49,11 @@ data class SelfImprovementUiState(
     val learningQuery: String = "",
     val auditEvents: List<ImprovementAuditItem> = emptyList(),
     val auditChainValid: Boolean = true,
+    val lastCiSummary: String? = null,
+    val githubCheckNote: String? = null,
     val isLoading: Boolean = false,
     val isAnalyzing: Boolean = false,
+    val isWorkingProposal: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -152,20 +161,133 @@ class SelfImprovementController(
     }
 
     fun dismissProposalDetail() {
-        _state.update { it.copy(selectedDetail = null) }
+        _state.update { it.copy(selectedDetail = null, lastCiSummary = null) }
     }
 
     fun planProposal(proposalId: String) {
         scope.launch {
             val s = requireConfiguredAndSignedIn("planning proposal") ?: return@launch
+            _state.update { it.copy(isWorkingProposal = true) }
             gateway.planImprovementProposal(s.workerBaseUrl, s.timeoutSeconds, proposalId)
                 .onSuccess {
                     onNotice("Implementation plan generated.")
+                    _state.update { it.copy(isWorkingProposal = false) }
                     loadProposalDetail(proposalId)
                     refreshAll()
                 }
                 .onFailure { err ->
+                    _state.update { it.copy(isWorkingProposal = false) }
                     onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Planning failed.")
+                }
+        }
+    }
+
+    fun generateCode(proposalId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("generating code patch") ?: return@launch
+            _state.update { it.copy(isWorkingProposal = true) }
+            gateway.generateImprovementCode(s.workerBaseUrl, s.timeoutSeconds, proposalId)
+                .onSuccess { res ->
+                    onNotice("Code patch ${res.safetyStatus} on ${res.branchName}")
+                    _state.update { it.copy(isWorkingProposal = false) }
+                    loadProposalDetail(proposalId)
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "Code generation failed."
+                    _state.update { it.copy(isWorkingProposal = false, errorMessage = msg) }
+                    onNotice(msg)
+                }
+        }
+    }
+
+    fun submitPr(proposalId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("submitting isolated PR") ?: return@launch
+            _state.update { it.copy(isWorkingProposal = true) }
+            gateway.submitImprovementPr(s.workerBaseUrl, s.timeoutSeconds, proposalId)
+                .onSuccess { res ->
+                    onNotice("${if (res.prUpdated) "Updated" else "Opened"} draft PR #${res.prNumber}")
+                    _state.update { it.copy(isWorkingProposal = false) }
+                    loadProposalDetail(proposalId)
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "PR submission failed."
+                    _state.update { it.copy(isWorkingProposal = false, errorMessage = msg) }
+                    onNotice(msg)
+                }
+        }
+    }
+
+    fun checkCi(proposalId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("checking CI status") ?: return@launch
+            _state.update { it.copy(isWorkingProposal = true) }
+            gateway.checkImprovementCi(s.workerBaseUrl, s.timeoutSeconds, proposalId)
+                .onSuccess { ci ->
+                    val note = "[${ci.overallStatus.uppercase()}] ${ci.failingStepSummary}"
+                    _state.update { it.copy(isWorkingProposal = false, lastCiSummary = note) }
+                    onNotice("CI status: ${ci.overallStatus}")
+                    loadProposalDetail(proposalId)
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "CI check failed."
+                    _state.update { it.copy(isWorkingProposal = false, lastCiSummary = msg) }
+                    onNotice(msg)
+                }
+        }
+    }
+
+    fun repairProposal(proposalId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("running bounded CI repair") ?: return@launch
+            _state.update { it.copy(isWorkingProposal = true) }
+            gateway.repairImprovementProposal(s.workerBaseUrl, s.timeoutSeconds, proposalId)
+                .onSuccess { res ->
+                    val note = "[${res.outcome}] Attempt #${res.attemptNumber}/${res.maxRetries}: ${res.diagnosis}"
+                    _state.update { it.copy(isWorkingProposal = false, lastCiSummary = note) }
+                    onNotice(note)
+                    loadProposalDetail(proposalId)
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "Repair failed."
+                    _state.update { it.copy(isWorkingProposal = false, errorMessage = msg) }
+                    onNotice(msg)
+                }
+        }
+    }
+
+    fun checkGitHubConnection() {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("checking GitHub connection") ?: return@launch
+            gateway.checkImprovementGitHub(s.workerBaseUrl, s.timeoutSeconds)
+                .onSuccess { res ->
+                    val note = "GitHub ${if (res.connected) "connected" else "disconnected"}: ${res.repo} (${if (res.canPush) "push allowed" else "read-only"})"
+                    _state.update { it.copy(githubCheckNote = note) }
+                    onNotice(note)
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "GitHub check failed."
+                    _state.update { it.copy(githubCheckNote = msg) }
+                    onNotice(msg)
+                }
+        }
+    }
+
+    fun refreshMetrics() {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("refreshing metrics") ?: return@launch
+            gateway.fetchImprovementMetrics(s.workerBaseUrl, s.timeoutSeconds)
+                .onSuccess { metrics ->
+                    _state.update { prev ->
+                        prev.copy(status = prev.status?.copy(metrics = metrics))
+                    }
+                    onNotice("Metrics updated.")
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Metrics refresh failed.")
                 }
         }
     }
@@ -185,10 +307,10 @@ class SelfImprovementController(
         }
     }
 
-    fun createMission(title: String, objective: String) {
+    fun createMission(title: String, objective: String, proposalId: String? = null, taskType: String? = null) {
         scope.launch {
             val s = requireConfiguredAndSignedIn("creating mission") ?: return@launch
-            gateway.createImprovementMission(s.workerBaseUrl, s.timeoutSeconds, title.trim(), objective.trim())
+            gateway.createImprovementMission(s.workerBaseUrl, s.timeoutSeconds, title.trim(), objective.trim(), proposalId, taskType)
                 .onSuccess {
                     onNotice("Mission created.")
                     refreshAll()

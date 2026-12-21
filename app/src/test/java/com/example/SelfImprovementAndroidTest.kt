@@ -20,10 +20,18 @@ import com.example.core.model.ImprovementReadinessStatus
 import com.example.core.model.OwnerProfile
 import com.example.core.model.OwnerSessionRecord
 import com.example.core.network.BackendGateway
+import com.example.core.network.checkImprovementCi
+import com.example.core.network.checkImprovementGitHub
+import com.example.core.network.createImprovementMission
 import com.example.core.network.decideImprovementProposal
+import com.example.core.network.fetchImprovementMetrics
+import com.example.core.network.fetchImprovementProposalDetail
 import com.example.core.network.fetchImprovementStatus
+import com.example.core.network.generateImprovementCode
 import com.example.core.network.pauseImprovementMission
+import com.example.core.network.repairImprovementProposal
 import com.example.core.network.searchImprovementLearning
+import com.example.core.network.submitImprovementPr
 import com.example.core.security.AesGcmSessionCipher
 import com.example.core.security.Base64Codec
 import com.example.core.security.OwnerSessionStore
@@ -256,7 +264,7 @@ class SelfImprovementAndroidTest {
                     onDismissProposal = {},
                     onPlanProposal = {},
                     onDecideProposal = { _, _, _ -> },
-                    onCreateMission = { _, _ -> },
+                    onCreateMission = { _, _, _ -> },
                     onPauseMission = { pauseClicked = true },
                     onResumeMission = {},
                     onStepMission = {},
@@ -281,5 +289,83 @@ class SelfImprovementAndroidTest {
         composeRule.onNodeWithTag("si_list").performScrollToNode(hasTestTag("si_mission_pause_m-1"))
         composeRule.onNodeWithTag("si_mission_pause_m-1").performClick()
         assertTrue(pauseClicked)
+    }
+
+    @Test
+    fun operationalEndpointsAndPatchMapping_sendAuthenticatedRequestsAndParseResponses() = runTest(testDispatcher) {
+        val requests = mutableListOf<String>()
+        val gateway = createMockGateway(this) { req ->
+            requests.add("${req.method} ${req.url.encodedPath}")
+            when {
+                req.url.encodedPath.endsWith("/github/check") -> 200 to """
+                    { "connected": true, "repo": "stassenaci-byte/ACI", "defaultBranch": "main", "permissions": { "pull": true, "push": true, "admin": false } }
+                """.trimIndent()
+                req.url.encodedPath.endsWith("/metrics") -> 200 to """
+                    { "current": { "computed_at": 1700000000000, "implementation_coverage_pct": 88.0, "verified_operational_pct": 12.0, "backlog_count": 4, "test_success_rate": 95.0, "pr_merge_rate": 0.0, "defect_escape_rate": 0.0 }, "history": [] }
+                """.trimIndent()
+                req.url.encodedPath.endsWith("/generate") -> 200 to """
+                    { "codeChangeId": "cc-1", "branchName": "aci-improve/fix-1", "safetyStatus": "passed", "aiUsed": true, "findings": [] }
+                """.trimIndent()
+                req.url.encodedPath.endsWith("/submit-pr") -> 201 to """
+                    { "branchName": "aci-improve/fix-1", "commitSha": "abc123def456", "prNumber": 42, "prUrl": "https://github.com/stassenaci-byte/ACI/pull/42" }
+                """.trimIndent()
+                req.url.encodedPath.endsWith("/check-ci") -> 200 to """
+                    { "branchName": "aci-improve/fix-1", "prNumber": 42, "prUrl": "https://github.com/stassenaci-byte/ACI/pull/42", "headSha": "abc123", "overallStatus": "failed", "failingStepSummary": "Unit tests failed", "failedJobs": [{ "runId": 10, "jobId": 20, "jobName": "backend-tests", "failedSteps": ["npm test"], "logExcerpt": "AssertionError" }] }
+                """.trimIndent()
+                req.url.encodedPath.endsWith("/repair") -> 200 to """
+                    { "outcome": "repaired", "attemptNumber": 1, "maxRetries": 2, "diagnosis": "Fixed null check", "branchName": "aci-improve/fix-1", "commitSha": "def789", "prNumber": 42, "prUrl": "https://github.com/stassenaci-byte/ACI/pull/42" }
+                """.trimIndent()
+                req.url.encodedPath.endsWith("/missions") && req.method == "POST" -> 201 to """
+                    { "mission": { "id": "m-learn", "title": "Learn", "objective": "Capture outcome", "status": "active", "priority": 70, "concurrency_limit": 1, "max_retries": 2 } }
+                """.trimIndent()
+                else -> 200 to """
+                    {
+                      "proposal": { "id": "p-99", "title": "Guard timeout", "status": "pr_open" },
+                      "code_patches": [{ "id": "pt-1", "code_change_id": "cc-1", "file_path": "backend/src/helper.ts", "action": "update", "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "byte_size": 42, "content_preview": "export const t = 0;" }],
+                      "code_changes": [],
+                      "test_runs": [],
+                      "repair_attempts": [],
+                      "approvals": []
+                    }
+                """.trimIndent()
+            }
+        }
+
+        val gh = gateway.checkImprovementGitHub("https://aci-test.workers.dev", 30).getOrThrow()
+        assertTrue(gh.connected)
+        assertTrue(gh.canPush)
+        assertEquals("stassenaci-byte/ACI", gh.repo)
+
+        val metrics = gateway.fetchImprovementMetrics("https://aci-test.workers.dev", 30).getOrThrow()
+        assertEquals(88.0, metrics.implementationCoveragePct, 0.01)
+
+        val gen = gateway.generateImprovementCode("https://aci-test.workers.dev", 30, "p-99").getOrThrow()
+        assertEquals("passed", gen.safetyStatus)
+
+        val pr = gateway.submitImprovementPr("https://aci-test.workers.dev", 30, "p-99").getOrThrow()
+        assertEquals(42, pr.prNumber)
+
+        val ci = gateway.checkImprovementCi("https://aci-test.workers.dev", 30, "p-99").getOrThrow()
+        assertEquals("failed", ci.overallStatus)
+        assertEquals("Unit tests failed", ci.failingStepSummary)
+
+        val repair = gateway.repairImprovementProposal("https://aci-test.workers.dev", 30, "p-99").getOrThrow()
+        assertEquals("repaired", repair.outcome)
+
+        val detail = gateway.fetchImprovementProposalDetail("https://aci-test.workers.dev", 30, "p-99").getOrThrow()
+        assertEquals(1, detail.codePatches.size)
+        assertEquals("backend/src/helper.ts", detail.codePatches[0].filePath)
+
+        val mission = gateway.createImprovementMission("https://aci-test.workers.dev", 30, "Learn", "Capture outcome", "p-99", "learn").getOrThrow()
+        assertEquals("m-learn", mission.id)
+
+        assertTrue(requests.contains("POST /v1/improvements/github/check"))
+        assertTrue(requests.contains("GET /v1/improvements/metrics"))
+        assertTrue(requests.contains("POST /v1/improvements/proposals/p-99/generate"))
+        assertTrue(requests.contains("POST /v1/improvements/proposals/p-99/submit-pr"))
+        assertTrue(requests.contains("POST /v1/improvements/proposals/p-99/check-ci"))
+        assertTrue(requests.contains("POST /v1/improvements/proposals/p-99/repair"))
+        assertTrue(requests.contains("GET /v1/improvements/proposals/p-99"))
+        assertTrue(requests.contains("POST /v1/improvements/missions"))
     }
 }

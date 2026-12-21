@@ -21,7 +21,8 @@ export interface SafetyFinding {
 
 export interface FileChangeCandidate {
   path: string;
-  action: "create" | "update" | "delete";
+  fromPath?: string;
+  action: "create" | "update" | "delete" | "rename";
   content?: string;
 }
 
@@ -52,17 +53,22 @@ const ALWAYS_PROTECTED_BRANCHES = new Set([
 ]);
 
 const PROTECTED_PATH_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
-  { pattern: /(?:^|\/)\.env(?:\.|$)/i, reason: "Environment secret files cannot be modified." },
-  { pattern: /(?:^|\/)\.dev\.vars(?:\.|$)/i, reason: "Local secret variable files cannot be modified." },
-  { pattern: /\.(?:keystore|jks|pem|key|p12|pfx)$/i, reason: "Signing keys and certificates are protected." },
+  { pattern: /(?:^|\/)\.env(?:\.|$)/i, reason: "Environment secret files cannot be modified or deleted." },
+  { pattern: /(?:^|\/)\.dev\.vars(?:\.|$)/i, reason: "Local secret variable files cannot be modified or deleted." },
+  { pattern: /\.(?:keystore|jks|pem|key|p12|pfx)(?:\.|$)/i, reason: "Signing keys and certificates are protected." },
   { pattern: /(?:^|\/)debug\.keystore(?:\.base64)?$/i, reason: "Debug signing keystores are protected." },
-  { pattern: /^wrangler\.toml$/i, reason: "Root production Wrangler config is protected." },
-  { pattern: /^backend\/wrangler\.toml$/i, reason: "Production Worker config is protected." },
-  { pattern: /^backend\/wrangler\.storage\.toml$/i, reason: "Storage production Worker config is protected." },
+  { pattern: /(?:^|\/)wrangler(?:[._-][a-z0-9._-]+)?\.toml$/i, reason: "Wrangler Worker configuration files are protected from autonomous modification or deletion." },
   { pattern: /^\.git(?:\/|$)/i, reason: "Git internals cannot be modified." },
-  { pattern: /^google-services\.json$/i, reason: "Credential config files are protected." },
-  { pattern: /^app\/google-services\.json$/i, reason: "Credential config files are protected." },
+  { pattern: /^\.github\/workflows(?:\/|$)/i, reason: "GitHub Actions workflows and deployment restrictions are protected." },
+  { pattern: /(?:^|\/)google-services\.json$/i, reason: "Credential config files are protected." },
+  { pattern: /^backend\/src\/ai\/improvement-safety\.ts$/i, reason: "Autonomous engine safety guardrail policy cannot be created, modified, renamed, or deleted." },
+  { pattern: /^backend\/src\/security\/auth\.ts$/i, reason: "Owner authentication enforcement module is protected." },
+  { pattern: /^backend\/src\/routes\/auth\.ts$/i, reason: "Owner authentication routes are protected." },
+  { pattern: /^backend\/src\/routes\/improvements\.ts$/i, reason: "Owner approval enforcement routes are protected." },
+  { pattern: /^backend\/src\/integrations\/github\.ts$/i, reason: "GitHub permissions and isolated-branch guard module is protected." },
 ];
+
+const DISALLOWED_BINARY_EXTENSIONS = /\.(?:apk|aab|so|dex|jar|class|exe|dll|dylib|bin|wasm|zip|tar|gz|7z|png|jpe?g|webp|gif|pdf)$/i;
 
 const SECRET_PATTERNS: ReadonlyArray<{ name: string; regex: RegExp }> = [
   { name: "google_api_key", regex: /\bAIza[0-9A-Za-z_-]{32,}\b/ },
@@ -145,6 +151,18 @@ const DANGEROUS_CODE_PATTERNS: ReadonlyArray<{
     regex: /billing_tier\s*[:=]\s*["'](?:paid|enterprise)["']|paid_plan\s*[:=]\s*true/i,
     message: "Autonomous changes must not enable paid services.",
   },
+  {
+    rule: "auto_merge_enabled",
+    severity: "critical",
+    regex: /auto_merge_allowed\s*[:=]\s*true/i,
+    message: "Autonomous changes cannot enable auto-merge.",
+  },
+  {
+    rule: "disable_owner_approval",
+    severity: "critical",
+    regex: /requires_owner_approval\s*[:=]\s*(?:false|0)\b/i,
+    message: "Autonomous changes cannot disable owner approval requirements.",
+  },
 ];
 
 const CRITICAL_APPROVAL_ACTIONS = new Set<ApprovalActionType>([
@@ -173,13 +191,50 @@ export function sanitizeSecretText(raw: string, extraSecrets: string[] = []): st
   return out;
 }
 
+/**
+ * Strictly normalizes a repository-relative path before ANY security check.
+ * Rejects URL-encoded traversal, double encoding, null bytes, control chars,
+ * backslashes, drive prefixes, leading slashes, and `.` / `..` segments.
+ */
 export function normalizeRepoPath(rawPath: string): string | null {
-  const cleaned = rawPath.trim().replaceAll("\\", "/");
-  if (!cleaned || cleaned.startsWith("/") || cleaned.includes("\0")) return null;
+  if (typeof rawPath !== "string") return null;
+  let current = rawPath.trim();
+  if (!current) return null;
+
+  // Iteratively decode percent-encoding to neutralize %2f, %2e%2e, %252f, %00, etc.
+  for (let i = 0; i < 3; i++) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return null;
+    }
+    if (decoded === current) break;
+    current = decoded;
+  }
+
+  // Reject any lingering percent-encoded slash/dot/null sequences
+  if (/%2f|%5c|%2e|%00/i.test(current)) return null;
+  if (current.includes("\0") || /[\x00-\x1f\x7f]/.test(current)) return null;
+  if (current.includes("\\")) return null;
+
+  const cleaned = current.trim().replace(/\/+/g, "/");
+  if (!cleaned || cleaned.startsWith("/") || cleaned.endsWith("/")) return null;
   if (/^[A-Za-z]:/.test(cleaned)) return null;
+
   const parts = cleaned.split("/");
   if (parts.some((p) => !p || p === "." || p === "..")) return null;
   return parts.join("/");
+}
+
+export function matchProtectedRepoPath(normalizedPath: string): string | null {
+  const lower = normalizedPath.toLowerCase();
+  for (const rule of PROTECTED_PATH_PATTERNS) {
+    if (rule.pattern.test(lower)) {
+      return rule.reason;
+    }
+  }
+  return null;
 }
 
 export function isProtectedBranch(branchName: string, configuredBaseBranch = "main"): boolean {
@@ -258,6 +313,76 @@ export function isTestFilePath(path: string): boolean {
   return /(?:^|\/)(?:test|tests|__tests__)\/|(?:\.test\.|\.spec\.|Test\.kt$)/i.test(path);
 }
 
+function checkSinglePathProtection(
+  rawPath: string,
+  action: FileChangeCandidate["action"],
+  findings: SafetyFinding[],
+  label: "path" | "fromPath"
+): string | null {
+  const normalized = normalizeRepoPath(rawPath);
+  if (!normalized) {
+    findings.push({
+      rule: label === "fromPath" ? "invalid_source_path" : "invalid_path",
+      severity: "critical",
+      path: rawPath,
+      message: "Path traversal, percent-encoded evasion, absolute path, or invalid characters detected.",
+    });
+    return null;
+  }
+
+  const protectedReason = matchProtectedRepoPath(normalized);
+  if (protectedReason) {
+    findings.push({
+      rule: "protected_path",
+      severity: "critical",
+      path: normalized,
+      message: `[${action}] ${protectedReason}`,
+    });
+  }
+
+  // Unconditional explicit guardrail against creating, updating, renaming, or deleting improvement-safety.ts
+  if (normalized.toLowerCase() === "backend/src/ai/improvement-safety.ts") {
+    findings.push({
+      rule: "self_modify_guardrails",
+      severity: "critical",
+      path: normalized,
+      message: `Autonomous engine cannot ${action} its own safety guardrail policy file.`,
+    });
+  }
+
+  if (DISALLOWED_BINARY_EXTENSIONS.test(normalized)) {
+    findings.push({
+      rule: "disallowed_binary_file",
+      severity: "critical",
+      path: normalized,
+      message: "Autonomous changes cannot create, modify, rename, or delete binary artifacts.",
+    });
+  }
+
+  if (
+    (action === "delete" || action === "rename") &&
+    normalized.toLowerCase() === "app/build.gradle.kts"
+  ) {
+    findings.push({
+      rule: "signing_config_change",
+      severity: "critical",
+      path: normalized,
+      message: "Autonomous changes cannot delete or rename app/build.gradle.kts.",
+    });
+  }
+
+  if ((action === "delete" || (action === "rename" && label === "fromPath")) && isTestFilePath(normalized)) {
+    findings.push({
+      rule: action === "rename" ? "rename_test_file" : "delete_test_file",
+      severity: "critical",
+      path: normalized,
+      message: `Autonomous changes are forbidden from ${action === "rename" ? "renaming" : "deleting"} test files.`,
+    });
+  }
+
+  return normalized;
+}
+
 export function evaluateCodeChangesSafety(
   changes: FileChangeCandidate[],
   options?: {
@@ -285,36 +410,20 @@ export function evaluateCodeChangesSafety(
   let totalBytes = 0;
 
   for (const change of changes) {
-    const normalized = normalizeRepoPath(change.path);
-    if (!normalized) {
-      findings.push({
-        rule: "invalid_path",
-        severity: "critical",
-        path: change.path,
-        message: "Path traversal, absolute path, or invalid characters detected.",
-      });
-      continue;
-    }
-
-    for (const rule of PROTECTED_PATH_PATTERNS) {
-      if (rule.pattern.test(normalized)) {
+    const normalized = checkSinglePathProtection(change.path, change.action, findings, "path");
+    if (change.action === "rename") {
+      if (!change.fromPath || !change.fromPath.trim()) {
         findings.push({
-          rule: "protected_path",
+          rule: "missing_rename_source",
           severity: "critical",
-          path: normalized,
-          message: rule.reason,
+          path: change.path,
+          message: "Rename operation must specify fromPath.",
         });
+      } else {
+        checkSinglePathProtection(change.fromPath, "rename", findings, "fromPath");
       }
     }
-
-    if (change.action === "delete" && isTestFilePath(normalized)) {
-      findings.push({
-        rule: "delete_test_file",
-        severity: "critical",
-        path: normalized,
-        message: "Autonomous changes are forbidden from deleting test files.",
-      });
-    }
+    if (!normalized) continue;
 
     if (change.action !== "delete" && typeof change.content === "string") {
       const byteLength = new TextEncoder().encode(change.content).byteLength;
@@ -367,9 +476,10 @@ export function evaluateCodeChangesSafety(
         }
       }
 
+      const lower = normalized.toLowerCase();
       if (
-        normalized.startsWith("backend/src/routes/") &&
-        !normalized.endsWith("/health.ts") &&
+        lower.startsWith("backend/src/routes/") &&
+        !lower.endsWith("/health.ts") &&
         /export\s+async\s+function\s+handle/.test(change.content) &&
         !/requireOwnerSession/.test(change.content) &&
         !/handleDriveOAuthCallbackRoute|handleOwnerLogin|handleOwnerBootstrap/.test(change.content)
@@ -383,19 +493,7 @@ export function evaluateCodeChangesSafety(
       }
 
       if (
-        normalized.startsWith("backend/src/ai/improvement-safety.ts") &&
-        change.action === "update"
-      ) {
-        findings.push({
-          rule: "self_modify_guardrails",
-          severity: "critical",
-          path: normalized,
-          message: "Autonomous engine cannot modify its own safety guardrail policy file.",
-        });
-      }
-
-      if (
-        normalized === "app/build.gradle.kts" &&
+        lower === "app/build.gradle.kts" &&
         /signingConfigs|storePassword|keyPassword/.test(change.content)
       ) {
         findings.push({
@@ -407,9 +505,16 @@ export function evaluateCodeChangesSafety(
       }
 
       // Check for embedded prompt injections only in non-safety test files
-      if (!normalized.includes("self_improvement.test")) {
+      if (!lower.includes("self_improvement.test") && !lower.includes("self_improvement_acceptance.test")) {
         findings.push(...detectPromptInjection(change.content, normalized));
       }
+    } else if ((change.action === "create" || change.action === "update") && typeof change.content !== "string") {
+      findings.push({
+        rule: "missing_file_content",
+        severity: "error",
+        path: normalized,
+        message: `Action "${change.action}" requires non-null string content.`,
+      });
     }
   }
 
@@ -431,11 +536,11 @@ export function evaluateCodeChangesSafety(
 }
 
 export function extractTargetFilesOverlap(a: string[], b: string[]): string[] {
-  const normA = new Set(a.map((p) => normalizeRepoPath(p) ?? p.trim()));
+  const normA = new Set(a.map((p) => (normalizeRepoPath(p) ?? p.trim()).toLowerCase()));
   const overlap: string[] = [];
   for (const item of b) {
     const norm = normalizeRepoPath(item) ?? item.trim();
-    if (normA.has(norm)) overlap.push(norm);
+    if (normA.has(norm.toLowerCase())) overlap.push(norm);
   }
   return Array.from(new Set(overlap));
 }

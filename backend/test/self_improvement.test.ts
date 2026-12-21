@@ -359,6 +359,10 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
         return new Response(JSON.stringify({ ref: body.ref }), { status: 201 });
       }
       if (url.includes("/git/ref/heads/aci-improve/") && (!init?.method || init.method === "GET")) {
+        const matchRef = createdBranches.find((r) => url.endsWith(`/${r.replace(/^refs\//, "")}`));
+        if (!matchRef) {
+          return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+        }
         return new Response(JSON.stringify({ object: { sha: "branch-sha-001" } }), { status: 200 });
       }
       if (url.includes("/git/commits/branch-sha-001")) {

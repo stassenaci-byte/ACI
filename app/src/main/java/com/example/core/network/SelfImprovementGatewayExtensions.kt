@@ -2,7 +2,10 @@ package com.example.core.network
 
 import com.example.core.model.ImprovementAuditItem
 import com.example.core.model.ImprovementCapabilityItem
+import com.example.core.model.ImprovementCiDiagnostics
 import com.example.core.model.ImprovementCodeChangeItem
+import com.example.core.model.ImprovementCodePatchItem
+import com.example.core.model.ImprovementGitHubCheckResult
 import com.example.core.model.ImprovementLearningItem
 import com.example.core.model.ImprovementMetricsSummary
 import com.example.core.model.ImprovementMissionItem
@@ -185,6 +188,19 @@ suspend fun BackendGateway.fetchImprovementProposalDetail(
                 createdAtMillis = it.createdAt
             )
         },
+        codePatches = res.codePatches.map {
+            ImprovementCodePatchItem(
+                id = it.id,
+                codeChangeId = it.codeChangeId,
+                filePath = it.filePath,
+                fromPath = it.fromPath,
+                action = it.action,
+                baseCommitSha = it.baseCommitSha,
+                contentSha256 = it.contentSha256,
+                byteSize = it.byteSize,
+                contentPreview = it.contentPreview
+            )
+        },
         testRuns = res.testRuns.map {
             ImprovementTestRunItem(
                 id = it.id,
@@ -219,6 +235,70 @@ suspend fun BackendGateway.planImprovementProposal(
     api.planImprovementProposal(proposalId)
 }.map { it.proposal.toModel() }
 
+suspend fun BackendGateway.generateImprovementCode(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    proposalId: String
+): Result<ImprovementGenerateCodeResponse> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.generateImprovementCodeChange(proposalId)
+}
+
+suspend fun BackendGateway.submitImprovementPr(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    proposalId: String
+): Result<ImprovementSubmitPrResponse> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.submitImprovementProposalPr(proposalId)
+}
+
+suspend fun BackendGateway.checkImprovementCi(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    proposalId: String
+): Result<ImprovementCiDiagnostics> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.checkImprovementProposalCi(proposalId)
+}.map { res ->
+    ImprovementCiDiagnostics(
+        branchName = res.branchName,
+        prNumber = res.prNumber,
+        prUrl = res.prUrl,
+        headSha = res.headSha,
+        overallStatus = res.overallStatus,
+        failingStepSummary = res.failingStepSummary,
+        failedJobCount = res.failedJobs.size
+    )
+}
+
+suspend fun BackendGateway.repairImprovementProposal(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    proposalId: String
+): Result<ImprovementRepairResponse> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.repairImprovementProposal(proposalId)
+}
+
+suspend fun BackendGateway.checkImprovementGitHub(
+    rawUrl: String,
+    timeoutSeconds: Int
+): Result<ImprovementGitHubCheckResult> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.checkImprovementGitHub()
+}.map { res ->
+    ImprovementGitHubCheckResult(
+        connected = res.connected,
+        repo = res.repo,
+        defaultBranch = res.defaultBranch,
+        canPush = res.permissions.push,
+        baseBranchSha = res.baseBranchSha
+    )
+}
+
+suspend fun BackendGateway.fetchImprovementMetrics(
+    rawUrl: String,
+    timeoutSeconds: Int
+): Result<ImprovementMetricsSummary> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.getImprovementMetrics()
+}.map { it.current.toModel() }
+
 suspend fun BackendGateway.decideImprovementProposal(
     rawUrl: String,
     timeoutSeconds: Int,
@@ -240,9 +320,18 @@ suspend fun BackendGateway.createImprovementMission(
     rawUrl: String,
     timeoutSeconds: Int,
     title: String,
-    objective: String
+    objective: String,
+    proposalId: String? = null,
+    taskType: String? = null
 ): Result<ImprovementMissionItem> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
-    api.createImprovementMission(ImprovementCreateMissionRequest(title = title, objective = objective))
+    api.createImprovementMission(
+        ImprovementCreateMissionRequest(
+            title = title,
+            objective = objective,
+            proposalId = proposalId,
+            taskType = taskType
+        )
+    )
 }.map { it.mission.toModel() }
 
 suspend fun BackendGateway.pauseImprovementMission(

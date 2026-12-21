@@ -106,9 +106,40 @@ data class ImprovementRepairAttemptItem(
     val createdAtMillis: Long = 0L
 )
 
+data class ImprovementCodePatchItem(
+    val id: String,
+    val codeChangeId: String,
+    val filePath: String,
+    val fromPath: String? = null,
+    val action: String,
+    val baseCommitSha: String? = null,
+    val contentSha256: String? = null,
+    val byteSize: Int = 0,
+    val contentPreview: String = ""
+)
+
+data class ImprovementCiDiagnostics(
+    val branchName: String,
+    val prNumber: Int? = null,
+    val prUrl: String? = null,
+    val headSha: String = "",
+    val overallStatus: String = "no_checks",
+    val failingStepSummary: String = "",
+    val failedJobCount: Int = 0
+)
+
+data class ImprovementGitHubCheckResult(
+    val connected: Boolean,
+    val repo: String,
+    val defaultBranch: String,
+    val canPush: Boolean,
+    val baseBranchSha: String? = null
+)
+
 data class ImprovementProposalDetail(
     val proposal: ImprovementProposalItem,
     val codeChanges: List<ImprovementCodeChangeItem> = emptyList(),
+    val codePatches: List<ImprovementCodePatchItem> = emptyList(),
     val testRuns: List<ImprovementTestRunItem> = emptyList(),
     val repairAttempts: List<ImprovementRepairAttemptItem> = emptyList()
 )

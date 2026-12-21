@@ -1040,11 +1040,23 @@ class AciViewModel(
 
     fun planImprovementProposal(proposalId: String) = selfImprovementController.planProposal(proposalId)
 
+    fun generateImprovementCode(proposalId: String) = selfImprovementController.generateCode(proposalId)
+
+    fun submitImprovementPr(proposalId: String) = selfImprovementController.submitPr(proposalId)
+
+    fun checkImprovementCi(proposalId: String) = selfImprovementController.checkCi(proposalId)
+
+    fun repairImprovementProposal(proposalId: String) = selfImprovementController.repairProposal(proposalId)
+
+    fun checkImprovementGitHub() = selfImprovementController.checkGitHubConnection()
+
+    fun refreshImprovementMetrics() = selfImprovementController.refreshMetrics()
+
     fun decideImprovementProposal(proposalId: String, decision: String, note: String? = null) =
         selfImprovementController.decideProposal(proposalId, decision, note)
 
-    fun createImprovementMission(title: String, objective: String) =
-        selfImprovementController.createMission(title, objective)
+    fun createImprovementMission(title: String, objective: String, proposalId: String? = null, taskType: String? = null) =
+        selfImprovementController.createMission(title, objective, proposalId, taskType)
 
     fun pauseImprovementMission(missionId: String) = selfImprovementController.pauseMission(missionId)
 

@@ -243,6 +243,14 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
   }
 
   const requestedModel = body.model?.trim() || getConfiguredGeminiModel(ctx.env);
+  const allowedModels = getAllowedGeminiModels(ctx.env);
+  if (!allowedModels.includes(requestedModel)) {
+    return jsonError(
+      400,
+      "AI_MODEL_NOT_ALLOWED",
+      `Model "${requestedModel}" is not allowed. Allowed models: ${allowedModels.join(", ")}.`
+    );
+  }
   const provider = new GeminiProvider(ctx.env);
 
   try {

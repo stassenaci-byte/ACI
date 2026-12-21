@@ -61,6 +61,7 @@ import {
   handleStorageStatus,
 } from "./routes/storage.js";
 import {
+  handleCheckProposalCi,
   handleCreateMission,
   handleCreateProposal,
   handleGenerateCodeChange,
@@ -76,6 +77,7 @@ import {
   handlePauseMission,
   handlePlanProposal,
   handleProposalDecision,
+  handleRepairProposal,
   handleResumeMission,
   handleSearchLearning,
   handleStepMission,
@@ -197,7 +199,9 @@ export function createWorkerRouter(): Router {
   router.post("/v1/improvements/proposals/:proposalId/plan", withDatabase(handlePlanProposal));
   router.post("/v1/improvements/proposals/:proposalId/generate", withDatabase(handleGenerateCodeChange));
   router.post("/v1/improvements/proposals/:proposalId/submit-pr", withDatabase(handleSubmitProposalPr));
+  router.post("/v1/improvements/proposals/:proposalId/check-ci", withDatabase(handleCheckProposalCi));
   router.post("/v1/improvements/proposals/:proposalId/verify", withDatabase(handleVerifyProposal));
+  router.post("/v1/improvements/proposals/:proposalId/repair", withDatabase(handleRepairProposal));
   router.post("/v1/improvements/proposals/:proposalId/decision", withDatabase(handleProposalDecision));
   router.get("/v1/improvements/missions", withDatabase(handleListMissions));
   router.post("/v1/improvements/missions", withDatabase(handleCreateMission));

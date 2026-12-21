@@ -38,7 +38,7 @@ export type ProposalStatus =
   | "blocked";
 
 export type MissionStatus = "active" | "paused" | "completed" | "failed" | "awaiting_approval";
-export type TaskType = "analyze" | "plan" | "generate_code" | "submit_pr" | "verify" | "repair";
+export type TaskType = "analyze" | "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn";
 export type TaskStatus =
   | "queued"
   | "running"
@@ -1248,11 +1248,21 @@ export async function searchLearningRecords(
   }));
 }
 
+export interface ProposalDetailDto {
+  proposal: ProposalDto;
+  code_changes: Array<Record<string, unknown>>;
+  code_patches: Array<Record<string, unknown>>;
+  test_runs: Array<Record<string, unknown>>;
+  repair_attempts: Array<Record<string, unknown>>;
+  approvals: Array<Record<string, unknown>>;
+  learning_records: Array<Record<string, unknown>>;
+}
+
 export async function getProposalDetail(
   db: D1Database,
   ownerId: string,
   proposalId: string
-): Promise<Record<string, unknown> | null> {
+): Promise<ProposalDetailDto | null> {
   const proposal = await getProposalById(db, ownerId, proposalId);
   if (!proposal) return null;
 
@@ -1299,6 +1309,27 @@ export async function getProposalDetail(
       .all<Record<string, unknown>>(),
   ]);
 
+  let codePatches: Array<Record<string, unknown>> = [];
+  try {
+    const patchRes = await db
+      .prepare(
+        `SELECT id, code_change_id, file_path, from_path, action, base_commit_sha,
+                content_sha256, byte_size, SUBSTR(COALESCE(content, ''), 1, 600) AS content_preview,
+                created_at
+         FROM improvement_code_patches
+         WHERE owner_id = ? AND proposal_id = ?
+         ORDER BY created_at DESC LIMIT 40`
+      )
+      .bind(ownerId, proposalId)
+      .all<Record<string, unknown>>();
+    codePatches = patchRes.results.map((p) => ({
+      ...p,
+      content_preview: sanitizeSecretText(String(p.content_preview ?? "")),
+    }));
+  } catch {
+    codePatches = [];
+  }
+
   return {
     proposal,
     code_changes: codeChanges.results.map((r) => ({
@@ -1306,6 +1337,7 @@ export async function getProposalDetail(
       files: safeParseJson(r.files_json as string, []),
       safety_findings: safeParseJson(r.safety_findings_json as string, []),
     })),
+    code_patches: codePatches,
     test_runs: testRuns.results,
     repair_attempts: repairAttempts.results,
     approvals: approvals.results,

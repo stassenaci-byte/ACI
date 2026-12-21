@@ -621,3 +621,100 @@ test("gemini-3.5-flash-lite defaults reject retired model, preserve legacy D1 co
   assert.ok(!errText.includes(secretKey));
   assert.ok(errText.includes("[REDACTED_KEY]"));
 });
+
+test("legacy conversation with null default_model recovers cleanly and rejected retired model never overwrites default_model", async () => {
+  const { env, db } = createTestEnv({
+    GEMINI_API_KEY: "AIzaSy-regression-test-key-000000",
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+    GEMINI_ALLOWED_MODELS: "gemini-3.5-flash-lite",
+  });
+  const token = await bootstrapOwner(env);
+  const ownerRow = await db.prepare("SELECT id FROM aci_owners LIMIT 1").first<{ id: string }>();
+  assert.ok(ownerRow?.id);
+
+  // Seed a legacy conversation where default_model is NULL
+  const nullConvId = "conv-legacy-null-model";
+  const now = Date.now() - 5_000;
+  await db
+    .prepare(
+      `INSERT INTO chat_conversations (id, owner_id, title, system_instruction, default_model, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, ?)`
+    )
+    .bind(nullConvId, ownerRow.id, "Null Model Thread", "Be helpful.", now, now)
+    .run();
+
+  // Sending a disallowed retired model returns 400 and must NOT overwrite default_model
+  const badRes = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/chat/turns", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: nullConvId,
+        prompt: "Try retired model",
+        model: "gemini-2.5-flash",
+      }),
+    }),
+    env
+  );
+  assert.equal(badRes.status, 400);
+  assert.equal(((await badRes.json()) as { code: string }).code, "AI_MODEL_NOT_ALLOWED");
+
+  const afterBad = await db
+    .prepare("SELECT default_model FROM chat_conversations WHERE id = ?")
+    .bind(nullConvId)
+    .first<{ default_model: string | null }>();
+  assert.equal(afterBad?.default_model, null);
+
+  // Continuing with body.model omitted selects gemini-3.5-flash-lite and repairs default_model
+  const okRes = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/chat/turns", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: nullConvId,
+        prompt: "Continue normally",
+      }),
+    }),
+    env,
+    async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      assert.ok(url.includes("/models/gemini-3.5-flash-lite:generateContent"));
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Recovered cleanly." }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(((await okRes.json()) as { model: string }).model, "gemini-3.5-flash-lite");
+
+  const afterOk = await db
+    .prepare("SELECT default_model FROM chat_conversations WHERE id = ?")
+    .bind(nullConvId)
+    .first<{ default_model: string | null }>();
+  assert.equal(afterOk?.default_model, "gemini-3.5-flash-lite");
+
+  // Sending a rejected retired model against the healthy conversation preserves gemini-3.5-flash-lite
+  const badRes2 = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/chat/turns", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversation_id: nullConvId,
+        prompt: "Try retired model again",
+        model: "gemini-2.5-flash",
+      }),
+    }),
+    env
+  );
+  assert.equal(badRes2.status, 400);
+  const afterBad2 = await db
+    .prepare("SELECT default_model FROM chat_conversations WHERE id = ?")
+    .bind(nullConvId)
+    .first<{ default_model: string | null }>();
+  assert.equal(afterBad2?.default_model, "gemini-3.5-flash-lite");
+});
+

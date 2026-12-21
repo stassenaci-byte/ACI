@@ -37,11 +37,50 @@ import {
   type RepoManifestFile,
 } from "../ai/improvement-engine.js";
 import {
+  diagnoseAndRepairProposalFromCi,
+  fetchCiFailureDiagnostics,
+} from "../ai/improvement-repair.js";
+import {
   requiresOwnerApproval,
   sanitizeSecretText,
   type FileChangeCandidate,
 } from "../ai/improvement-safety.js";
 import { GitHubClient, GitHubIntegrationError } from "../integrations/github.js";
+
+const VALID_TASK_TYPES = new Set<TaskType>([
+  "analyze",
+  "plan",
+  "generate_code",
+  "submit_pr",
+  "verify",
+  "repair",
+  "learn",
+]);
+
+function parseChangeCandidates(raw: unknown): FileChangeCandidate[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (c): c is Record<string, unknown> =>
+        Boolean(c && typeof c === "object" && typeof (c as Record<string, unknown>).path === "string")
+    )
+    .map((c) => {
+      const action: FileChangeCandidate["action"] =
+        c.action === "delete"
+          ? "delete"
+          : c.action === "rename"
+          ? "rename"
+          : c.action === "update"
+          ? "update"
+          : "create";
+      return {
+        path: String(c.path),
+        fromPath: typeof c.from_path === "string" ? c.from_path : typeof c.fromPath === "string" ? c.fromPath : undefined,
+        action,
+        content: typeof c.content === "string" ? c.content : undefined,
+      };
+    });
+}
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text();
@@ -219,14 +258,7 @@ export async function handleGenerateCodeChange(ctx: RouteContext): Promise<Respo
 
   try {
     const body = await readJsonBody(ctx.request);
-    const changesRaw = Array.isArray(body.changes) ? body.changes : undefined;
-    const changes: FileChangeCandidate[] | undefined = changesRaw
-      ?.filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object" && typeof (c as Record<string, unknown>).path === "string"))
-      .map((c) => ({
-        path: String(c.path),
-        action: c.action === "delete" ? "delete" : c.action === "update" ? "update" : "create",
-        content: typeof c.content === "string" ? c.content : undefined,
-      }));
+    const changes = Array.isArray(body.changes) ? parseChangeCandidates(body.changes) : undefined;
 
     const result = await generateAndValidateCodeChange(
       ctx.env,
@@ -251,28 +283,78 @@ export async function handleSubmitProposalPr(ctx: RouteContext): Promise<Respons
 
   try {
     const body = await readJsonBody(ctx.request);
-    const changesRaw = Array.isArray(body.changes) ? body.changes : [];
-    const changes: FileChangeCandidate[] = changesRaw
-      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object" && typeof (c as Record<string, unknown>).path === "string"))
-      .map((c) => ({
-        path: String(c.path),
-        action: c.action === "delete" ? "delete" : c.action === "update" ? "update" : "create",
-        content: typeof c.content === "string" ? c.content : undefined,
-      }));
-
-    if (changes.length === 0) {
-      return jsonError(400, "INVALID_INPUT", "At least one file change is required to open an isolated PR.");
-    }
+    const changes = parseChangeCandidates(body.changes);
 
     const result = await submitProposalPullRequest(ctx.env, auth.owner.ownerId, ctx.params.proposalId ?? "", {
-      changes,
+      changes: changes.length > 0 ? changes : undefined,
       branchName: typeof body.branch_name === "string" ? body.branch_name : undefined,
       commitMessage: typeof body.commit_message === "string" ? body.commit_message : undefined,
       prTitle: typeof body.pr_title === "string" ? body.pr_title : undefined,
       prBody: typeof body.pr_body === "string" ? body.pr_body : undefined,
+      expectedBaseSha: typeof body.expected_base_sha === "string" ? body.expected_base_sha : undefined,
       fetchImpl: ctx.fetchImpl,
     });
     return jsonOk(result, 201);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleCheckProposalCi(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    const diagnostics = await fetchCiFailureDiagnostics(
+      ctx.env,
+      auth.owner.ownerId,
+      ctx.params.proposalId ?? "",
+      {
+        branchName: typeof body.branch_name === "string" ? body.branch_name : undefined,
+        prNumber: typeof body.pr_number === "number" ? body.pr_number : undefined,
+        fetchImpl: ctx.fetchImpl,
+      }
+    );
+    return jsonOk(diagnostics);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleRepairProposal(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    const repairChanges = Array.isArray(body.changes) ? parseChangeCandidates(body.changes) : undefined;
+    const diagObj =
+      body.diagnostics && typeof body.diagnostics === "object" && !Array.isArray(body.diagnostics)
+        ? (body.diagnostics as Record<string, unknown>)
+        : null;
+    const result = await diagnoseAndRepairProposalFromCi(
+      ctx.env,
+      auth.owner.ownerId,
+      ctx.params.proposalId ?? "",
+      {
+        maxRetries: typeof body.max_retries === "number" ? body.max_retries : undefined,
+        diagnosticsOverride: diagObj
+          ? {
+              suiteName: String(diagObj.suite_name ?? "ci_verification"),
+              rootCauseSummary:
+                typeof diagObj.root_cause_summary === "string" ? diagObj.root_cause_summary : undefined,
+              failureLogExcerpt: String(diagObj.failure_log_excerpt ?? ""),
+              failedFiles: Array.isArray(diagObj.failed_files)
+                ? diagObj.failed_files.map(String)
+                : undefined,
+            }
+          : undefined,
+        repairChangesOverride: repairChanges && repairChanges.length > 0 ? repairChanges : undefined,
+        fetchImpl: ctx.fetchImpl,
+      }
+    );
+    return jsonOk(result, result.outcome === "blocked_policy" ? 422 : 200);
   } catch (err) {
     return handleError(err);
   }
@@ -418,13 +500,17 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
     });
 
     if (typeof body.proposal_id === "string") {
+      const requestedTaskType = typeof body.task_type === "string" ? body.task_type : "plan";
+      if (!VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
+        return jsonError(400, "INVALID_TASK_TYPE", `task_type must be one of: ${Array.from(VALID_TASK_TYPES).join(", ")}.`);
+      }
       const proposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, body.proposal_id);
       if (proposal) {
         await enqueueImprovementTask(ctx.env.DB, {
           ownerId: auth.owner.ownerId,
           missionId: mission.id,
           proposalId: proposal.id,
-          taskType: (typeof body.task_type === "string" ? body.task_type : "plan") as TaskType,
+          taskType: requestedTaskType as TaskType,
           priority: proposal.priority_score,
           targetFiles: proposal.target_files,
           maxAttempts: Math.max(1, mission.max_retries + 1),

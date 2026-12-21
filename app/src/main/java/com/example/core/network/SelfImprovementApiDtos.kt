@@ -71,6 +71,9 @@ data class ImprovementAnalyzeResponse(
     @Json(name = "snapshotId") val snapshotId: String = "",
     @Json(name = "sourceMode") val sourceMode: String = "snapshot",
     @Json(name = "fileCount") val fileCount: Int = 0,
+    @Json(name = "inspectedFiles") val inspectedFiles: List<String> = emptyList(),
+    @Json(name = "cachedFiles") val cachedFiles: List<String> = emptyList(),
+    @Json(name = "uninspectedFiles") val uninspectedFiles: List<String> = emptyList(),
     @Json(name = "proposalsCreated") val proposalsCreated: Int = 0,
     @Json(name = "proposalsDeduplicated") val proposalsDeduplicated: Int = 0,
     @Json(name = "promptInjectionWarnings") val promptInjectionWarnings: Int = 0,
@@ -162,11 +165,95 @@ data class ImprovementRepairAttemptDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class ImprovementCodePatchDto(
+    val id: String = "",
+    @Json(name = "code_change_id") val codeChangeId: String = "",
+    @Json(name = "file_path") val filePath: String = "",
+    @Json(name = "from_path") val fromPath: String? = null,
+    val action: String = "update",
+    @Json(name = "base_commit_sha") val baseCommitSha: String? = null,
+    @Json(name = "content_sha256") val contentSha256: String? = null,
+    @Json(name = "byte_size") val byteSize: Int = 0,
+    @Json(name = "content_preview") val contentPreview: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class ImprovementProposalDetailResponse(
     val proposal: ImprovementProposalDto,
     @Json(name = "code_changes") val codeChanges: List<ImprovementCodeChangeDto> = emptyList(),
+    @Json(name = "code_patches") val codePatches: List<ImprovementCodePatchDto> = emptyList(),
     @Json(name = "test_runs") val testRuns: List<ImprovementTestRunDto> = emptyList(),
     @Json(name = "repair_attempts") val repairAttempts: List<ImprovementRepairAttemptDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementGenerateCodeResponse(
+    @Json(name = "codeChangeId") val codeChangeId: String = "",
+    @Json(name = "branchName") val branchName: String = "",
+    @Json(name = "baseCommitSha") val baseCommitSha: String? = null,
+    @Json(name = "safetyStatus") val safetyStatus: String = "passed",
+    val provider: String = "",
+    val model: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementSubmitPrResponse(
+    @Json(name = "branchName") val branchName: String = "",
+    @Json(name = "commitSha") val commitSha: String = "",
+    @Json(name = "prNumber") val prNumber: Int = 0,
+    @Json(name = "prUrl") val prUrl: String = "",
+    @Json(name = "prUpdated") val prUpdated: Boolean = false,
+    @Json(name = "codeChangeId") val codeChangeId: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementFailedJobRefDto(
+    @Json(name = "jobId") val jobId: Long = 0L,
+    @Json(name = "jobName") val jobName: String = "",
+    @Json(name = "failedSteps") val failedSteps: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementCheckCiResponse(
+    @Json(name = "branchName") val branchName: String = "",
+    @Json(name = "prNumber") val prNumber: Int? = null,
+    @Json(name = "prUrl") val prUrl: String? = null,
+    @Json(name = "headSha") val headSha: String = "",
+    @Json(name = "overallStatus") val overallStatus: String = "no_checks",
+    @Json(name = "failingStepSummary") val failingStepSummary: String = "",
+    @Json(name = "failedJobs") val failedJobs: List<ImprovementFailedJobRefDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementRepairResponse(
+    val outcome: String = "",
+    @Json(name = "attemptNumber") val attemptNumber: Int = 0,
+    @Json(name = "maxRetries") val maxRetries: Int = 0,
+    val diagnosis: String = "",
+    @Json(name = "commitSha") val commitSha: String? = null,
+    @Json(name = "branchName") val branchName: String? = null,
+    @Json(name = "prNumber") val prNumber: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementGitHubPermissionsDto(
+    val pull: Boolean = false,
+    val push: Boolean = false,
+    val admin: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementGitHubCheckResponse(
+    val connected: Boolean = false,
+    val repo: String = "",
+    @Json(name = "defaultBranch") val defaultBranch: String = "main",
+    val permissions: ImprovementGitHubPermissionsDto = ImprovementGitHubPermissionsDto(),
+    @Json(name = "baseBranchSha") val baseBranchSha: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementMetricsResponse(
+    val current: ImprovementMetricsDto = ImprovementMetricsDto()
 )
 
 @JsonClass(generateAdapter = true)
@@ -224,7 +311,9 @@ data class ImprovementCreateMissionRequest(
     val title: String,
     val objective: String,
     val priority: Int = 60,
-    @Json(name = "max_retries") val maxRetries: Int = 2
+    @Json(name = "max_retries") val maxRetries: Int = 2,
+    @Json(name = "proposal_id") val proposalId: String? = null,
+    @Json(name = "task_type") val taskType: String? = null
 )
 
 @JsonClass(generateAdapter = true)

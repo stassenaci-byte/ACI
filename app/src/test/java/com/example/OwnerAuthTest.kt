@@ -29,9 +29,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -54,6 +55,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -90,9 +92,12 @@ class OwnerAuthTest {
         override fun decode(value: String): ByteArray = Base64.getDecoder().decode(value)
     }
 
-    @After
-    fun tearDownMainDispatcher() {
-        Dispatchers.resetMain()
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun tearDownMainDispatcher() {
+            Dispatchers.resetMain()
+        }
     }
 
     private fun createTestDataStore(scope: TestScope, fileName: String): DataStore<Preferences> =
@@ -634,7 +639,7 @@ class OwnerAuthTest {
             assertNull(store.getCachedValidToken())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -719,7 +724,7 @@ class OwnerAuthTest {
             assertTrue(sessionDataStore.data.first().asMap().isEmpty())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -786,7 +791,7 @@ class OwnerAuthTest {
             assertTrue(dataStore.data.first().asMap().isEmpty())
             assertFalse(store.clearSessionIfMatches("tok-shared-1234567890"))
         } finally {
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -863,7 +868,7 @@ class OwnerAuthTest {
             assertFalse(dataStore.data.first().asMap().isEmpty())
             assertTrue(invalidatedEvents.isEmpty())
         } finally {
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -944,7 +949,7 @@ class OwnerAuthTest {
             assertNull(freshStore.getCachedValidToken())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -1101,7 +1106,7 @@ class OwnerAuthTest {
             assertEquals("newest-tok-1", freshStore.getCachedValidToken())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -1358,7 +1363,7 @@ class OwnerAuthTest {
                 )
             )
         } finally {
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -1441,7 +1446,7 @@ class OwnerAuthTest {
             assertEquals("auth-race-tok-123456", store.getCachedValidToken())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -1675,7 +1680,7 @@ class OwnerAuthTest {
             assertNull(coldRevokedStore.getCachedValidToken())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -1776,7 +1781,8 @@ class OwnerAuthTest {
             assertNull(loginStore.getCachedValidToken())
             assertTrue(loginDs.data.first().asMap().isEmpty())
         } finally {
-            dsScope.cancel()
+            vmStore.clear()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -1861,7 +1867,7 @@ class OwnerAuthTest {
             assertTrue(sessionDataStore.data.first().asMap().isEmpty())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -1926,7 +1932,7 @@ class OwnerAuthTest {
             assertTrue(sessionDataStore.data.first().asMap().isEmpty())
         } finally {
             vmStore.clear()
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 
@@ -2029,7 +2035,7 @@ class OwnerAuthTest {
             assertNull(unauthResult)
             assertEquals("memory-cancel-tok-1234", store.getCachedValidToken())
         } finally {
-            dsScope.cancel()
+            dsScope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
 }

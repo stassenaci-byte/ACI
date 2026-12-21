@@ -59,6 +59,42 @@ export interface GitHubPullRequestResult {
   baseBranch: string;
   title: string;
   draft: boolean;
+  headSha?: string | null;
+  baseSha?: string | null;
+  mergeable?: boolean | null;
+}
+
+export interface GitHubCompareResult {
+  status: string;
+  aheadBy: number;
+  behindBy: number;
+  totalCommits: number;
+  baseCommitSha: string | null;
+}
+
+export interface GitHubWorkflowRun {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  headBranch: string;
+  headSha: string;
+  htmlUrl: string | null;
+}
+
+export interface GitHubWorkflowJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  htmlUrl: string | null;
+  failedSteps: string[];
+}
+
+export interface GitHubBoundedReadResult {
+  files: Array<{ path: string; sha: string; content: string; sizeBytes: number }>;
+  skipped: Array<{ path: string; reason: string }>;
+  totalBytes: number;
 }
 
 function assertSafeRepo(repo: string): [string, string] {
@@ -182,6 +218,51 @@ export class GitHubClient {
     }
   }
 
+  private async requestText(
+    path: string,
+    init?: {
+      method?: string;
+      accept?: string;
+      maxBytes?: number;
+    }
+  ): Promise<string> {
+    if (!path.startsWith("/")) {
+      throw new GitHubIntegrationError(400, "GITHUB_INVALID_PATH", "Invalid GitHub API path.");
+    }
+    const url = new URL(`${GITHUB_API_BASE}${path}`);
+    if (url.origin !== GITHUB_API_BASE) {
+      throw new GitHubIntegrationError(400, "GITHUB_SSRF_BLOCKED", "Refusing non-GitHub API origin.");
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+    try {
+      const res = await this.fetchImpl(url.toString(), {
+        method: init?.method ?? "GET",
+        headers: {
+          Accept: init?.accept ?? "application/vnd.github+json",
+          Authorization: `Bearer ${this.token}`,
+          "User-Agent": "ACI-Self-Improvement-Engine/1.0",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+        signal: controller.signal,
+      });
+
+      const text = await res.text();
+      if (!res.ok) {
+        throw mapGitHubError(res.status, text, this.token);
+      }
+      const cap = init?.maxBytes ?? 64_000;
+      return sanitizeSecretText(text.slice(0, cap), [this.token]);
+    } catch (err) {
+      if (err instanceof GitHubIntegrationError) throw err;
+      const msg = err instanceof Error ? sanitizeSecretText(err.message, [this.token]) : "Network error";
+      throw new GitHubIntegrationError(502, "GITHUB_NETWORK_ERROR", `GitHub request failed: ${msg}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private repoPath(suffix: string): string {
     return `/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repoName)}${suffix}`;
   }
@@ -289,6 +370,81 @@ export class GitHubClient {
     throw new GitHubIntegrationError(422, "GITHUB_UNSUPPORTED_ENCODING", "File content is not base64 UTF-8.");
   }
 
+  async readFilesBounded(
+    paths: string[],
+    ref = this.baseBranch,
+    options?: {
+      maxFiles?: number;
+      maxBytesPerFile?: number;
+      maxTotalBytes?: number;
+      extraSecrets?: string[];
+    }
+  ): Promise<GitHubBoundedReadResult> {
+    const maxFiles = Math.max(1, Math.min(40, options?.maxFiles ?? 16));
+    const maxBytesPerFile = Math.max(512, Math.min(120_000, options?.maxBytesPerFile ?? 40_000));
+    const maxTotalBytes = Math.max(1024, Math.min(500_000, options?.maxTotalBytes ?? 180_000));
+    const files: GitHubBoundedReadResult["files"] = [];
+    const skipped: GitHubBoundedReadResult["skipped"] = [];
+    let totalBytes = 0;
+
+    for (const rawPath of paths.slice(0, maxFiles)) {
+      const normalized = normalizeRepoPath(rawPath);
+      if (!normalized) {
+        skipped.push({ path: rawPath, reason: "invalid_path" });
+        continue;
+      }
+      if (totalBytes >= maxTotalBytes) {
+        skipped.push({ path: normalized, reason: "total_byte_budget_exhausted" });
+        continue;
+      }
+      try {
+        const fetched = await this.readFile(normalized, ref);
+        const bytes = new TextEncoder().encode(fetched.content).byteLength;
+        if (bytes > maxBytesPerFile) {
+          skipped.push({ path: normalized, reason: `exceeds_max_file_bytes_${maxBytesPerFile}` });
+          continue;
+        }
+        if (totalBytes + bytes > maxTotalBytes) {
+          skipped.push({ path: normalized, reason: "would_exceed_total_byte_budget" });
+          continue;
+        }
+        files.push({
+          path: fetched.path,
+          sha: fetched.sha,
+          content: sanitizeSecretText(fetched.content, [this.token, ...(options?.extraSecrets ?? [])]),
+          sizeBytes: bytes,
+        });
+        totalBytes += bytes;
+      } catch (err) {
+        const reason = err instanceof GitHubIntegrationError ? err.code : "read_failed";
+        skipped.push({ path: normalized, reason });
+      }
+    }
+    if (paths.length > maxFiles) {
+      for (const extra of paths.slice(maxFiles, maxFiles + 20)) {
+        skipped.push({ path: extra, reason: `exceeds_max_files_${maxFiles}` });
+      }
+    }
+    return { files, skipped, totalBytes };
+  }
+
+  async compareCommits(base: string, head: string): Promise<GitHubCompareResult> {
+    const res = await this.requestJson<{
+      status?: string;
+      ahead_by?: number;
+      behind_by?: number;
+      total_commits?: number;
+      base_commit?: { sha?: string };
+    }>(this.repoPath(`/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`));
+    return {
+      status: res.status ?? "unknown",
+      aheadBy: Number(res.ahead_by ?? 0),
+      behindBy: Number(res.behind_by ?? 0),
+      totalCommits: Number(res.total_commits ?? 0),
+      baseCommitSha: res.base_commit?.sha ?? null,
+    };
+  }
+
   async createIsolatedBranch(branchName: string, fromBranch = this.baseBranch): Promise<{
     branchName: string;
     commitSha: string;
@@ -312,6 +468,7 @@ export class GitHubClient {
     branchName: string;
     commitMessage: string;
     changes: FileChangeCandidate[];
+    expectedParentSha?: string;
     extraSecrets?: string[];
   }): Promise<{ commitSha: string; treeSha: string; filesCommitted: string[] }> {
     const validation = validateIsolatedBranchName(params.branchName, this.baseBranch);
@@ -335,6 +492,13 @@ export class GitHubClient {
     }
 
     const parentSha = await this.getBranchHeadSha(params.branchName);
+    if (params.expectedParentSha && parentSha !== params.expectedParentSha) {
+      throw new GitHubIntegrationError(
+        409,
+        "GITHUB_STALE_BASE_CONFLICT",
+        `Branch "${params.branchName}" moved from ${params.expectedParentSha.slice(0, 7)} to ${parentSha.slice(0, 7)}. Refusing stale commit.`
+      );
+    }
     const parentCommit = await this.requestJson<{ tree?: { sha?: string } }>(
       this.repoPath(`/git/commits/${encodeURIComponent(parentSha)}`)
     );
@@ -355,6 +519,26 @@ export class GitHubClient {
       const normalized = normalizeRepoPath(change.path)!;
       if (change.action === "delete") {
         treeItems.push({ path: normalized, mode: "100644", type: "blob", sha: null });
+        committedPaths.push(normalized);
+      } else if (change.action === "rename") {
+        const fromNormalized = normalizeRepoPath(change.fromPath ?? "")!;
+        const sourceContent =
+          typeof change.content === "string"
+            ? change.content
+            : (await this.readFile(fromNormalized, params.branchName)).content;
+        const blob = await this.requestJson<{ sha?: string }>(this.repoPath("/git/blobs"), {
+          method: "POST",
+          body: {
+            content: sourceContent,
+            encoding: "utf-8",
+          },
+        });
+        if (!blob.sha) {
+          throw new GitHubIntegrationError(502, "GITHUB_BLOB_ERROR", `Failed to create blob for ${normalized}.`);
+        }
+        treeItems.push({ path: fromNormalized, mode: "100644", type: "blob", sha: null });
+        treeItems.push({ path: normalized, mode: "100644", type: "blob", sha: blob.sha });
+        committedPaths.push(`${fromNormalized} -> ${normalized}`);
       } else {
         const blob = await this.requestJson<{ sha?: string }>(this.repoPath("/git/blobs"), {
           method: "POST",
@@ -367,8 +551,8 @@ export class GitHubClient {
           throw new GitHubIntegrationError(502, "GITHUB_BLOB_ERROR", `Failed to create blob for ${normalized}.`);
         }
         treeItems.push({ path: normalized, mode: "100644", type: "blob", sha: blob.sha });
+        committedPaths.push(normalized);
       }
-      committedPaths.push(normalized);
     }
 
     const newTree = await this.requestJson<{ sha?: string }>(this.repoPath("/git/trees"), {
@@ -468,6 +652,130 @@ export class GitHubClient {
       htmlUrl: run.html_url ?? null,
       summary: run.output?.summary ? sanitizeSecretText(run.output.summary, [this.token]) : null,
     }));
+  }
+
+  async getPullRequest(prNumber: number): Promise<GitHubPullRequestResult> {
+    if (!Number.isInteger(prNumber) || prNumber <= 0) {
+      throw new GitHubIntegrationError(400, "GITHUB_INVALID_PR", "Invalid pull request number.");
+    }
+    const pr = await this.requestJson<{
+      number: number;
+      html_url: string;
+      state: string;
+      title: string;
+      draft?: boolean;
+      mergeable?: boolean | null;
+      head?: { ref?: string; sha?: string };
+      base?: { ref?: string; sha?: string };
+    }>(this.repoPath(`/pulls/${prNumber}`));
+    return {
+      number: pr.number,
+      url: pr.html_url,
+      state: pr.state,
+      headBranch: pr.head?.ref ?? "",
+      baseBranch: pr.base?.ref ?? this.baseBranch,
+      title: pr.title,
+      draft: Boolean(pr.draft),
+      headSha: pr.head?.sha ?? null,
+      baseSha: pr.base?.sha ?? null,
+      mergeable: pr.mergeable ?? null,
+    };
+  }
+
+  async updatePullRequest(
+    prNumber: number,
+    updates: { title?: string; body?: string; state?: "open" | "closed" }
+  ): Promise<GitHubPullRequestResult> {
+    if (!Number.isInteger(prNumber) || prNumber <= 0) {
+      throw new GitHubIntegrationError(400, "GITHUB_INVALID_PR", "Invalid pull request number.");
+    }
+    const payload: Record<string, unknown> = {};
+    if (typeof updates.title === "string") payload.title = sanitizeSecretText(updates.title.slice(0, 120), [this.token]);
+    if (typeof updates.body === "string") payload.body = sanitizeSecretText(updates.body.slice(0, 8000), [this.token]);
+    if (updates.state === "open" || updates.state === "closed") payload.state = updates.state;
+
+    const pr = await this.requestJson<{
+      number: number;
+      html_url: string;
+      state: string;
+      title: string;
+      draft?: boolean;
+      head?: { ref?: string; sha?: string };
+      base?: { ref?: string; sha?: string };
+    }>(this.repoPath(`/pulls/${prNumber}`), {
+      method: "PATCH",
+      body: payload,
+    });
+    return {
+      number: pr.number,
+      url: pr.html_url,
+      state: pr.state,
+      headBranch: pr.head?.ref ?? "",
+      baseBranch: pr.base?.ref ?? this.baseBranch,
+      title: pr.title,
+      draft: Boolean(pr.draft),
+      headSha: pr.head?.sha ?? null,
+      baseSha: pr.base?.sha ?? null,
+    };
+  }
+
+  async listWorkflowRunsForRef(headRef: string): Promise<GitHubWorkflowRun[]> {
+    const res = await this.requestJson<{
+      workflow_runs?: Array<{
+        id: number;
+        name?: string;
+        status?: string;
+        conclusion?: string | null;
+        head_branch?: string;
+        head_sha?: string;
+        html_url?: string | null;
+      }>;
+    }>(this.repoPath(`/actions/runs?branch=${encodeURIComponent(headRef)}&per_page=10`));
+    return (res.workflow_runs ?? []).map((r) => ({
+      id: r.id,
+      name: r.name ?? "workflow",
+      status: r.status ?? "unknown",
+      conclusion: r.conclusion ?? null,
+      headBranch: r.head_branch ?? headRef,
+      headSha: r.head_sha ?? "",
+      htmlUrl: r.html_url ?? null,
+    }));
+  }
+
+  async listJobsForRun(runId: number): Promise<GitHubWorkflowJob[]> {
+    if (!Number.isInteger(runId) || runId <= 0) {
+      throw new GitHubIntegrationError(400, "GITHUB_INVALID_RUN", "Invalid workflow run ID.");
+    }
+    const res = await this.requestJson<{
+      jobs?: Array<{
+        id: number;
+        name?: string;
+        status?: string;
+        conclusion?: string | null;
+        html_url?: string | null;
+        steps?: Array<{ name?: string; conclusion?: string | null }>;
+      }>;
+    }>(this.repoPath(`/actions/runs/${runId}/jobs?per_page=30`));
+    return (res.jobs ?? []).map((j) => ({
+      id: j.id,
+      name: j.name ?? "job",
+      status: j.status ?? "unknown",
+      conclusion: j.conclusion ?? null,
+      htmlUrl: j.html_url ?? null,
+      failedSteps: (j.steps ?? [])
+        .filter((s) => s.conclusion === "failure" || s.conclusion === "timed_out")
+        .map((s) => s.name ?? "unnamed_step"),
+    }));
+  }
+
+  async getJobLogs(jobId: number, maxBytes = 16_000): Promise<string> {
+    if (!Number.isInteger(jobId) || jobId <= 0) {
+      throw new GitHubIntegrationError(400, "GITHUB_INVALID_JOB", "Invalid workflow job ID.");
+    }
+    return this.requestText(this.repoPath(`/actions/jobs/${jobId}/logs`), {
+      accept: "application/vnd.github+json",
+      maxBytes: Math.max(1000, Math.min(64_000, maxBytes)),
+    });
   }
 
   async mergePullRequest(_prNumber: number, _ownerApproved: boolean): Promise<never> {

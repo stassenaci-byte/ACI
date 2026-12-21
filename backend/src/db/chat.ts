@@ -137,7 +137,7 @@ export async function touchChatConversation(
       `UPDATE chat_conversations
        SET title = COALESCE(?, title),
            system_instruction = COALESCE(?, system_instruction),
-           default_model = COALESCE(?, default_model),
+           default_model = COALESCE(NULLIF(TRIM(?), ''), default_model),
            updated_at = ?
        WHERE id = ? AND owner_id = ?`
     )

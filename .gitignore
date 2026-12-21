@@ -19,3 +19,8 @@ debug.keystore
 debug.keystore.base64
 .android-preview/
 .wrangler/
+backend/dist-test/
+dist-test/
+backend/.wrangler/
+backend/node_modules/
+*.js.map

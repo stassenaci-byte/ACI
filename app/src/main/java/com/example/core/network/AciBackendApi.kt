@@ -744,6 +744,30 @@ interface AciBackendApi {
         @Path("proposalId") proposalId: String
     ): Response<ImprovementPlanResponse>
 
+    @POST("v1/improvements/proposals/{proposalId}/generate")
+    suspend fun generateImprovementCodeChange(
+        @Path("proposalId") proposalId: String,
+        @Body request: Map<String, String> = emptyMap()
+    ): Response<ImprovementGenerateCodeResponse>
+
+    @POST("v1/improvements/proposals/{proposalId}/submit-pr")
+    suspend fun submitImprovementProposalPr(
+        @Path("proposalId") proposalId: String,
+        @Body request: Map<String, String> = emptyMap()
+    ): Response<ImprovementSubmitPrResponse>
+
+    @POST("v1/improvements/proposals/{proposalId}/check-ci")
+    suspend fun checkImprovementProposalCi(
+        @Path("proposalId") proposalId: String,
+        @Body request: Map<String, String> = emptyMap()
+    ): Response<ImprovementCheckCiResponse>
+
+    @POST("v1/improvements/proposals/{proposalId}/repair")
+    suspend fun repairImprovementProposal(
+        @Path("proposalId") proposalId: String,
+        @Body request: Map<String, String> = emptyMap()
+    ): Response<ImprovementRepairResponse>
+
     @POST("v1/improvements/proposals/{proposalId}/decision")
     suspend fun submitImprovementDecision(
         @Path("proposalId") proposalId: String,
@@ -772,6 +796,12 @@ interface AciBackendApi {
     suspend fun stepImprovementMission(
         @Path("missionId") missionId: String
     ): Response<ImprovementStepMissionResponse>
+
+    @GET("v1/improvements/metrics")
+    suspend fun getImprovementMetrics(): Response<ImprovementMetricsResponse>
+
+    @POST("v1/improvements/github/check")
+    suspend fun checkImprovementGitHub(): Response<ImprovementGitHubCheckResponse>
 
     @GET("v1/improvements/learning")
     suspend fun searchImprovementLearning(
