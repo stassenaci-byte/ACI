@@ -104,6 +104,18 @@ test("Memory records support authenticated create, search, read, update and dele
   );
   assert.equal(oversizedQuery.status, 400);
 
+  const oversizedLimit = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/records?limit=101", { headers }),
+    env
+  );
+  assert.equal(oversizedLimit.status, 400);
+
+  const invalidLayerFilter = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/records?layer=imaginary", { headers }),
+    env
+  );
+  assert.equal(invalidLayerFilter.status, 400);
+
   const invalidUpdate = await handleWorkerRequest(
     new Request(`https://aci.example.workers.dev/v1/memory/records/${id}`, {
       method: "PUT",
