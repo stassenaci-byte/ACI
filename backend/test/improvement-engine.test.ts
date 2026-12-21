@@ -27,11 +27,22 @@ test("improvement plan is deterministic apart from its generated timestamp", () 
   assert.deepEqual(first.summary, second.summary);
 });
 
-test("improvement plan endpoint requires owner authentication", async () => {
+test("improvement plan and proposal endpoints require owner authentication", async () => {
   const { env } = createTestEnv();
-  const response = await handleWorkerRequest(
-    new Request("https://aci.example.workers.dev/v1/improvements/plan"),
-    env
-  );
-  assert.equal(response.status, 401);
+  for (const [path, method] of [
+    ["/v1/improvements/plan", "GET"],
+    ["/v1/improvements/proposals", "GET"],
+    ["/v1/improvements/proposals", "POST"],
+    ["/v1/improvements/proposals/00000000-0000-4000-8000-000000000000", "PATCH"],
+  ] as const) {
+    const response = await handleWorkerRequest(
+      new Request(`https://aci.example.workers.dev${path}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: method === "POST" || method === "PATCH" ? JSON.stringify({ capability_id: "knowledge_memory", decision: "approve" }) : undefined,
+      }),
+      env
+    );
+    assert.equal(response.status, 401, `${method} ${path}`);
+  }
 });
