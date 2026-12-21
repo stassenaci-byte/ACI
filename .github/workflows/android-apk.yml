@@ -3,6 +3,12 @@ name: ACI Android APK Build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - '.github/workflows/android-apk.yml'
 
 permissions:
   contents: read
