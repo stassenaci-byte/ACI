@@ -1,0 +1,56 @@
+name: ACI Pull Request Verification
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "wrangler.toml"
+      - ".nvmrc"
+      - ".github/workflows/aci-pr-verify.yml"
+      - ".github/workflows/aci-deploy-verify.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aci-pr-verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  backend-verify:
+    name: Backend Typecheck, Tests & Dry-Runs (No Deploy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout PR source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run backend test suite
+        run: npm test
+
+      - name: Validate isolated test configuration
+        run: npm run test:env:validate
+
+      - name: Wrangler production-config dry-run (no deploy)
+        run: npx wrangler deploy --config wrangler.toml --dry-run
+
+      - name: Wrangler storage-config dry-run (no deploy)
+        run: npx wrangler deploy --config wrangler.storage.toml --dry-run
