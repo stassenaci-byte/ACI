@@ -57,6 +57,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.core.model.OwnerAuthState
 import com.example.ui.components.AciTopBar
 import com.example.ui.components.ActiveTaskBanner
 import com.example.ui.screens.CreationsScreen
@@ -143,6 +144,8 @@ fun AciAppShell(viewModel: AciViewModel) {
     val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
     val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
     val turns by viewModel.conversationTurns.collectAsStateWithLifecycle()
+    val chatHistory by viewModel.chatHistory.collectAsStateWithLifecycle()
+    val isLoadingChatHistory by viewModel.isLoadingChatHistory.collectAsStateWithLifecycle()
     val promptDraft by viewModel.promptDraft.collectAsStateWithLifecycle()
     val attachedFileIds by viewModel.attachedFileIds.collectAsStateWithLifecycle()
     val isSendingTurn by viewModel.isSendingTurn.collectAsStateWithLifecycle()
@@ -161,6 +164,12 @@ fun AciAppShell(viewModel: AciViewModel) {
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
+
+    LaunchedEffect(ownerAuthState) {
+        if (ownerAuthState is OwnerAuthState.Authenticated) {
+            viewModel.refreshChatHistory()
+        }
+    }
 
     LaunchedEffect(uiNotice) {
         val message = uiNotice
@@ -365,7 +374,12 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onConfigureSaveReplyToDrive = viewModel::configureSaveReplyToDrive,
                                 onNavigateToStorage = { navigateTopLevel(AciRoutes.ROUTE_STORAGE) },
                                 saveReplyAsCreationTitle = saveReplyAsCreationTitle,
-                                onConfigureSaveReplyAsCreation = viewModel::configureSaveReplyAsCreation
+                                onConfigureSaveReplyAsCreation = viewModel::configureSaveReplyAsCreation,
+                                chatHistory = chatHistory,
+                                isLoadingChatHistory = isLoadingChatHistory,
+                                onRefreshChatHistory = viewModel::refreshChatHistory,
+                                onOpenSavedConversation = viewModel::openSavedConversation,
+                                onStartNewConversation = viewModel::startNewConversation
                             )
                         }
 

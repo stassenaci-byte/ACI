@@ -62,6 +62,37 @@ data class ChatSaveAsCreationDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class ChatConversationSummaryDto(
+    val id: String,
+    val title: String? = null,
+    @Json(name = "default_model") val defaultModel: String? = null,
+    @Json(name = "created_at") val createdAt: Long = 0L,
+    @Json(name = "updated_at") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatConversationListResponse(
+    val conversations: List<ChatConversationSummaryDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatStoredTurnDto(
+    val id: String,
+    val role: String,
+    val content: String,
+    val provider: String? = null,
+    val model: String? = null,
+    @Json(name = "created_at") val createdAt: Long = 0L,
+    @Json(name = "latency_ms") val latencyMs: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatConversationTurnsResponse(
+    val conversation: ChatConversationSummaryDto,
+    val turns: List<ChatStoredTurnDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class ChatTurnRequest(
     val prompt: String,
     @Json(name = "attached_file_names") val attachedFileNames: List<String> = emptyList(),
@@ -563,6 +594,14 @@ interface AciBackendApi {
 
     @POST("v1/chat/turns")
     suspend fun postChatTurn(@Body request: ChatTurnRequest): Response<ChatTurnResponse>
+
+    @GET("v1/chat/conversations")
+    suspend fun getChatConversations(): Response<ChatConversationListResponse>
+
+    @GET("v1/chat/conversations/{conversationId}/turns")
+    suspend fun getChatConversationTurns(
+        @Path("conversationId") conversationId: String
+    ): Response<ChatConversationTurnsResponse>
 
     @GET("v1/creations")
     suspend fun getCreations(): Response<CreationsResponse>

@@ -29,6 +29,9 @@ import com.example.core.network.ChatDriveContextDto
 import com.example.core.network.ChatSaveAsCreationDto
 import com.example.core.network.ChatSaveToDriveDto
 import com.example.core.network.ChatTurnRequest
+import com.example.core.network.ChatConversationSummaryDto
+import com.example.core.network.fetchChatConversations
+import com.example.core.network.fetchChatConversationTurns
 import com.example.core.network.sendGroundedChatTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,6 +103,12 @@ class AciViewModel(
 
     private val _conversationTurns = MutableStateFlow<List<ConversationTurn>>(emptyList())
     val conversationTurns: StateFlow<List<ConversationTurn>> = _conversationTurns.asStateFlow()
+
+    private val _chatHistory = MutableStateFlow<List<ChatConversationSummaryDto>>(emptyList())
+    val chatHistory: StateFlow<List<ChatConversationSummaryDto>> = _chatHistory.asStateFlow()
+
+    private val _isLoadingChatHistory = MutableStateFlow(false)
+    val isLoadingChatHistory: StateFlow<Boolean> = _isLoadingChatHistory.asStateFlow()
 
     private val _promptDraft = MutableStateFlow("")
     val promptDraft: StateFlow<String> = _promptDraft.asStateFlow()
@@ -545,6 +554,65 @@ class AciViewModel(
         }
     }
 
+    fun refreshChatHistory() {
+        if (_isLoadingChatHistory.value) return
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank() ||
+                sessionStore.hydrateCacheIfNeeded() == null
+            ) return@launch
+            _isLoadingChatHistory.value = true
+            try {
+                gateway.fetchChatConversations(
+                    rawUrl = currentSettings.workerBaseUrl,
+                    timeoutSeconds = currentSettings.timeoutSeconds
+                ).onSuccess { conversations ->
+                    _chatHistory.value = conversations
+                }.onFailure { error ->
+                    _uiNotice.value = "Unable to load chat history: ${error.localizedMessage ?: "connection error"}"
+                }
+            } finally {
+                _isLoadingChatHistory.value = false
+            }
+        }
+    }
+
+    fun openSavedConversation(conversationId: String) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            val taskId = taskTracker.startTask("Restore conversation", "Loading saved messages")
+            gateway.fetchChatConversationTurns(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                conversationId = conversationId
+            ).onSuccess { response ->
+                _activeConversationId.value = response.conversation.id
+                _conversationTurns.value = response.turns.map { turn ->
+                    ConversationTurn(
+                        id = turn.id,
+                        role = if (turn.role.equals("user", ignoreCase = true)) TurnRole.User else TurnRole.Assistant,
+                        content = turn.content,
+                        timestampMillis = turn.createdAt,
+                        status = TurnStatus.Delivered,
+                        conversationId = response.conversation.id,
+                        model = turn.model,
+                        latencyMs = turn.latencyMs
+                    )
+                }
+                taskTracker.completeTask(taskId, "Restored ${response.turns.size} messages")
+            }.onFailure { error ->
+                taskTracker.failTask(taskId, error.localizedMessage ?: "Restore failed")
+                _uiNotice.value = "Unable to restore conversation: ${error.localizedMessage ?: "connection error"}"
+            }
+        }
+    }
+
+    fun startNewConversation() {
+        _activeConversationId.value = null
+        _conversationTurns.value = emptyList()
+    }
+
     fun updatePromptDraft(value: String) {
         _promptDraft.value = value
     }
@@ -762,6 +830,7 @@ class AciViewModel(
                             savedToDriveFileName = response.savedDriveFile?.name
                         )
                     }
+                    refreshChatHistory()
                 }.onFailure { err ->
                     val message = err.localizedMessage ?: "Backend request failed"
                     taskTracker.failTask(taskId, message)
