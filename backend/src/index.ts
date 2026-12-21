@@ -12,6 +12,7 @@ import {
   handleGetAiConfig,
   handleGetConversationTurns,
   handleListConversations,
+  handleSearchChatHistory,
 } from "./routes/chat.js";
 import {
   handleDeleteCreation,
@@ -136,6 +137,7 @@ export function createWorkerRouter(): Router {
   // Server-side Gemini AI configuration & grounded chat runtime
   router.get("/v1/ai/config", withDatabase(handleGetAiConfig));
   router.get("/v1/chat/conversations", withDatabase(handleListConversations));
+  router.get("/v1/chat/search", withDatabase(handleSearchChatHistory));
   router.get(
     "/v1/chat/conversations/:conversationId/turns",
     withDatabase(handleGetConversationTurns)
