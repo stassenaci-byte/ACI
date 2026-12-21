@@ -30,7 +30,14 @@ class KnowledgeMemoryFilterTest {
         composeRule.setContent {
             AciTheme {
                 KnowledgeScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev"),
+                    connectionState = BackendConnectionState.Connected(
+                        endpointUrl = "https://aci.example.workers.dev",
+                        latencyMs = 12L,
+                        workerVersion = "test",
+                        d1Ready = true,
+                        r2Ready = false,
+                        checkedAtMillis = 1L
+                    ),
                     memoryState = MemoryTelemetryState(),
                     workspaceState = MemoryWorkspaceState(),
                     stagedFileCount = 0,
