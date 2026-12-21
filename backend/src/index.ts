@@ -51,6 +51,7 @@ import {
   handlePutFileUpload,
 } from "./routes/files.js";
 import { handleHealthCheck } from "./routes/health.js";
+import { handleListCapabilities } from "./routes/capabilities.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
 import { handleMemorySummary } from "./routes/memory.js";
 import {
@@ -86,6 +87,9 @@ export function createWorkerRouter(): Router {
     })
   );
   router.get("/v1/health", handleHealthCheck);
+
+  // Owner-visible capability catalogue; read-only and independent of media storage.
+  router.get("/v1/capabilities", withDatabase(handleListCapabilities));
 
   // Single-owner account bootstrap & session auth
   router.post("/v1/owner/bootstrap", withDatabase(handleOwnerBootstrap));
