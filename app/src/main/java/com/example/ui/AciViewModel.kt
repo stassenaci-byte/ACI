@@ -814,6 +814,7 @@ class AciViewModel(
                 _connectionState.value = BackendConnectionState.NotConfigured
                 _creationsState.value = CreationsUiState.NotConfigured
                 _memoryState.value = MemoryTelemetryState()
+                _memoryWorkspaceState.value = MemoryWorkspaceState()
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
