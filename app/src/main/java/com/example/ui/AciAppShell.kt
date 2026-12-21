@@ -143,6 +143,8 @@ fun AciAppShell(viewModel: AciViewModel) {
     val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
     val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
     val turns by viewModel.conversationTurns.collectAsStateWithLifecycle()
+    val chatHistory by viewModel.chatHistory.collectAsStateWithLifecycle()
+    val isLoadingChatHistory by viewModel.isLoadingChatHistory.collectAsStateWithLifecycle()
     val promptDraft by viewModel.promptDraft.collectAsStateWithLifecycle()
     val attachedFileIds by viewModel.attachedFileIds.collectAsStateWithLifecycle()
     val isSendingTurn by viewModel.isSendingTurn.collectAsStateWithLifecycle()
@@ -161,6 +163,12 @@ fun AciAppShell(viewModel: AciViewModel) {
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
+
+    LaunchedEffect(ownerAuthState) {
+        if (ownerAuthState is OwnerAuthState.Authenticated) {
+            viewModel.refreshChatHistory()
+        }
+    }
 
     LaunchedEffect(uiNotice) {
         val message = uiNotice
@@ -365,7 +373,12 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onConfigureSaveReplyToDrive = viewModel::configureSaveReplyToDrive,
                                 onNavigateToStorage = { navigateTopLevel(AciRoutes.ROUTE_STORAGE) },
                                 saveReplyAsCreationTitle = saveReplyAsCreationTitle,
-                                onConfigureSaveReplyAsCreation = viewModel::configureSaveReplyAsCreation
+                                onConfigureSaveReplyAsCreation = viewModel::configureSaveReplyAsCreation,
+                                chatHistory = chatHistory,
+                                isLoadingChatHistory = isLoadingChatHistory,
+                                onRefreshChatHistory = viewModel::refreshChatHistory,
+                                onOpenSavedConversation = viewModel::openSavedConversation,
+                                onStartNewConversation = viewModel::startNewConversation
                             )
                         }
 
