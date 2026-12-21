@@ -341,3 +341,57 @@ export async function createCreationRecord(
     updatedAt: now,
   };
 }
+
+export interface ChatSearchResultRow {
+  conversation_id: string;
+  title: string | null;
+  turn_id: string;
+  role: "user" | "model";
+  content_preview: string;
+  matched_at: number;
+  match_type: "title" | "message";
+}
+
+/**
+ * Owner-scoped, case-insensitive phrase search across conversation titles and
+ * turn content. Uses instr() rather than LIKE so user wildcards are literal.
+ */
+export async function searchChatHistory(
+  db: D1Database,
+  ownerId: string,
+  query: string,
+  limit = 20
+): Promise<ChatSearchResultRow[]> {
+  const normalized = query.trim();
+  if (normalized.length < 2 || normalized.length > 200) {
+    throw new Error("Search query must contain between 2 and 200 characters.");
+  }
+  const bounded = Math.min(50, Math.max(1, Math.trunc(limit) || 20));
+  const res = await db
+    .prepare(
+      `SELECT
+         c.id AS conversation_id,
+         c.title AS title,
+         t.id AS turn_id,
+         t.role AS role,
+         substr(t.content, 1, 320) AS content_preview,
+         t.created_at AS matched_at,
+         CASE
+           WHEN instr(lower(COALESCE(c.title, '')), lower(?)) > 0 THEN 'title'
+           ELSE 'message'
+         END AS match_type
+       FROM chat_conversations c
+       INNER JOIN chat_turns t
+         ON t.conversation_id = c.id AND t.owner_id = c.owner_id
+       WHERE c.owner_id = ?
+         AND (
+           instr(lower(COALESCE(c.title, '')), lower(?)) > 0
+           OR instr(lower(t.content), lower(?)) > 0
+         )
+       ORDER BY t.created_at DESC
+       LIMIT ?`
+    )
+    .bind(normalized, ownerId, normalized, normalized, bounded)
+    .all<ChatSearchResultRow>();
+  return res.results;
+}
