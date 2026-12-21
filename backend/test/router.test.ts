@@ -23,6 +23,17 @@ test("Router returns 404 for unknown paths and 405 for wrong HTTP method", async
   assert.equal(mnaBody.code, "METHOD_NOT_ALLOWED");
 });
 
+test("Router rejects malformed percent-encoding in path parameters without throwing", async () => {
+  const { env } = createTestEnv();
+  const response = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/records/%E0%A4%A"),
+    env
+  );
+  assert.equal(response.status, 400);
+  const body = (await response.json()) as { code: string };
+  assert.equal(body.code, "INVALID_PATH_ENCODING");
+});
+
 test("Router exposes all Android contract endpoints with security headers", async () => {
   const { env } = createTestEnv();
 
