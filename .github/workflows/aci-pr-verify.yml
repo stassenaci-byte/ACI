@@ -19,6 +19,11 @@ on:
       - main
     paths:
       - "backend/**"
+      - "app/**"
+      - "gradle/**"
+      - "gradle.properties"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
       - "wrangler.toml"
       - ".nvmrc"
       - ".github/workflows/aci-pr-verify.yml"
