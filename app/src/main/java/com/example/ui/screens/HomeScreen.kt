@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,9 @@ import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -85,6 +89,7 @@ import com.example.R
 import com.example.core.model.AiConfigInfo
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.ConversationTurn
+import com.example.core.network.ChatConversationSummaryDto
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.DriveAccountSlot
 import com.example.core.model.DriveFileItem
@@ -146,12 +151,19 @@ fun HomeScreen(
     onConfigureSaveReplyToDrive: (Int?, String?) -> Unit = { _, _ -> },
     onNavigateToStorage: () -> Unit = {},
     saveReplyAsCreationTitle: String? = null,
-    onConfigureSaveReplyAsCreation: (String?) -> Unit = {}
+    onConfigureSaveReplyAsCreation: (String?) -> Unit = {},
+    chatHistory: List<ChatConversationSummaryDto> = emptyList(),
+    isLoadingChatHistory: Boolean = false,
+    onRefreshChatHistory: () -> Unit = {},
+    onOpenSavedConversation: (String) -> Unit = {},
+    onStartNewConversation: () -> Unit = {}
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
     var showModelDialog by remember { mutableStateOf(false) }
     var showSaveDriveDialog by remember { mutableStateOf(false) }
     var showSaveCreationDialog by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var historyQuery by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     val documentPicker = rememberLauncherForActivityResult(
@@ -217,6 +229,26 @@ fun HomeScreen(
             ) {
                 item(key = "network_warning") {
                     OfflineDeviceWarningBanner(networkStatus = networkStatus)
+                }
+
+                item(key = "chat_history_entry") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            showHistorySheet = true
+                            onRefreshChatHistory()
+                        }) {
+                            Icon(Icons.Outlined.History, contentDescription = null)
+                            Text("Previous chats")
+                        }
+                        TextButton(onClick = onStartNewConversation) {
+                            Icon(Icons.Outlined.Add, contentDescription = null)
+                            Text("New chat")
+                        }
+                    }
                 }
 
                 item(key = "gemini_model_bar") {
@@ -700,6 +732,68 @@ fun HomeScreen(
                 }
             }
         )
+    }
+
+    if (showHistorySheet) {
+        val filteredHistory = remember(chatHistory, historyQuery) {
+            chatHistory.filter {
+                historyQuery.isBlank() ||
+                    (it.title ?: "New conversation").contains(historyQuery, ignoreCase = true)
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showHistorySheet = false },
+            containerColor = CharcoalSurface,
+            contentColor = MaterialTheme.colorScheme.onBackground
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Previous conversations", style = MaterialTheme.typography.titleLarge)
+                OutlinedTextField(
+                    value = historyQuery,
+                    onValueChange = { historyQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Search conversation titles") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) }
+                )
+                if (isLoadingChatHistory) {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                } else if (filteredHistory.isEmpty()) {
+                    Text(
+                        if (chatHistory.isEmpty()) "No saved conversations yet." else "No matching conversations.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                        items(filteredHistory, key = { it.id }) { conversation ->
+                            ListItem(
+                                headlineContent = {
+                                    Text(conversation.title?.takeIf { it.isNotBlank() } ?: "New conversation",
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                },
+                                supportingContent = {
+                                    Text(java.text.DateFormat.getDateTimeInstance().format(Date(conversation.updatedAt)))
+                                },
+                                leadingContent = { Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null) },
+                                modifier = Modifier.clickable {
+                                    showHistorySheet = false
+                                    onOpenSavedConversation(conversation.id)
+                                },
+                                colors = ListItemDefaults.colors(containerColor = CharcoalSurface)
+                            )
+                            HorizontalDivider(color = CharcoalHairlineSubtle)
+                        }
+                    }
+                }
+                TextButton(onClick = {
+                    showHistorySheet = false
+                    onStartNewConversation()
+                }) { Text("Start a new chat") }
+            }
+        }
     }
 
     if (showAttachSheet) {
