@@ -175,9 +175,6 @@ export async function handleDriveOAuthCallback(
   fetchImpl: typeof fetch = fetch,
   now = Date.now()
 ): Promise<OAuthCallbackResult> {
-  if (params.oauthError) {
-    throw new OAuthValidationError(`Google OAuth declined or failed: ${params.oauthError}`);
-  }
   if (!params.state || params.state.trim().length < 16) {
     throw new OAuthValidationError("Missing or malformed OAuth state parameter.");
   }
@@ -200,6 +197,15 @@ export async function handleDriveOAuthCallback(
   const slot = await getDriveSlot(env.DB, oauthState.owner_id, oauthState.slot_index);
   if (!slot) {
     throw new OAuthValidationError("Target Drive slot not found for owner.");
+  }
+  if (params.oauthError) {
+    await updateDriveSlotStatus(env.DB, {
+      slotId: slot.id,
+      status: "error",
+      statusNote: "Google authorization was cancelled or denied; restart linking to try again.",
+      now,
+    });
+    throw new OAuthValidationError("Google authorization was cancelled or denied. Start the connection again.");
   }
 
   const codeVerifier = await decryptSecret(
@@ -252,22 +258,6 @@ export async function handleDriveOAuthCallback(
     slot.id
   );
 
-  let encryptedRefresh: { ciphertext: string; iv: string };
-  if (tokenBody.refresh_token) {
-    encryptedRefresh = await encryptSecret(tokenBody.refresh_token, env.TOKEN_ENCRYPTION_KEY!);
-  } else if (existingTokenRecord) {
-    encryptedRefresh = {
-      ciphertext: existingTokenRecord.encrypted_refresh_token,
-      iv: existingTokenRecord.refresh_token_iv,
-    };
-  } else {
-    throw new OAuthValidationError(
-      "Google did not issue a refresh token; revoke prior app access and re-consent."
-    );
-  }
-
-  const encryptedAccess = await encryptSecret(tokenBody.access_token, env.TOKEN_ENCRYPTION_KEY!);
-
   const userInfoRes = await fetchImpl(GOOGLE_USERINFO_ENDPOINT, {
     headers: { Authorization: `Bearer ${tokenBody.access_token}` },
   });
@@ -279,9 +269,27 @@ export async function handleDriveOAuthCallback(
 
   const userInfo = (await userInfoRes.json()) as { id?: string; email?: string };
   const linkedEmail = userInfo.email?.trim();
-  if (!linkedEmail) {
-    throw new OAuthValidationError("Google userinfo did not return an account email.");
+  if (!linkedEmail || !userInfo.id) {
+    throw new OAuthValidationError("Google userinfo did not return a verified account identity.");
   }
+
+  // Google may omit refresh_token on repeat consent. Reuse an existing refresh token
+  // only when the OAuth callback proves it is the exact same Google account.
+  let encryptedRefresh: { ciphertext: string; iv: string };
+  if (tokenBody.refresh_token) {
+    encryptedRefresh = await encryptSecret(tokenBody.refresh_token, env.TOKEN_ENCRYPTION_KEY!);
+  } else if (existingTokenRecord && slot.google_sub === userInfo.id) {
+    encryptedRefresh = {
+      ciphertext: existingTokenRecord.encrypted_refresh_token,
+      iv: existingTokenRecord.refresh_token_iv,
+    };
+  } else {
+    throw new OAuthValidationError(
+      "Google did not issue a refresh token for this account. Revoke ACI access for this Google account and reconnect."
+    );
+  }
+
+  const encryptedAccess = await encryptSecret(tokenBody.access_token, env.TOKEN_ENCRYPTION_KEY!);
 
   const grantedScopes = tokenBody.scope ?? DRIVE_READONLY_SCOPES.join(" ");
   const accessMode = deriveDriveAccessMode(grantedScopes);
