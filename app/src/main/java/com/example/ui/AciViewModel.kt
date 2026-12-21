@@ -830,6 +830,7 @@ class AciViewModel(
                             savedToDriveFileName = response.savedDriveFile?.name
                         )
                     }
+                    refreshChatHistory()
                 }.onFailure { err ->
                     val message = err.localizedMessage ?: "Backend request failed"
                     taskTracker.failTask(taskId, message)
