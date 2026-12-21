@@ -1,3 +1,4 @@
+import { decideJobFailure } from "../ai/jobs-policy.js";
 export type JobStatus =
   | "queued"
   | "running"
@@ -209,8 +210,8 @@ export async function startJobAttempt(
   const executionId = crypto.randomUUID();
   const lockedUntil = now + leaseDurationMs;
 
-  if (!Number.isFinite(leaseDurationMs) || leaseDurationMs < 1_000) {
-    throw new Error("leaseDurationMs must be at least 1,000 milliseconds.");
+  if (!Number.isFinite(leaseDurationMs) || leaseDurationMs < 1_000 || leaseDurationMs > 15 * 60_000) {
+    throw new Error("leaseDurationMs must be between 1,000 milliseconds and 15 minutes.");
   }
   if (job.nextRetryAt !== null && job.nextRetryAt > now) {
     throw new Error("Job retry is not due yet.");
@@ -290,9 +291,14 @@ export async function completeJobAttempt(
            last_error = NULL,
            completed_at = ?,
            updated_at = ?
-       WHERE id = ? AND owner_id = ? AND status = 'running' AND locked_until > ?`
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND locked_until > ?
+         AND EXISTS (
+           SELECT 1 FROM job_executions e
+           WHERE e.id = ? AND e.job_id = background_jobs.id
+             AND e.status = 'running' AND e.attempt_number = background_jobs.attempt_count
+         )`
     )
-    .bind(resultSummary, now, now, jobId, ownerId, now)
+    .bind(resultSummary, now, now, jobId, ownerId, now, executionId)
     .run();
 
   if (completion.meta.changes !== 1) {
@@ -323,9 +329,16 @@ export async function failJobAttempt(
     throw new Error("Job not found.");
   }
 
-  const exhausted = job.attemptCount >= job.maxAttempts;
-  const nextStatus: JobStatus = exhausted ? "failed_exhausted" : "retry_scheduled";
-  const nextRetryAt = exhausted ? null : now + Math.max(1_000, retryDelayMs);
+  const decision = decideJobFailure({
+    attemptCount: job.attemptCount,
+    maxAttempts: job.maxAttempts,
+    retryable: true,
+    now,
+    seed: job.id,
+    policy: { baseDelayMs: retryDelayMs, maxDelayMs: 15 * 60_000 },
+  });
+  const nextStatus = decision.status;
+  const nextRetryAt = decision.nextRetryAt;
 
   const failure = await db
     .prepare(
@@ -335,9 +348,14 @@ export async function failJobAttempt(
            next_retry_at = ?,
            locked_until = NULL,
            updated_at = ?
-       WHERE id = ? AND owner_id = ? AND status = 'running' AND locked_until > ?`
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND locked_until > ?
+         AND EXISTS (
+           SELECT 1 FROM job_executions e
+           WHERE e.id = ? AND e.job_id = background_jobs.id
+             AND e.status = 'running' AND e.attempt_number = background_jobs.attempt_count
+         )`
     )
-    .bind(nextStatus, errorMessage, nextRetryAt, now, jobId, ownerId, now)
+    .bind(nextStatus, errorMessage, nextRetryAt, now, jobId, ownerId, now, executionId)
     .run();
 
   if (failure.meta.changes !== 1) {
@@ -354,4 +372,46 @@ export async function failJobAttempt(
     .run();
 
   return nextStatus;
+}
+
+/**
+ * Recover an expired worker lease. Conditional updates make repeated recovery safe.
+ */
+export async function recoverExpiredJob(
+  db: D1Database,
+  ownerId: string,
+  jobId: string,
+  now = Date.now()
+): Promise<JobStatus | null> {
+  const job = await getJobById(db, ownerId, jobId);
+  if (!job || job.status !== "running" || job.lockedUntil === null || job.lockedUntil > now) {
+    return null;
+  }
+  const decision = decideJobFailure({
+    attemptCount: job.attemptCount,
+    maxAttempts: job.maxAttempts,
+    retryable: true,
+    now,
+    seed: `${job.id}:expired-lease`,
+  });
+  const errorMessage = "Worker execution lease expired; job recovered safely.";
+  const update = await db
+    .prepare(
+      `UPDATE background_jobs
+       SET status = ?, last_error = ?, next_retry_at = ?, locked_until = NULL, updated_at = ?
+       WHERE id = ? AND owner_id = ? AND status = 'running'
+         AND attempt_count = ? AND locked_until <= ?`
+    )
+    .bind(decision.status, errorMessage, decision.nextRetryAt, now, jobId, ownerId, job.attemptCount, now)
+    .run();
+  if (update.meta.changes !== 1) return null;
+  await db
+    .prepare(
+      `UPDATE job_executions
+       SET status = 'failed', finished_at = ?, error_message = ?
+       WHERE job_id = ? AND attempt_number = ? AND status = 'running'`
+    )
+    .bind(now, errorMessage, jobId, job.attemptCount)
+    .run();
+  return decision.status;
 }
