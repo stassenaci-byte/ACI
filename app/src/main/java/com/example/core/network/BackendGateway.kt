@@ -28,6 +28,16 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+private fun Throwable.findCancellationCause(): CancellationException? {
+    var current: Throwable? = this
+    val seen = mutableSetOf<Throwable>()
+    while (current != null && seen.add(current)) {
+        if (current is CancellationException) return current
+        current = current.cause
+    }
+    return null
+}
+
 class BackendApiException(
     val httpCode: Int,
     val code: String?,
@@ -290,6 +300,7 @@ class BackendGateway(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (io: IOException) {
+                io.findCancellationCause()?.let { throw it }
                 BackendConnectionState.Error(
                     endpointUrl = normalizedUrl.trimEnd('/'),
                     httpCode = null,
@@ -509,6 +520,7 @@ class BackendGateway(
         } catch (ce: CancellationException) {
             throw ce
         } catch (ex: Exception) {
+            ex.findCancellationCause()?.let { throw it }
             Result.failure(ex)
         } finally {
             sessionStore?.clearSession()
