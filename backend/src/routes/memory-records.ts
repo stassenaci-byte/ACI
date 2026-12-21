@@ -152,7 +152,7 @@ export async function handleUpdateMemoryRecord(ctx: RouteContext): Promise<Respo
   if (!LAYERS.has(layer)) {
     return jsonError(400, "INVALID_MEMORY_LAYER", "layer must be working, episodic, semantic, or procedural.");
   }
-  if (!title || title.length > 200 || /[\\u0000-\\u001f\\u007f]/.test(title)) {
+  if (!title || title.length > 200 || /[\u0000-\u001f\u007f]/.test(title)) {
     return jsonError(400, "INVALID_TITLE", "title must be 1–200 characters without control characters.");
   }
   if (!summary || summary.length > 2000) {
