@@ -152,10 +152,11 @@ test("Memory records support authenticated create, search, read, update and dele
   );
   assert.equal(updated.status, 200);
   const updateBody = (await updated.json()) as {
-    record: { layer: string; title: string; created_at: number; updated_at: number };
+    record: { layer: string; title: string; created_at: number; updated_at: number; storage: string };
   };
   assert.equal(updateBody.record.layer, "procedural");
   assert.equal(updateBody.record.title, "Verified memory workflow");
+  assert.equal(updateBody.record.storage, "d1_text_only");
   assert.equal(updateBody.record.created_at, createdAt);
   assert.ok(updateBody.record.updated_at >= createdAt);
 
