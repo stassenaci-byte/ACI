@@ -15,6 +15,8 @@ import com.example.core.model.ChatUsageMetrics
 import com.example.core.model.ConversationTurn
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
+import com.example.core.model.MemoryLayer
+import com.example.core.model.MemoryRecord
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
