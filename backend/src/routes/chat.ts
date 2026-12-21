@@ -1,4 +1,4 @@
-import { GeminiProvider } from "../ai/gemini.js";
+import { createInferenceProviderRegistry } from "../ai/registry.js";
 import {
   prepareDriveGroundingContext,
   saveInferenceOutputToDrive,
@@ -117,6 +117,7 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
     configured: inspectSecretStatus(ctx.env).geminiConfigured,
     default_model: getConfiguredGeminiModel(ctx.env),
     allowed_models: getAllowedGeminiModels(ctx.env),
+    models: createInferenceProviderRegistry(ctx.env).listModels(),
     streaming_supported: true,
     structured_output_supported: true,
   });
@@ -243,9 +244,10 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
   }
 
   const requestedModel = body.model?.trim() || getConfiguredGeminiModel(ctx.env);
-  const provider = new GeminiProvider(ctx.env);
 
   try {
+    const registration = createInferenceProviderRegistry(ctx.env).resolve(requestedModel);
+    const provider = registration.provider;
     // 1. Resolve or create conversation
     const now = Date.now();
     let conversation = body.conversation_id?.trim()
@@ -301,7 +303,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     messages.push({ role: "user", parts: userParts });
 
     const inferenceReq = {
-      model: requestedModel,
+      model: registration.modelId,
       systemInstruction: effectiveSystemInstruction,
       messages,
       temperature: body.temperature ?? undefined,
@@ -348,7 +350,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
 
           sendEvent("meta", {
             conversation_id: conversationId,
-            provider: "gemini",
+            provider: provider.name,
             model: requestedModel,
             sources: grounding.sources.map((s) => ({
               source_type: s.sourceType,
