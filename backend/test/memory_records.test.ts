@@ -108,7 +108,7 @@ test("Memory records support authenticated create, search, read, update and dele
       headers,
       body: JSON.stringify({
         layer: "semantic",
-        title: "Invalid\\u0000title",
+        title: "Invalid\u0000title",
         content_summary: "This update must be rejected without changing the saved record.",
       }),
     }),
