@@ -184,6 +184,8 @@ class StorageR2AndroidTest {
             }
         }
 
+        composeRule.onNodeWithTag("storage_list")
+            .performScrollToNode(hasTestTag("drive_slot_link_1"))
         composeRule.onNodeWithTag("drive_slot_link_1").performClick()
         composeRule.onNodeWithTag("dialog_go_settings").assertIsDisplayed()
         assertEquals(0, oauthCalls.get())
