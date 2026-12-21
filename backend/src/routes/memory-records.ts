@@ -160,17 +160,12 @@ export async function handleUpdateMemoryRecord(ctx: RouteContext): Promise<Respo
   }
 
   const now = Date.now();
-  const result = await ctx.env.DB.prepare(
+  const updatedRecord = await ctx.env.DB.prepare(
     `UPDATE knowledge_records
      SET layer = ?, title = ?, content_summary = ?, updated_at = ?
-     WHERE id = ? AND owner_id = ?`
-  ).bind(layer, title, summary, now, id, auth.owner.ownerId).run();
-  if ((result.meta?.changes ?? 0) === 0) {
-    return jsonError(404, "MEMORY_NOT_FOUND", "Memory record not found.");
-  }
-  const updatedRecord = await ctx.env.DB.prepare(
-    "SELECT created_at FROM knowledge_records WHERE id = ? AND owner_id = ? LIMIT 1"
-  ).bind(id, auth.owner.ownerId).first<{ created_at: number }>();
+     WHERE id = ? AND owner_id = ?
+     RETURNING created_at`
+  ).bind(layer, title, summary, now, id, auth.owner.ownerId).first<{ created_at: number }>();
   if (!updatedRecord) {
     return jsonError(404, "MEMORY_NOT_FOUND", "Memory record not found.");
   }
@@ -182,6 +177,7 @@ export async function handleUpdateMemoryRecord(ctx: RouteContext): Promise<Respo
       content_summary: summary,
       created_at: updatedRecord.created_at,
       updated_at: now,
+      storage: "d1_text_only",
     },
   });
 }
