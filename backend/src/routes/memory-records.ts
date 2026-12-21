@@ -44,7 +44,7 @@ export async function handleListMemoryRecords(ctx: RouteContext): Promise<Respon
   const result = await ctx.env.DB.prepare(
     `SELECT id, layer, title, content_summary, created_at, updated_at
      FROM knowledge_records WHERE ${clauses.join(" AND ")}
-     ORDER BY updated_at DESC, created_at DESC LIMIT ?`
+     ORDER BY updated_at DESC, created_at DESC, id ASC LIMIT ?`
   ).bind(...bindings).all();
 
   return jsonOk({
