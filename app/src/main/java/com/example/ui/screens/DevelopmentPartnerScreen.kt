@@ -28,6 +28,14 @@ import com.example.ui.theme.AciBlueBright
 fun DevelopmentPartnerScreen(
     onStartPartnership: (String) -> Unit,
     onOpenSelfImprovement: () -> Unit,
+    githubConfigured: Boolean? = null,
+    githubRepo: String? = null,
+    githubMissing: List<String> = emptyList(),
+    githubCheckNote: String? = null,
+    isAnalyzing: Boolean = false,
+    analysisError: String? = null,
+    onCheckGitHub: () -> Unit = {},
+    onScanRepository: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var message by remember {
@@ -54,6 +62,61 @@ fun DevelopmentPartnerScreen(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Starting the partnership sends your message through ACI's existing conversation service and records an ongoing self-improvement mission. Replies and progress depend on the connected backend and available tools.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        item {
+            AciCard(elevated = true) {
+                Column {
+                    Text("Connect ACI to its GitHub code", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+                    Spacer(Modifier.height(8.dp))
+                    when (githubConfigured) {
+                        true -> Text(
+                            "Repository access is configured for ${githubRepo ?: "the configured repository"}. Check the live connection before scanning.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        false -> {
+                            val missing = githubMissing.ifEmpty { listOf("GITHUB_TOKEN", "GITHUB_REPO") }
+                            Text(
+                                "GitHub access is not configured yet. The ACI Worker is missing: ${missing.joinToString(", ")}. Store the token only as a Cloudflare Worker Secret; never paste it into this app or chat.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        null -> Text(
+                            "Checking whether the ACI backend has GitHub access. Refresh the self-development engine if this remains unknown.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!githubCheckNote.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(githubCheckNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!analysisError.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(analysisError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onCheckGitHub,
+                        modifier = Modifier.fillMaxWidth().testTag("development_partner_check_github")
+                    ) { Text("Check GitHub connection") }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onScanRepository,
+                        enabled = githubConfigured == true && !isAnalyzing,
+                        modifier = Modifier.fillMaxWidth().testTag("development_partner_scan_repository")
+                    ) {
+                        Text(if (isAnalyzing) "Inspecting repository…" else "Inspect GitHub repository")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "When connected, ACI can inspect repository files, identify improvements and prepare isolated code changes. Owner approval is required before code generation or pull-request submission; merging and production deployment stay separate owner decisions.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
