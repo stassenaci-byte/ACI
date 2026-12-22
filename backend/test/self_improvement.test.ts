@@ -271,6 +271,15 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   // Expired lease recovers cleanly to retry_scheduled
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 20_000);
   assert.equal(recovered, 2);
+  const recoveredTasks = await env.DB
+    .prepare(`SELECT id, status, next_retry_at FROM improvement_tasks
+              WHERE owner_id = ? AND mission_id = ? ORDER BY id`)
+    .bind(ownerId, mission.id)
+    .all<{ id: string; status: string; next_retry_at: number | null }>();
+  assert.equal(recoveredTasks.results.length, 3);
+  for (const task of recoveredTasks.results.filter((item) => item.status === "retry_scheduled")) {
+    assert.ok((task.next_retry_at ?? 0) > 20_000, "recovered task must use delayed retry backoff");
+  }
 });
 
 test("task dependencies are restricted to existing tasks in the same owner mission", async () => {
