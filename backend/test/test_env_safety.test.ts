@@ -435,7 +435,7 @@ test(".github/workflows/aci-test-deploy.yml is branch-scoped, guarded, isolated 
   assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
   assert.match(
     workflow,
-    /push:[\s\S]*?branches:[\s\S]*?- aci\/complete-delivery-audit-20261222[\s\S]*?paths:/
+    new RegExp("push:[\\\\s\\\\S]*?branches:[\\\\s\\\\S]*?- aci/complete-delivery-audit-20261222[\\\\s\\\\S]*?paths:")
   );
   assert.doesNotMatch(workflow, /^\s*(pull_request|schedule):/m);
 
