@@ -895,7 +895,12 @@ export async function enqueueImprovementTask(
          id, owner_id, mission_id, proposal_id, task_type, status, priority,
          depends_on_json, target_files_json, attempt_count, max_attempts,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?)`
+       )
+       SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM improvement_missions
+         WHERE id = ? AND owner_id = ? AND status = 'active'
+       )`
     )
     .bind(
       id,
@@ -908,9 +913,17 @@ export async function enqueueImprovementTask(
       JSON.stringify(params.targetFiles),
       maxAttempts,
       now,
-      now
+      now,
+      params.missionId,
+      params.ownerId
     )
     .run();
+
+  if (Number((await db.prepare(
+    `SELECT COUNT(*) AS cnt FROM improvement_tasks WHERE id = ? AND owner_id = ?`
+  ).bind(id, params.ownerId).first<{ cnt: number }>())?.cnt ?? 0) !== 1) {
+    throw new Error("Mission not found or not active; task was not queued.");
+  }
 
   const created = await db
     .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
