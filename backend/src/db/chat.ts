@@ -222,13 +222,23 @@ export async function listConversationTurns(
   const bounded = Math.min(100, Math.max(1, limit));
   const res = await db
     .prepare(
-      `SELECT * FROM (
-         SELECT * FROM chat_turns
+      `SELECT id, conversation_id, owner_id, role, content, provider, model,
+              finish_reason, prompt_tokens, candidates_tokens, total_tokens,
+              latency_ms, created_at
+       FROM (
+         SELECT id, conversation_id, owner_id, role, content, provider, model,
+                finish_reason, prompt_tokens, candidates_tokens, total_tokens,
+                latency_ms, created_at, rowid AS _turn_rowid
+         FROM chat_turns
          WHERE owner_id = ? AND conversation_id = ?
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC,
+                  CASE WHEN role = 'model' THEN 0 ELSE 1 END ASC,
+                  rowid DESC
          LIMIT ?
        )
-       ORDER BY created_at ASC`
+       ORDER BY created_at ASC,
+                CASE WHEN role = 'user' THEN 0 ELSE 1 END ASC,
+                _turn_rowid ASC`
     )
     .bind(ownerId, conversationId, bounded)
     .all<ChatTurnRow>();
@@ -298,7 +308,7 @@ export async function listSourcesForTurn(
     .prepare(
       `SELECT * FROM chat_turn_sources
        WHERE owner_id = ? AND turn_id = ?
-       ORDER BY created_at ASC`
+       ORDER BY created_at ASC, rowid ASC`
     )
     .bind(ownerId, turnId)
     .all<ChatTurnSourceRow>();

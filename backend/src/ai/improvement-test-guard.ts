@@ -236,6 +236,8 @@ interface AnalyzedAssertions {
   skipHits: string[];
   testNames: string[];
   failureMockCount: number;
+  doesNotRejectCount: number;
+  deadCodeAssertionWrapped: boolean;
 }
 
 function analyzeTestSource(rawContent: string, filePath: string): AnalyzedAssertions {
@@ -266,13 +268,12 @@ function analyzeTestSource(rawContent: string, filePath: string): AnalyzedAssert
     { regex: /@(?:Ignore|Disabled)\b/g, label: "@Ignore/@Disabled annotation" },
     { regex: /\{\s*skip\s*:\s*true\b/g, label: "{ skip: true } option" },
     { regex: /\{\s*todo\s*:\s*true\b/g, label: "{ todo: true } option" },
-    { regex: /\bassert\.doesNotReject\s*\(/g, label: "assert.doesNotReject (verify not replacing rejects)" },
   ];
   for (const sp of skipPatterns) {
-    if (sp.label.includes("doesNotReject")) continue;
     sp.regex.lastIndex = 0;
     if (sp.regex.test(clean)) skipHits.push(sp.label);
   }
+  const doesNotRejectCount = (clean.match(/\bassert\.doesNotReject\s*\(/g) ?? []).length;
 
   // Assertions
   ASSERTION_CALL_REGEX.lastIndex = 0;
@@ -323,6 +324,10 @@ function analyzeTestSource(rawContent: string, filePath: string): AnalyzedAssert
     clean.match(/\bstatus\s*:\s*(?:4\d\d|5\d\d)\b|\breject(?:s|ed)?\b|\bthrow\s+new\b|\bIOException\b/g) ?? []
   ).length;
 
+  const deadCodeAssertionWrapped =
+    /\bif\s*\(\s*(?:false|0|!true)\s*\)\s*\{[\s\S]{0,600}?\b(?:assert|expect|verify)\b/.test(clean) ||
+    /\bif\s*\(\s*(?:true|1)\s*\)\s*return\s*;/.test(clean);
+
   return {
     total,
     meaningful,
@@ -333,6 +338,8 @@ function analyzeTestSource(rawContent: string, filePath: string): AnalyzedAssert
     skipHits,
     testNames,
     failureMockCount,
+    doesNotRejectCount,
+    deadCodeAssertionWrapped,
   };
 }
 
@@ -576,6 +583,14 @@ export function evaluatePatchForTestWeakening(
           message: "Test patch wraps assertions inside a try/catch block that swallows failures.",
         });
       }
+      if (nextStats.deadCodeAssertionWrapped) {
+        findings.push({
+          rule: "assertion_in_dead_code",
+          severity: "critical",
+          path: normPath,
+          message: "Test patch wraps assertions inside dead code (if (false) / if (0)) or adds unconditional early return.",
+        });
+      }
       if (orig) {
         const origStats = analyzeTestSource(orig, normPath);
         if (origStats.meaningful > 0 && nextStats.meaningful < origStats.meaningful) {
@@ -600,6 +615,17 @@ export function evaluatePatchForTestWeakening(
             severity: "critical",
             path: normPath,
             message: `Error/rejection assertions dropped from ${origStats.rejectsOrThrowsAsserts} to ${nextStats.rejectsOrThrowsAsserts}.`,
+          });
+        }
+        if (
+          nextStats.doesNotRejectCount > origStats.doesNotRejectCount &&
+          nextStats.rejectsOrThrowsAsserts < origStats.rejectsOrThrowsAsserts
+        ) {
+          findings.push({
+            rule: "rejects_replaced_with_does_not_reject",
+            severity: "critical",
+            path: normPath,
+            message: "Replaced assert.rejects/throws with assert.doesNotReject.",
           });
         }
         if (origStats.failureMockCount > 0 && nextStats.failureMockCount === 0) {

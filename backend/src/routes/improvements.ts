@@ -4,7 +4,9 @@ import { requireOwnerSession } from "../security/auth.js";
 import { sha256Hex } from "../security/crypto.js";
 import {
   appendAuditEvent,
+  cancelMission,
   computeAndPersistMetrics,
+  computeOperationalBenchmarks,
   createMission,
   enqueueImprovementTask,
   getMissionById,
@@ -27,6 +29,7 @@ import {
   type ProposalSeverity,
   type TaskType,
 } from "../db/improvements.js";
+import { runSafetyGuardBenchmark } from "../ai/improvement-benchmarks.js";
 import {
   analyzeRepositoryAndDiscover,
   generateAndValidateCodeChange,
@@ -57,6 +60,23 @@ const VALID_TASK_TYPES = new Set<TaskType>([
   "repair",
   "learn",
 ]);
+
+const VALID_CATEGORIES = new Set<ProposalCategory>([
+  "bug",
+  "security",
+  "performance",
+  "reliability",
+  "ux",
+  "architecture",
+  "integration",
+  "dependency",
+  "missing_capability",
+  "simplification",
+  "testing",
+  "documentation",
+]);
+
+const VALID_SEVERITIES = new Set<ProposalSeverity>(["critical", "high", "medium", "low"]);
 
 function parseChangeCandidates(raw: unknown): FileChangeCandidate[] {
   if (!Array.isArray(raw)) return [];
@@ -185,9 +205,18 @@ export async function handleCreateProposal(ctx: RouteContext): Promise<Response>
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (!title) return jsonError(400, "INVALID_INPUT", "title is required.");
 
-    const category = (typeof body.category === "string" ? body.category : "reliability") as ProposalCategory;
-    const severity = (typeof body.severity === "string" ? body.severity : "medium") as ProposalSeverity;
-    const riskLevel = (typeof body.risk_level === "string" ? body.risk_level : severity) as ProposalSeverity;
+    const rawCategory = typeof body.category === "string" ? body.category : "reliability";
+    const rawSeverity = typeof body.severity === "string" ? body.severity : "medium";
+    const rawRisk = typeof body.risk_level === "string" ? body.risk_level : rawSeverity;
+    if (!VALID_CATEGORIES.has(rawCategory as ProposalCategory)) {
+      return jsonError(400, "INVALID_INPUT", `Invalid category "${rawCategory}".`);
+    }
+    if (!VALID_SEVERITIES.has(rawSeverity as ProposalSeverity) || !VALID_SEVERITIES.has(rawRisk as ProposalSeverity)) {
+      return jsonError(400, "INVALID_INPUT", "severity and risk_level must be critical, high, medium, or low.");
+    }
+    const category = rawCategory as ProposalCategory;
+    const severity = rawSeverity as ProposalSeverity;
+    const riskLevel = rawRisk as ProposalSeverity;
 
     const result = await upsertProposalDeduplicated(ctx.env.DB, {
       ownerId: auth.owner.ownerId,
@@ -504,6 +533,14 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       );
     }
 
+    let targetProposal = null;
+    if (hasProposalId) {
+      targetProposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, String(body.proposal_id).trim());
+      if (!targetProposal) {
+        return jsonError(404, "NOT_FOUND", "Referenced proposal_id does not exist.");
+      }
+    }
+
     const mission = await createMission(ctx.env.DB, {
       ownerId: auth.owner.ownerId,
       title,
@@ -515,19 +552,16 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       scheduleCron: typeof body.schedule_cron === "string" ? body.schedule_cron : null,
     });
 
-    if (hasProposalId) {
-      const proposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, body.proposal_id as string);
-      if (proposal) {
-        await enqueueImprovementTask(ctx.env.DB, {
-          ownerId: auth.owner.ownerId,
-          missionId: mission.id,
-          proposalId: proposal.id,
-          taskType: requestedTaskType as TaskType,
-          priority: proposal.priority_score,
-          targetFiles: proposal.target_files,
-          maxAttempts: Math.max(1, mission.max_retries + 1),
-        });
-      }
+    if (targetProposal) {
+      await enqueueImprovementTask(ctx.env.DB, {
+        ownerId: auth.owner.ownerId,
+        missionId: mission.id,
+        proposalId: targetProposal.id,
+        taskType: requestedTaskType as TaskType,
+        priority: targetProposal.priority_score,
+        targetFiles: targetProposal.target_files,
+        maxAttempts: Math.max(1, mission.max_retries + 1),
+      });
     }
 
     await appendAuditEvent(ctx.env.DB, {
@@ -594,6 +628,34 @@ export async function handleStepMission(ctx: RouteContext): Promise<Response> {
   return jsonOk(result);
 }
 
+export async function handleCancelMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const missionId = ctx.params.missionId ?? "";
+  let reason = "Cancelled by owner.";
+  try {
+    const body = await readJsonBody(ctx.request);
+    if (typeof body.reason === "string" && body.reason.trim()) {
+      reason = body.reason.trim();
+    }
+  } catch {
+    // Allow empty body on cancel
+  }
+  const result = await cancelMission(ctx.env.DB, auth.owner.ownerId, missionId, reason);
+  if (!result.mission) return jsonError(404, "NOT_FOUND", "Mission not found.");
+
+  await appendAuditEvent(ctx.env.DB, {
+    ownerId: auth.owner.ownerId,
+    eventType: "mission_cancelled",
+    actor: "owner",
+    entityType: "mission",
+    entityId: missionId,
+    summary: `Cancelled mission "${result.mission.title}" (${result.cancelledTasks} task(s) cancelled).`,
+    metadata: { cancelled_tasks: result.cancelledTasks },
+  });
+  return jsonOk({ mission: result.mission, cancelled_tasks: result.cancelledTasks });
+}
+
 export async function handleGetMetrics(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
@@ -610,6 +672,15 @@ export async function handleGetMetrics(ctx: RouteContext): Promise<Response> {
     .all<Record<string, unknown>>();
 
   return jsonOk({ current, history: historyRes.results });
+}
+
+export async function handleGetBenchmarks(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const operational = await computeOperationalBenchmarks(ctx.env.DB, auth.owner.ownerId);
+  const safetyGuard = runSafetyGuardBenchmark();
+  return jsonOk({ operational, safety_guard: safetyGuard });
 }
 
 export async function handleSearchLearning(ctx: RouteContext): Promise<Response> {

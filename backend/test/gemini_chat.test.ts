@@ -718,3 +718,80 @@ test("legacy conversation with null default_model recovers cleanly and rejected 
   assert.equal(afterBad2?.default_model, "gemini-3.5-flash-lite");
 });
 
+test("same-millisecond legacy conversation turns always return user before model deterministically", async () => {
+  const { env, db } = createTestEnv({
+    GEMINI_API_KEY: "AIzaSy-tiebreak-test-key-000000",
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+    GEMINI_ALLOWED_MODELS: "gemini-3.5-flash-lite",
+  });
+  const token = await bootstrapOwner(env);
+  const ownerRow = await db.prepare("SELECT id FROM aci_owners LIMIT 1").first<{ id: string }>();
+  assert.ok(ownerRow?.id);
+
+  const convId = "conv-same-ms-tiebreak";
+  const sameTs = 1_700_000_000_000;
+  await db
+    .prepare(
+      `INSERT INTO chat_conversations (id, owner_id, title, system_instruction, default_model, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(convId, ownerRow.id, "Tiebreak Thread", "Be concise.", "gemini-2.5-flash", sameTs, sameTs)
+    .run();
+
+  // Seed legacy turns with identical created_at and reverse-alphabetical IDs, plus model inserted first
+  await db
+    .prepare(
+      `INSERT INTO chat_turns (id, conversation_id, owner_id, role, content, provider, model, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind("aaa-model-turn", convId, ownerRow.id, "model", "Legacy reply", "gemini", "gemini-2.5-flash", sameTs)
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO chat_turns (id, conversation_id, owner_id, role, content, provider, model, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind("zzz-user-turn", convId, ownerRow.id, "user", "Legacy prompt", null, null, sameTs)
+    .run();
+
+  // Continue conversation with instant mocked response (often same ms)
+  const contRes = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/chat/turns", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: convId, prompt: "Follow-up question" }),
+    }),
+    env,
+    async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Follow-up answer" }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+  );
+  assert.equal(contRes.status, 200);
+
+  const turnsRes = await handleWorkerRequest(
+    new Request(`https://aci.example.workers.dev/v1/chat/conversations/${convId}/turns`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    env
+  );
+  assert.equal(turnsRes.status, 200);
+  const turnsJson = (await turnsRes.json()) as {
+    turns: Array<{ role: string; model: string | null; content: string; created_at: number }>;
+  };
+  assert.equal(turnsJson.turns.length, 4);
+  assert.equal(turnsJson.turns[0]?.role, "user");
+  assert.equal(turnsJson.turns[1]?.role, "model");
+  assert.equal(turnsJson.turns[1]?.model, "gemini-2.5-flash");
+  assert.equal(turnsJson.turns[2]?.role, "user");
+  assert.equal(turnsJson.turns[2]?.model, null);
+  assert.equal(turnsJson.turns[3]?.role, "model");
+  assert.equal(turnsJson.turns[3]?.model, "gemini-3.5-flash-lite");
+  assert.ok(turnsJson.turns[3]!.created_at > turnsJson.turns[2]!.created_at);
+});
+
+

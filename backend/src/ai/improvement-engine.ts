@@ -12,6 +12,7 @@ import {
   appendAuditEvent,
   claimNextRunnableTask,
   computeAndPersistMetrics,
+  decrementMissionActiveCount,
   enqueueImprovementTask,
   getMissionById,
   getProposalById,
@@ -884,6 +885,36 @@ export async function generateAndValidateCodeChange(
   const proposal = await getProposalById(env.DB, ownerId, proposalId);
   if (!proposal) throw new Error("Proposal not found.");
 
+  if (proposal.status === "rejected") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Proposal "${proposal.title}" was rejected by the owner. Refusing to open/update PR.`
+    );
+  }
+  if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Owner approval is required before opening/updating a PR for "${proposal.title}".`
+    );
+  }
+
+  if (proposal.status === "rejected") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Proposal "${proposal.title}" was rejected by the owner. Refusing code generation.`
+    );
+  }
+  if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Owner approval is required before generating code for "${proposal.title}".`
+    );
+  }
+
   const ghConfig = inspectGitHubConfig(env);
   const fetchImpl = options.fetchImpl ?? fetch;
   const branchName = options.branchName ?? buildIsolatedBranchName(proposal.title);
@@ -1339,7 +1370,12 @@ export async function recordVerificationAndMaybeRepair(
     triggeredBy: params.triggeredBy ?? "owner",
   });
 
-  if (params.status === "passed" && params.failedCount === 0) {
+  if (
+    params.status === "passed" &&
+    params.failedCount === 0 &&
+    params.passedCount > 0 &&
+    (params.skippedCount ?? 0) === 0
+  ) {
     await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId, status: "verified" });
     await insertLearningRecord(env.DB, {
       ownerId,
@@ -1366,10 +1402,16 @@ export async function recordVerificationAndMaybeRepair(
     };
   }
 
-  // Failure or error -> bounded repair loop (never delete/skip tests!)
+  // Failure, error, skipped tests, or zero-pass run -> fail closed & bounded repair loop (never delete/skip tests!)
+  const zeroPassOrSkipped =
+    params.status === "passed" &&
+    params.failedCount === 0 &&
+    (params.passedCount <= 0 || (params.skippedCount ?? 0) > 0);
   const diagnosis =
     params.rootCauseSummary?.trim() ||
-    `Suite "${params.suiteName}" reported ${params.failedCount} failure(s). Preserve tests and diagnose root cause from diagnostics.`;
+    (zeroPassOrSkipped
+      ? `Suite "${params.suiteName}" reported passedCount=${params.passedCount}, skippedCount=${params.skippedCount ?? 0}; cannot mark verified without executed non-skipped passing tests.`
+      : `Suite "${params.suiteName}" reported ${params.failedCount} failure(s). Preserve tests and diagnose root cause from diagnostics.`);
 
   if (attemptNumber > maxRetries) {
     const repairAttemptId = await recordRepairAttempt(env.DB, {
@@ -1508,6 +1550,7 @@ export async function runMissionSchedulerStep(
       )
       .bind(JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now, task.id, ownerId)
       .run();
+    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
     await setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now);
     return {
       status: "awaiting_approval",
@@ -1579,6 +1622,9 @@ export async function runMissionSchedulerStep(
       await enqueueNext("submit_pr", proposal.target_files);
       stageNote = `Generated and safety-validated ${gen.files.length} file(s) on ${gen.branchName}.`;
     } else if (task.task_type === "submit_pr") {
+      if (proposal.status === "rejected" || (proposal.requires_owner_approval && proposal.status === "awaiting_approval")) {
+        return pauseForGate(`Owner approval required before submitting PR for "${proposal.title}".`);
+      }
       const pr = await submitProposalPullRequest(env, ownerId, task.proposal_id, {
         fetchImpl: options?.fetchImpl,
       });
@@ -1606,6 +1652,7 @@ export async function runMissionSchedulerStep(
               ownerId
             )
             .run();
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
           await setMissionStatus(
             env.DB,
             ownerId,
@@ -1637,6 +1684,7 @@ export async function runMissionSchedulerStep(
             ownerId
           )
           .run();
+        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
         return {
           status: "retry_scheduled",
           taskId: task.id,
@@ -1685,7 +1733,34 @@ export async function runMissionSchedulerStep(
         await enqueueNext("learn", proposal.target_files);
         return pauseForGate(`Repair stopped (${repair.outcome}): ${repair.diagnosis}`);
       } else {
-        stageNote = `CI still pending (${repair.diagnosis}).`;
+        // CI still pending / missing / indeterminate -> schedule retry or pause honestly (never mark completed!)
+        const exhausted = task.attempt_count >= task.max_attempts;
+        if (exhausted) {
+          return pauseForGate(`Repair waited for CI (${repair.diagnosis}) and reached max attempts.`);
+        }
+        await env.DB
+          .prepare(
+            `UPDATE improvement_tasks
+             SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
+                 next_retry_at = ?, checkpoint_json = ?, updated_at = ?
+             WHERE id = ? AND owner_id = ?`
+          )
+          .bind(
+            now + 60_000,
+            JSON.stringify({ stage: "repair", outcome: repair.outcome, diagnosis: repair.diagnosis }),
+            now,
+            task.id,
+            ownerId
+          )
+          .run();
+        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        return {
+          status: "retry_scheduled",
+          taskId: task.id,
+          proposalId: task.proposal_id,
+          conflictFiles: [],
+          message: `Repair deferred because CI is not yet conclusive: ${repair.diagnosis}`,
+        };
       }
     } else if (task.task_type === "learn") {
       const verified = proposal.status === "verified";
@@ -1746,6 +1821,7 @@ export async function runMissionSchedulerStep(
         ownerId
       )
       .run();
+    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
     return {
       status: exhausted ? "failed_exhausted" : "retry_scheduled",
       taskId: task.id,

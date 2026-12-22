@@ -376,7 +376,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                 sendEvent("delta", { text: evt.text });
               } else if (evt.type === "done") {
                 const assistantTurnId = crypto.randomUUID();
-                const doneAt = Date.now();
+                const doneAt = Math.max(Date.now(), now + 1);
                 await insertChatTurn(ctx.env.DB, {
                   id: assistantTurnId,
                   conversationId,
@@ -442,7 +442,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       signal: ctx.request.signal,
     });
 
-    const completedAt = Date.now();
+    const completedAt = Math.max(Date.now(), now + 1);
     const userTurnId = crypto.randomUUID();
     const assistantTurnId = crypto.randomUUID();
 

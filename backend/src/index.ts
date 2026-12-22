@@ -66,6 +66,8 @@ import {
   handleCreateProposal,
   handleGenerateCodeChange,
   handleGetAuditTrail,
+  handleCancelMission,
+  handleGetBenchmarks,
   handleGetMetrics,
   handleGetProposalDetail,
   handleGitHubCheck,
@@ -207,8 +209,10 @@ export function createWorkerRouter(): Router {
   router.post("/v1/improvements/missions", withDatabase(handleCreateMission));
   router.post("/v1/improvements/missions/:missionId/pause", withDatabase(handlePauseMission));
   router.post("/v1/improvements/missions/:missionId/resume", withDatabase(handleResumeMission));
+  router.post("/v1/improvements/missions/:missionId/cancel", withDatabase(handleCancelMission));
   router.post("/v1/improvements/missions/:missionId/step", withDatabase(handleStepMission));
   router.get("/v1/improvements/metrics", withDatabase(handleGetMetrics));
+  router.get("/v1/improvements/benchmarks", withDatabase(handleGetBenchmarks));
   router.get("/v1/improvements/learning", withDatabase(handleSearchLearning));
   router.get("/v1/improvements/audit", withDatabase(handleGetAuditTrail));
   router.post("/v1/improvements/github/check", withDatabase(handleGitHubCheck));

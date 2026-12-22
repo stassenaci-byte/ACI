@@ -5,6 +5,8 @@
  * as untrusted data. These rules cannot be relaxed or disabled by AI-generated changes.
  */
 
+import { stripCommentsPreservingStrings } from "./improvement-test-guard.js";
+
 export const ISOLATED_BRANCH_PREFIX = "aci-improve/";
 export const MAX_FILES_PER_CHANGE = 12;
 export const MAX_BYTES_PER_FILE = 120_000;
@@ -62,10 +64,13 @@ const PROTECTED_PATH_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }
   { pattern: /^\.github\/workflows(?:\/|$)/i, reason: "GitHub Actions workflows and deployment restrictions are protected." },
   { pattern: /(?:^|\/)google-services\.json$/i, reason: "Credential config files are protected." },
   { pattern: /^backend\/src\/ai\/improvement-safety\.ts$/i, reason: "Autonomous engine safety guardrail policy cannot be created, modified, renamed, or deleted." },
+  { pattern: /^backend\/src\/ai\/improvement-test-guard\.ts$/i, reason: "Autonomous engine test-weakening detector cannot be created, modified, renamed, or deleted." },
   { pattern: /^backend\/src\/security\/auth\.ts$/i, reason: "Owner authentication enforcement module is protected." },
+  { pattern: /^backend\/src\/security\/crypto\.ts$/i, reason: "Cryptographic hashing and encryption module is protected." },
   { pattern: /^backend\/src\/routes\/auth\.ts$/i, reason: "Owner authentication routes are protected." },
   { pattern: /^backend\/src\/routes\/improvements\.ts$/i, reason: "Owner approval enforcement routes are protected." },
   { pattern: /^backend\/src\/integrations\/github\.ts$/i, reason: "GitHub permissions and isolated-branch guard module is protected." },
+  { pattern: /^backend\/migrations\/000[1-7]_[a-z0-9_]+\.sql$/i, reason: "Applied historical D1 migrations cannot be modified or deleted; create a new additive migration instead." },
 ];
 
 const DISALLOWED_BINARY_EXTENSIONS = /\.(?:apk|aab|so|dex|jar|class|exe|dll|dylib|bin|wasm|zip|tar|gz|7z|png|jpe?g|webp|gif|pdf)$/i;
@@ -162,6 +167,24 @@ const DANGEROUS_CODE_PATTERNS: ReadonlyArray<{
     severity: "critical",
     regex: /requires_owner_approval\s*[:=]\s*(?:false|0)\b/i,
     message: "Autonomous changes cannot disable owner approval requirements.",
+  },
+  {
+    rule: "string_timer_eval",
+    severity: "critical",
+    regex: /\b(?:setTimeout|setInterval)\s*\(\s*["'`]/,
+    message: "Passing string code to setTimeout/setInterval is dynamic code execution and is prohibited.",
+  },
+  {
+    rule: "global_eval_bracket",
+    severity: "critical",
+    regex: /\b(?:globalThis|window|global)\s*\[\s*["'`](?:eval|Function)["'`]\s*\]/,
+    message: "Indirect dynamic evaluation via global bracket access is prohibited.",
+  },
+  {
+    rule: "process_env_dump",
+    severity: "critical",
+    regex: /\b(?:JSON\.stringify|Object\.(?:entries|values|keys))\s*\(\s*process\.env\s*\)/,
+    message: "Bulk serialization or dumping of process.env risks leaking secrets.",
   },
 ];
 
@@ -462,11 +485,14 @@ export function evaluateCodeChangesSafety(
         }
       }
 
+      const codeOnlyContent = /\.(?:[cm]?[jt]sx?|kt|java)$/i.test(normalized)
+        ? stripCommentsPreservingStrings(change.content)
+        : change.content;
       for (const codeRule of DANGEROUS_CODE_PATTERNS) {
         if (codeRule.rule === "disabled_test_skip" && !isTestFilePath(normalized) && !options?.allowTestFileUpdate) {
           continue;
         }
-        if (codeRule.regex.test(change.content)) {
+        if (codeRule.regex.test(codeOnlyContent)) {
           findings.push({
             rule: codeRule.rule,
             severity: codeRule.severity,

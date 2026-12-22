@@ -820,6 +820,58 @@ export async function setMissionStatus(
   return getMissionById(db, ownerId, missionId);
 }
 
+export async function decrementMissionActiveCount(
+  db: D1Database,
+  ownerId: string,
+  missionId: string,
+  now = Date.now()
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE improvement_missions
+       SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
+       WHERE id = ? AND owner_id = ?`
+    )
+    .bind(now, missionId, ownerId)
+    .run();
+}
+
+export async function cancelMission(
+  db: D1Database,
+  ownerId: string,
+  missionId: string,
+  reason = "Cancelled by owner.",
+  now = Date.now()
+): Promise<{ mission: MissionDto | null; cancelledTasks: number }> {
+  const existing = await getMissionById(db, ownerId, missionId);
+  if (!existing) return { mission: null, cancelledTasks: 0 };
+
+  const taskRes = await db
+    .prepare(
+      `UPDATE improvement_tasks
+       SET status = 'cancelled', lease_owner = NULL, locked_until = NULL,
+           next_retry_at = NULL, last_error = ?, updated_at = ?
+       WHERE owner_id = ? AND mission_id = ?
+         AND status IN ('queued', 'retry_scheduled', 'awaiting_approval', 'running')`
+    )
+    .bind(sanitizeSecretText(reason.slice(0, 500)), now, ownerId, missionId)
+    .run();
+
+  await db
+    .prepare(
+      `UPDATE improvement_missions
+       SET status = 'cancelled', active_task_count = 0, summary = ?, updated_at = ?
+       WHERE owner_id = ? AND id = ?`
+    )
+    .bind(sanitizeSecretText(reason.slice(0, 500)), now, ownerId, missionId)
+    .run();
+
+  return {
+    mission: await getMissionById(db, ownerId, missionId),
+    cancelledTasks: Number(taskRes.meta?.changes ?? 0),
+  };
+}
+
 export async function enqueueImprovementTask(
   db: D1Database,
   params: {
@@ -876,7 +928,7 @@ export async function listTasksForMission(
     .prepare(
       `SELECT * FROM improvement_tasks
        WHERE owner_id = ? AND mission_id = ?
-       ORDER BY priority DESC, created_at ASC`
+       ORDER BY priority DESC, created_at ASC, rowid ASC`
     )
     .bind(ownerId, missionId)
     .all<Record<string, unknown>>();
@@ -888,6 +940,14 @@ export async function recoverExpiredTaskLeases(
   ownerId: string,
   now = Date.now()
 ): Promise<number> {
+  const expired = await db
+    .prepare(
+      `SELECT DISTINCT mission_id FROM improvement_tasks
+       WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
+    )
+    .bind(ownerId, now)
+    .all<{ mission_id: string }>();
+
   const res = await db
     .prepare(
       `UPDATE improvement_tasks
@@ -901,6 +961,21 @@ export async function recoverExpiredTaskLeases(
     )
     .bind(now, now, ownerId, now)
     .run();
+
+  for (const row of expired.results) {
+    await db
+      .prepare(
+        `UPDATE improvement_missions
+         SET active_task_count = (
+           SELECT COUNT(*) FROM improvement_tasks
+           WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+         ), updated_at = ?
+         WHERE owner_id = ? AND id = ?`
+      )
+      .bind(ownerId, row.mission_id, now, ownerId, row.mission_id)
+      .run();
+  }
+
   return Number(res.meta?.changes ?? 0);
 }
 
@@ -1271,7 +1346,7 @@ export async function getProposalDetail(
       .prepare(
         `SELECT * FROM improvement_code_changes
          WHERE owner_id = ? AND proposal_id = ?
-         ORDER BY created_at DESC LIMIT 20`
+         ORDER BY created_at DESC, rowid DESC LIMIT 20`
       )
       .bind(ownerId, proposalId)
       .all<Record<string, unknown>>(),
@@ -1279,7 +1354,7 @@ export async function getProposalDetail(
       .prepare(
         `SELECT * FROM improvement_test_runs
          WHERE owner_id = ? AND proposal_id = ?
-         ORDER BY created_at DESC LIMIT 20`
+         ORDER BY created_at DESC, rowid DESC LIMIT 20`
       )
       .bind(ownerId, proposalId)
       .all<Record<string, unknown>>(),
@@ -1287,7 +1362,7 @@ export async function getProposalDetail(
       .prepare(
         `SELECT * FROM improvement_repair_attempts
          WHERE owner_id = ? AND proposal_id = ?
-         ORDER BY attempt_number DESC LIMIT 20`
+         ORDER BY attempt_number DESC, rowid DESC LIMIT 20`
       )
       .bind(ownerId, proposalId)
       .all<Record<string, unknown>>(),
@@ -1295,7 +1370,7 @@ export async function getProposalDetail(
       .prepare(
         `SELECT * FROM improvement_approvals
          WHERE owner_id = ? AND proposal_id = ?
-         ORDER BY created_at DESC LIMIT 20`
+         ORDER BY created_at DESC, rowid DESC LIMIT 20`
       )
       .bind(ownerId, proposalId)
       .all<Record<string, unknown>>(),
@@ -1303,7 +1378,7 @@ export async function getProposalDetail(
       .prepare(
         `SELECT * FROM improvement_learning_records
          WHERE owner_id = ? AND proposal_id = ?
-         ORDER BY created_at DESC LIMIT 20`
+         ORDER BY created_at DESC, rowid DESC LIMIT 20`
       )
       .bind(ownerId, proposalId)
       .all<Record<string, unknown>>(),
@@ -1319,7 +1394,7 @@ export async function getProposalDetail(
                 created_at
          FROM improvement_code_patches
          WHERE owner_id = ? AND proposal_id = ?
-         ORDER BY created_at DESC LIMIT 40`
+         ORDER BY created_at DESC, rowid DESC LIMIT 40`
       )
       .bind(ownerId, proposalId)
       .all<Record<string, unknown>>();
@@ -1336,7 +1411,7 @@ export async function getProposalDetail(
                   created_at
            FROM improvement_code_patches
            WHERE owner_id = ? AND proposal_id = ?
-           ORDER BY created_at DESC LIMIT 40`
+           ORDER BY created_at DESC, rowid DESC LIMIT 40`
         )
         .bind(ownerId, proposalId)
         .all<Record<string, unknown>>();
@@ -1684,4 +1759,206 @@ export async function releaseApprovedProposalTasks(
   }
 
   return { releasedMissions, queuedTasks, reQueuedTasks };
+}
+
+export interface OperationalBenchmarksDto {
+  measured_at: number;
+  cycle_completion_ms: {
+    sample_count: number;
+    min: number;
+    p50: number;
+    p95: number;
+    max: number;
+    avg: number;
+  };
+  test_reliability: {
+    total_runs: number;
+    passed_runs: number;
+    failed_runs: number;
+    error_runs: number;
+    blocked_runs: number;
+    pass_rate_pct: number;
+    avg_duration_ms: number;
+  };
+  patch_acceptance: {
+    total_code_changes: number;
+    passed_safety: number;
+    flagged_safety: number;
+    blocked_safety: number;
+    acceptance_rate_pct: number;
+  };
+  regression_rate_pct: number;
+  recovery: {
+    total_repair_attempts: number;
+    succeeded: number;
+    failed: number;
+    stopped_limit: number;
+    blocked_policy: number;
+    recovery_success_rate_pct: number;
+    tasks_recovered_from_lease: number;
+  };
+  resource_usage: {
+    cached_files: number;
+    cached_bytes: number;
+    total_proposals: number;
+    total_approvals: number;
+    total_learning_records: number;
+  };
+  repeated_failure_avoidance: {
+    blocked_or_failed_proposals: number;
+    failure_learning_records: number;
+  };
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx]!;
+}
+
+export async function computeOperationalBenchmarks(
+  db: D1Database,
+  ownerId: string,
+  now = Date.now()
+): Promise<OperationalBenchmarksDto> {
+  const [proposals, tests, changes, repairs, tasks, learning, approvals] = await Promise.all([
+    db
+      .prepare(`SELECT status, created_at, updated_at FROM improvement_proposals WHERE owner_id = ?`)
+      .bind(ownerId)
+      .all<{ status: string; created_at: number; updated_at: number }>(),
+    db
+      .prepare(`SELECT status, duration_ms FROM improvement_test_runs WHERE owner_id = ?`)
+      .bind(ownerId)
+      .all<{ status: string; duration_ms: number }>(),
+    db
+      .prepare(`SELECT safety_check_status FROM improvement_code_changes WHERE owner_id = ?`)
+      .bind(ownerId)
+      .all<{ safety_check_status: string }>(),
+    db
+      .prepare(`SELECT outcome FROM improvement_repair_attempts WHERE owner_id = ?`)
+      .bind(ownerId)
+      .all<{ outcome: string }>(),
+    db
+      .prepare(`SELECT last_error FROM improvement_tasks WHERE owner_id = ?`)
+      .bind(ownerId)
+      .all<{ last_error: string | null }>(),
+    db
+      .prepare(`SELECT record_type FROM improvement_learning_records WHERE owner_id = ?`)
+      .bind(ownerId)
+      .all<{ record_type: string }>(),
+    db
+      .prepare(`SELECT COUNT(*) AS cnt FROM improvement_approvals WHERE owner_id = ?`)
+      .bind(ownerId)
+      .first<{ cnt: number }>(),
+  ]);
+
+  let cachedFiles = 0;
+  let cachedBytes = 0;
+  try {
+    const cacheRow = await db
+      .prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes
+         FROM improvement_file_cache WHERE owner_id = ?`
+      )
+      .bind(ownerId)
+      .first<{ cnt: number; bytes: number }>();
+    cachedFiles = Number(cacheRow?.cnt ?? 0);
+    cachedBytes = Number(cacheRow?.bytes ?? 0);
+  } catch {
+    cachedFiles = 0;
+    cachedBytes = 0;
+  }
+
+  const cycleTimes = proposals.results
+    .filter((p) => p.status === "verified" || p.status === "failed" || p.status === "rejected")
+    .map((p) => Math.max(0, Number(p.updated_at) - Number(p.created_at)))
+    .sort((a, b) => a - b);
+
+  const cycleAvg =
+    cycleTimes.length > 0
+      ? Math.round(cycleTimes.reduce((acc, v) => acc + v, 0) / cycleTimes.length)
+      : 0;
+
+  const passedRuns = tests.results.filter((t) => t.status === "passed").length;
+  const failedRuns = tests.results.filter((t) => t.status === "failed").length;
+  const errorRuns = tests.results.filter((t) => t.status === "error").length;
+  const blockedRuns = tests.results.filter((t) => t.status === "blocked").length;
+  const totalRuns = tests.results.length;
+  const avgTestMs =
+    totalRuns > 0
+      ? Math.round(tests.results.reduce((acc, t) => acc + Math.max(0, Number(t.duration_ms)), 0) / totalRuns)
+      : 0;
+
+  const passedSafety = changes.results.filter((c) => c.safety_check_status === "passed").length;
+  const flaggedSafety = changes.results.filter((c) => c.safety_check_status === "flagged").length;
+  const blockedSafety = changes.results.filter((c) => c.safety_check_status === "blocked").length;
+  const totalChanges = changes.results.length;
+
+  const repairSucceeded = repairs.results.filter((r) => r.outcome === "succeeded").length;
+  const repairFailed = repairs.results.filter((r) => r.outcome === "failed").length;
+  const repairStoppedLimit = repairs.results.filter((r) => r.outcome === "stopped_limit").length;
+  const repairBlockedPolicy = repairs.results.filter((r) => r.outcome === "blocked_policy").length;
+  const totalRepairs = repairs.results.length;
+
+  const leaseRecovered = tasks.results.filter((t) =>
+    String(t.last_error ?? "").includes("Lease expired before completion")
+  ).length;
+
+  const blockedOrFailedProposals = proposals.results.filter(
+    (p) => p.status === "blocked" || p.status === "failed" || p.status === "rejected"
+  ).length;
+  const failureLearningRecords = learning.results.filter(
+    (l) => l.record_type === "failure" || l.record_type === "rejection" || l.record_type === "root_cause"
+  ).length;
+
+  return {
+    measured_at: now,
+    cycle_completion_ms: {
+      sample_count: cycleTimes.length,
+      min: cycleTimes[0] ?? 0,
+      p50: percentile(cycleTimes, 50),
+      p95: percentile(cycleTimes, 95),
+      max: cycleTimes[cycleTimes.length - 1] ?? 0,
+      avg: cycleAvg,
+    },
+    test_reliability: {
+      total_runs: totalRuns,
+      passed_runs: passedRuns,
+      failed_runs: failedRuns,
+      error_runs: errorRuns,
+      blocked_runs: blockedRuns,
+      pass_rate_pct: totalRuns > 0 ? round2((passedRuns / totalRuns) * 100) : 0,
+      avg_duration_ms: avgTestMs,
+    },
+    patch_acceptance: {
+      total_code_changes: totalChanges,
+      passed_safety: passedSafety,
+      flagged_safety: flaggedSafety,
+      blocked_safety: blockedSafety,
+      acceptance_rate_pct: totalChanges > 0 ? round2((passedSafety / totalChanges) * 100) : 0,
+    },
+    regression_rate_pct:
+      totalRuns > 0 ? round2(((failedRuns + errorRuns) / totalRuns) * 100) : 0,
+    recovery: {
+      total_repair_attempts: totalRepairs,
+      succeeded: repairSucceeded,
+      failed: repairFailed,
+      stopped_limit: repairStoppedLimit,
+      blocked_policy: repairBlockedPolicy,
+      recovery_success_rate_pct:
+        totalRepairs > 0 ? round2((repairSucceeded / totalRepairs) * 100) : 0,
+      tasks_recovered_from_lease: leaseRecovered,
+    },
+    resource_usage: {
+      cached_files: cachedFiles,
+      cached_bytes: cachedBytes,
+      total_proposals: proposals.results.length,
+      total_approvals: Number(approvals?.cnt ?? 0),
+      total_learning_records: learning.results.length,
+    },
+    repeated_failure_avoidance: {
+      blocked_or_failed_proposals: blockedOrFailedProposals,
+      failure_learning_records: failureLearningRecords,
+    },
+  };
 }

@@ -677,7 +677,31 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
   assert.equal(planRes.status, 200);
   assert.equal(((await planRes.json()) as { aiUsed: boolean }).aiUsed, true);
 
-  // Step 7: Generate & persist validated code patch (grounded in fetched GitHub file)
+  // Step 7a: Verify code generation is strictly blocked before explicit owner approval
+  const blockedGenRes = await handleWorkerRequest(
+    new Request(`https://aci-test.workers.dev/v1/improvements/proposals/${proposalId}/generate`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+    env,
+    mockFetch
+  );
+  assert.equal(blockedGenRes.status, 403);
+  assert.equal(((await blockedGenRes.json()) as { code: string }).code, "OWNER_APPROVAL_REQUIRED");
+
+  // Step 7b: Owner explicitly approves the proposal
+  const approveRes = await handleWorkerRequest(
+    new Request(`https://aci-test.workers.dev/v1/improvements/proposals/${proposalId}/decision`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: "approved", note: "Approved for isolated branch generation." }),
+    }),
+    env
+  );
+  assert.equal(approveRes.status, 200);
+
+  // Step 7c: Generate & persist validated code patch (grounded in fetched GitHub file)
   const genRes = await handleWorkerRequest(
     new Request(`https://aci-test.workers.dev/v1/improvements/proposals/${proposalId}/generate`, {
       method: "POST",
