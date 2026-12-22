@@ -273,6 +273,58 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   assert.equal(recovered, 2);
 });
 
+test("task dependencies are restricted to existing tasks in the same owner mission", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Dependency validation fixture",
+    category: "testing",
+    severity: "low",
+    problemDescription: "Validate dependency scope.",
+    proposedSolution: "Reject invalid dependency references.",
+    expectedBenefits: "Prevent permanently blocked task graphs.",
+    riskLevel: "low",
+    riskAssessment: "Test fixture only.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Invalid dependencies are rejected.",
+    verificationMethod: "Unit test.",
+    priorityScore: 50,
+    impactScore: 50,
+  });
+  const missionA = await createMission(env.DB, {
+    ownerId, title: "Mission A", objective: "Dependency source.",
+  });
+  const missionB = await createMission(env.DB, {
+    ownerId, title: "Mission B", objective: "Dependency target.",
+  });
+  const prerequisite = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: missionA.id, proposalId: proposal.proposal.id,
+    taskType: "plan", priority: 50, targetFiles: [],
+  });
+
+  const dependent = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: missionA.id, proposalId: proposal.proposal.id,
+    taskType: "verify", priority: 50, targetFiles: [], dependsOn: [prerequisite.id, prerequisite.id],
+  });
+  assert.deepEqual(dependent.depends_on, [prerequisite.id]);
+
+  await assert.rejects(
+    () => enqueueImprovementTask(env.DB, {
+      ownerId, missionId: missionB.id, proposalId: proposal.proposal.id,
+      taskType: "verify", priority: 50, targetFiles: [], dependsOn: [prerequisite.id],
+    }),
+    /same owner mission/
+  );
+  await assert.rejects(
+    () => enqueueImprovementTask(env.DB, {
+      ownerId, missionId: missionA.id, proposalId: proposal.proposal.id,
+      taskType: "verify", priority: 50, targetFiles: [], dependsOn: ["missing-task-id"],
+    }),
+    /same owner mission/
+  );
+});
+
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
   const { env, db } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
