@@ -1813,6 +1813,19 @@ export async function releaseApprovedProposalTasks(
   let queuedTasks = 0;
   for (const m of awaitingMissions.results) {
     missionIds.add(String(m.id));
+    // Re-activate first: enqueueImprovementTask deliberately refuses inactive missions.
+    // The owner approval has already been recorded by the caller before this release function runs.
+    await db
+      .prepare(
+        `UPDATE improvement_missions
+         SET status = 'active',
+             summary = 'Resumed after explicit owner approval.',
+             updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
+      )
+      .bind(now, String(m.id), ownerId)
+      .run();
+
     // Only enqueue generate_code if no runnable/paused generate_code/submit_pr/verify/repair task exists
     const existingNext = await db
       .prepare(
@@ -1841,17 +1854,8 @@ export async function releaseApprovedProposalTasks(
   }
 
   for (const missionId of missionIds) {
-    await db
-      .prepare(
-        `UPDATE improvement_missions
-         SET status = 'active',
-             summary = 'Resumed after explicit owner approval.',
-             updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
-      )
-      .bind(now, missionId, ownerId)
-      .run();
-    releasedMissions += 1;
+    const refreshed = await getMissionById(db, ownerId, missionId);
+    if (refreshed?.status === "active") releasedMissions += 1;
   }
 
   return { releasedMissions, queuedTasks, reQueuedTasks };
