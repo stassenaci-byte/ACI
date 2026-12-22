@@ -1,0 +1,131 @@
+name: ACI Android Release Signing & Provenance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: aci-android-release-verification
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and verify Stassen ACI release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ACI_EXPECTED_APPLICATION_ID: com.aistudio.aci.k7m4xp
+      ACI_DEVELOPER_DISPLAY_NAME: Stassen
+      KEYSTORE_PATH: ${{ runner.temp }}/aci-upload-key.jks
+      STORE_PASSWORD: ${{ secrets.ACI_UPLOAD_STORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.ACI_UPLOAD_KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Require ACI's existing permanent upload-key secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ACI_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ACI_UPLOAD_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ACI_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository Actions secret: ACI_UPLOAD_${name#KEYSTORE_BASE64}"
+              case "$name" in
+                KEYSTORE_BASE64) echo "::error::Required secret: ACI_UPLOAD_KEYSTORE_BASE64" ;;
+                STORE_PASSWORD) echo "::error::Required secret: ACI_UPLOAD_STORE_PASSWORD" ;;
+                KEY_PASSWORD) echo "::error::Required secret: ACI_UPLOAD_KEY_PASSWORD" ;;
+              esac
+              exit 1
+            fi
+          done
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Restore ACI upload keystore without exposing it
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ACI_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ACI_UPLOAD_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASSWORD >/dev/null
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK using ACI's configured upload signing key
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify package ID, APK signature, and signing certificate
+        id: verify
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          test -s "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+          PACKAGE_ID="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+          test "$PACKAGE_ID" = "$ACI_EXPECTED_APPLICATION_ID"
+          CERT_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK")"
+          CERT_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          test -n "$CERT_SHA256"
+          mkdir -p release-verification
+          {
+            echo "Developer display name: $ACI_DEVELOPER_DISPLAY_NAME"
+            echo "Application ID: $PACKAGE_ID"
+            echo "Signing certificate SHA-256: $CERT_SHA256"
+            echo "Git commit: $GITHUB_SHA"
+            echo "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Signature verification: PASS"
+          } > release-verification/ACI-release-identity.txt
+          echo "certificate_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+          echo "Verified package: $PACKAGE_ID"
+          echo "Verified signing certificate SHA-256: $CERT_SHA256"
+
+      - name: Upload verified ACI release APK and identity report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ACI-Android-Release-Verified
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            release-verification/ACI-release-identity.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attest release APK build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Remove temporary signing material
+        if: always()
+        run: |
+          rm -f "$KEYSTORE_PATH"
