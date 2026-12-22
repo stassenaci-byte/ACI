@@ -859,3 +859,41 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
   assert.ok(!allAuditText.includes(FAKE_GH_TOKEN));
   assert.ok(!allAuditText.includes(FAKE_GEMINI_KEY));
 });
+
+
+test("cancelled missions are terminal and cannot be resumed", async () => {
+  const { env } = createTestEnv({
+    ACI_BOOTSTRAP_SECRET: "fixture-bootstrap-secret",
+  });
+  const { token } = await bootstrapOwner(env);
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const create = await handleWorkerRequest(
+    new Request("https://aci-test.workers.dev/v1/improvements/missions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Terminal mission", objective: "Verify cancellation is final." }),
+    }),
+    env
+  );
+  assert.equal(create.status, 201);
+  const created = (await create.json()) as { mission: { id: string } };
+  const cancel = await handleWorkerRequest(
+    new Request(`https://aci-test.workers.dev/v1/improvements/missions/${created.mission.id}/cancel`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reason: "Owner cancelled." }),
+    }),
+    env
+  );
+  assert.equal(cancel.status, 200);
+  const resume = await handleWorkerRequest(
+    new Request(`https://aci-test.workers.dev/v1/improvements/missions/${created.mission.id}/resume`, {
+      method: "POST",
+      headers,
+    }),
+    env
+  );
+  assert.equal(resume.status, 409);
+  const body = (await resume.json()) as { error: { code: string } };
+  assert.equal(body.error.code, "MISSION_TERMINAL");
+});
