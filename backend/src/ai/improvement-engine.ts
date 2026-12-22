@@ -1787,7 +1787,7 @@ export async function runMissionSchedulerStep(
       stageNote = `Recorded outcome lesson and refreshed metrics for "${proposal.title}".`;
     }
 
-    await env.DB
+    const completionWrite = await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = 'completed', lease_owner = NULL, locked_until = NULL,
@@ -1796,6 +1796,16 @@ export async function runMissionSchedulerStep(
       )
       .bind(now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote }), task.id, ownerId, leaseOwner)
       .run();
+
+    if (Number(completionWrite.meta?.changes ?? 0) !== 1) {
+      return {
+        status: "lease_lost",
+        taskId: task.id,
+        proposalId: task.proposal_id,
+        conflictFiles: [],
+        message: "Task lease changed before completion; stale worker result was discarded.",
+      };
+    }
 
     await env.DB
       .prepare(
