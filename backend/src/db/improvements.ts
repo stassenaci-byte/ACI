@@ -980,10 +980,34 @@ export async function recoverExpiredTaskLeases(
   const res = await db
     .prepare(
       `UPDATE improvement_tasks
-       SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
+       SET status = CASE
+             WHEN EXISTS (
+               SELECT 1 FROM improvement_missions m
+               WHERE m.id = improvement_tasks.mission_id
+                 AND m.owner_id = improvement_tasks.owner_id
+                 AND m.status IN ('cancelled', 'completed', 'failed')
+             ) THEN 'cancelled'
+             WHEN EXISTS (
+               SELECT 1 FROM improvement_missions m
+               WHERE m.id = improvement_tasks.mission_id
+                 AND m.owner_id = improvement_tasks.owner_id
+                 AND m.status IN ('paused', 'awaiting_approval')
+             ) THEN 'paused'
+             WHEN attempt_count >= max_attempts THEN 'failed_exhausted'
+             ELSE 'retry_scheduled'
+           END,
            lease_owner = NULL,
            locked_until = NULL,
-           next_retry_at = ?,
+           next_retry_at = CASE
+             WHEN EXISTS (
+               SELECT 1 FROM improvement_missions m
+               WHERE m.id = improvement_tasks.mission_id
+                 AND m.owner_id = improvement_tasks.owner_id
+                 AND m.status = 'active'
+             )
+             THEN ? + MIN(900000, 1000 * (1 << MIN(10, MAX(0, attempt_count - 1))))
+             ELSE NULL
+           END,
            last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
            updated_at = ?
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
