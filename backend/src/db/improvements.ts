@@ -1053,6 +1053,43 @@ export async function claimNextRunnableTask(
   }
 
   const allTasks = await listTasksForMission(db, params.ownerId, params.missionId);
+
+  // Fail closed on dependency chains whose prerequisites can no longer complete.
+  // Iterate to a fixed point so transitive dependents are also released from the queue.
+  const terminalDependencyIds = new Set(
+    allTasks
+      .filter((task) => task.status === "failed_exhausted" || task.status === "cancelled")
+      .map((task) => task.id)
+  );
+  let propagated = true;
+  while (propagated) {
+    propagated = false;
+    for (const task of allTasks) {
+      if (
+        (task.status !== "queued" && task.status !== "retry_scheduled") ||
+        !task.depends_on.some((dependencyId) => terminalDependencyIds.has(dependencyId))
+      ) continue;
+
+      const update = await db
+        .prepare(
+          `UPDATE improvement_tasks
+           SET status = 'cancelled', next_retry_at = NULL, lease_owner = NULL,
+               locked_until = NULL,
+               last_error = 'Cancelled because a prerequisite task failed or was cancelled.',
+               updated_at = ?
+           WHERE id = ? AND owner_id = ? AND mission_id = ?
+             AND status IN ('queued', 'retry_scheduled')`
+        )
+        .bind(now, task.id, params.ownerId, params.missionId)
+        .run();
+      if (Number(update.meta?.changes ?? 0) === 1) {
+        task.status = "cancelled";
+        terminalDependencyIds.add(task.id);
+        propagated = true;
+      }
+    }
+  }
+
   const runningTasks = allTasks.filter((t) => t.status === "running");
   if (runningTasks.length >= mission.concurrency_limit) {
     return { task: null, conflictFiles: [] };
