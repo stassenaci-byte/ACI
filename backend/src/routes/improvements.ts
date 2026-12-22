@@ -525,7 +525,7 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
 
     const hasProposalId = typeof body.proposal_id === "string" && body.proposal_id.trim().length > 0;
     const requestedTaskType = typeof body.task_type === "string" ? body.task_type : "plan";
-    if (hasProposalId && !VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
+    if (!VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
       return jsonError(
         400,
         "INVALID_TASK_TYPE",
@@ -534,11 +534,47 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
     }
 
     let targetProposal = null;
+    let analysisSummary: Record<string, unknown> | null = null;
     if (hasProposalId) {
       targetProposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, String(body.proposal_id).trim());
       if (!targetProposal) {
         return jsonError(404, "NOT_FOUND", "Referenced proposal_id does not exist.");
       }
+    } else {
+      if (requestedTaskType !== "analyze") {
+        return jsonError(
+          400,
+          "PROPOSAL_REQUIRED",
+          "A proposal_id is required unless task_type is analyze. An analyze mission performs repository discovery first."
+        );
+      }
+
+      // A fresh development mission must discover a real proposal before the durable
+      // proposal-bound scheduler can run. Do discovery here, then enqueue the plan stage.
+      const analysisStartedAt = Date.now();
+      const analysis = await analyzeRepositoryAndDiscover(ctx.env, auth.owner.ownerId, {
+        fetchImpl: ctx.fetchImpl,
+        useAi: true,
+      });
+      const discovered = await listProposals(ctx.env.DB, auth.owner.ownerId, { limit: 100 });
+      targetProposal =
+        discovered.find(
+          (proposal) =>
+            proposal.updated_at >= analysisStartedAt &&
+            proposal.status !== "rejected" &&
+            proposal.target_files.length > 0
+        ) ?? null;
+      analysisSummary = {
+        snapshot_id: analysis.snapshotId,
+        source_mode: analysis.sourceMode,
+        inspected_file_count: analysis.inspectedFiles.length,
+        cached_file_count: analysis.cachedFiles.length,
+        proposals_created: analysis.proposalsCreated,
+        proposals_deduplicated: analysis.proposalsDeduplicated,
+        ai_analysis_used: analysis.aiAnalysisUsed,
+        ai_warning: analysis.aiWarning,
+        selected_proposal_id: targetProposal?.id ?? null,
+      };
     }
 
     const mission = await createMission(ctx.env.DB, {
@@ -553,15 +589,27 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
     });
 
     if (targetProposal) {
+      await ctx.env.DB
+        .prepare("UPDATE improvement_proposals SET mission_id = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+        .bind(mission.id, Date.now(), targetProposal.id, auth.owner.ownerId)
+        .run();
       await enqueueImprovementTask(ctx.env.DB, {
         ownerId: auth.owner.ownerId,
         missionId: mission.id,
         proposalId: targetProposal.id,
-        taskType: requestedTaskType as TaskType,
+        taskType: requestedTaskType === "analyze" ? "plan" : requestedTaskType as TaskType,
         priority: targetProposal.priority_score,
         targetFiles: targetProposal.target_files,
         maxAttempts: Math.max(1, mission.max_retries + 1),
       });
+    } else if (analysisSummary) {
+      await setMissionStatus(
+        ctx.env.DB,
+        auth.owner.ownerId,
+        mission.id,
+        "awaiting_approval",
+        "Repository discovery completed, but no actionable proposal with target files was found. Review GitHub access and the analysis report before continuing."
+      );
     }
 
     await appendAuditEvent(ctx.env.DB, {
@@ -571,9 +619,21 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       entityType: "mission",
       entityId: mission.id,
       summary: `Created improvement mission "${mission.title}".`,
+      metadata: analysisSummary ?? undefined,
     });
 
-    return jsonOk({ mission }, 201);
+    return jsonOk({
+      mission: analysisSummary && !targetProposal
+        ? await getMissionById(ctx.env.DB, auth.owner.ownerId, mission.id)
+        : mission,
+      analysis: analysisSummary,
+      selected_proposal: targetProposal,
+      next_step: targetProposal
+        ? "plan_queued"
+        : analysisSummary
+          ? "owner_review_required_no_actionable_proposal"
+          : "task_queued",
+    }, 201);
   } catch (err) {
     return handleError(err);
   }
