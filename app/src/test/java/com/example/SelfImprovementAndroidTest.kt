@@ -62,7 +62,7 @@ import java.util.Base64
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class SelfImprovementAndroidTest {
 
     @get:Rule
