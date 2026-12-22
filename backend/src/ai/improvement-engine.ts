@@ -861,6 +861,15 @@ function buildFallbackPlan(proposal: ProposalDto, lessonsCount: number): Record<
   };
 }
 
+const OWNER_APPROVED_PROPOSAL_STATUSES = new Set([
+  "approved",
+  "in_progress",
+  "testing",
+  "repairing",
+  "pr_opened",
+  "verified",
+]);
+
 function assertProposalOwnerApproval(proposal: ProposalDto): void {
   if (proposal.status === "rejected") {
     throw new GitHubIntegrationError(
@@ -869,7 +878,9 @@ function assertProposalOwnerApproval(proposal: ProposalDto): void {
       `Proposal "${proposal.title}" was rejected by the owner. Refusing code generation or PR submission.`
     );
   }
-  if (proposal.requires_owner_approval && proposal.status !== "approved") {
+  // Approval is a durable decision, while the proposal status advances through
+  // execution states after generation. Preserve that approval across the lifecycle.
+  if (proposal.requires_owner_approval && !OWNER_APPROVED_PROPOSAL_STATUSES.has(proposal.status)) {
     throw new GitHubIntegrationError(
       403,
       "OWNER_APPROVAL_REQUIRED",
