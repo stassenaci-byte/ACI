@@ -432,42 +432,42 @@ test(".github/workflows/aci-test-deploy.yml is branch-scoped, guarded, isolated 
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-test-deploy.yml");
   const workflow = readFileSync(workflowPath, "utf8");
 
-  assert.match(workflow, /^\\s*workflow_dispatch:\\s*$/m);
+  assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
   assert.match(
     workflow,
-    /push:[\\s\\S]*?branches:[\\s\\S]*?- aci\\/complete-delivery-audit-20261222[\\s\\S]*?paths:/
+    /push:[\s\S]*?branches:[\s\S]*?- aci\/complete-delivery-audit-20261222[\s\S]*?paths:/
   );
-  assert.doesNotMatch(workflow, /^\\s*(pull_request|schedule):/m);
+  assert.doesNotMatch(workflow, /^\s*(pull_request|schedule):/m);
 
   // Manual deployments require an explicit YES; default remains safely NO.
   const inputSectionMatch = workflow.match(
-    /confirm_test_deployment:[\\s\\S]*?(?=\\n\\s*permissions:)/
+    /confirm_test_deployment:[\s\S]*?(?=\n\s*permissions:)/
   );
   assert.ok(inputSectionMatch, "Missing confirm_test_deployment workflow_dispatch input block");
   const inputBlock = inputSectionMatch[0];
-  assert.match(inputBlock, /\\btype:\\s*choice\\b/);
-  assert.match(inputBlock, /\\brequired:\\s*true\\b/);
-  assert.match(inputBlock, /\\bdefault:\\s*["']?NO["']?\\s*$/m);
-  assert.doesNotMatch(inputBlock, /\\btype:\\s*boolean\\b/);
+  assert.match(inputBlock, /\btype:\s*choice\b/);
+  assert.match(inputBlock, /\brequired:\s*true\b/);
+  assert.match(inputBlock, /\bdefault:\s*["']?NO["']?\s*$/m);
+  assert.doesNotMatch(inputBlock, /\btype:\s*boolean\b/);
 
-  const optionsMatch = inputBlock.match(/options:\\s*\\n((?:\\s*-\\s*.*\\n)+)/);
+  const optionsMatch = inputBlock.match(/options:\s*\n((?:\s*-\s*.*\n)+)/);
   assert.ok(optionsMatch?.[1], "Missing options list on confirm_test_deployment");
   const parsedOptions = optionsMatch[1]
-    .split(/\\r?\\n/)
+    .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.startsWith("-"))
-    .map((line) => line.replace(/^[-]\\s*/, "").replace(/^["']|["']$/g, "").trim());
+    .map((line) => line.replace(/^[-]\s*/, "").replace(/^["']|["']$/g, "").trim());
   assert.deepEqual(parsedOptions, ["NO", "YES"]);
 
   // The automatic path is restricted to the named development branch.
-  assert.match(workflow, /GITHUB_EVENT_NAME: \\$\\{\\{\\s*github\\.event_name\\s*\\}\\}/);
-  assert.match(workflow, /GITHUB_REF: \\$\\{\\{\\s*github\\.ref\\s*\\}\\}/);
+  assert.match(workflow, /GITHUB_EVENT_NAME: \$\{\{\s*github\.event_name\s*\}\}/);
+  assert.match(workflow, /GITHUB_REF: \$\{\{\s*github\.ref\s*\}\}/);
   assert.match(
     workflow,
-    /if \\[ "\\$GITHUB_EVENT_NAME" = "push" \\] && \\[ "\\$GITHUB_REF" = "refs\\/heads\\/aci\\/complete-delivery-audit-20261222" \\]/
+    /if \[ "\$GITHUB_EVENT_NAME" = "push" \] && \[ "\$GITHUB_REF" = "refs\/heads\/aci\/complete-delivery-audit-20261222" \]/
   );
-  assert.match(workflow, /elif \\[ "\\$\\{CONFIRM_TEST_DEPLOYMENT:-NO\\}" = "YES" \\]/);
-  assert.match(workflow, /echo "confirmed=true" >> "\\$GITHUB_OUTPUT"/);
+  assert.match(workflow, /elif \[ "\$\{CONFIRM_TEST_DEPLOYMENT:-NO\}" = "YES" \]/);
+  assert.match(workflow, /echo "confirmed=true" >> "\$GITHUB_OUTPUT"/);
 
   // Confirmation guard runs before any database migration or deployment.
   const guardIdx = workflow.indexOf("id: guard");
@@ -475,41 +475,41 @@ test(".github/workflows/aci-test-deploy.yml is branch-scoped, guarded, isolated 
   const deployIdx = workflow.indexOf("id: worker_deploy");
   assert.ok(guardIdx > 0 && migrateIdx > guardIdx && deployIdx > migrateIdx);
 
-  const stepChunks = workflow.split(/\\n\\s{6}-\\s+name:\\s+/).slice(1);
+  const stepChunks = workflow.split(/\n\s{6}-\s+name:\s+/).slice(1);
   assert.ok(stepChunks.length >= 10, "Expected guarded workflow steps plus summary");
   const guardStep = stepChunks[0] ?? "";
   assert.ok(guardStep.includes("id: guard"));
   const summaryStep = stepChunks[stepChunks.length - 1] ?? "";
   assert.ok(summaryStep.includes("id: summary"));
-  assert.match(summaryStep, /\\bif:\\s*always\\(\\)/);
+  assert.match(summaryStep, /\bif:\s*always\(\)/);
 
   const postGuardExecutionSteps = stepChunks.slice(1, -1);
   assert.ok(postGuardExecutionSteps.length >= 9);
   for (const stepChunk of postGuardExecutionSteps) {
     assert.match(
       stepChunk,
-      /if:\\s*\\$\\{\\{\\s*success\\(\\)\\s*&&\\s*steps\\.guard\\.outputs\\.confirmed\\s*==\\s*'true'\\s*\\}\\}/,
-      `Post-guard step missing the confirmation-output condition:\\n${stepChunk.slice(0, 120)}`
+      /if:\s*\$\{\{\s*success\(\)\s*&&\s*steps\.guard\.outputs\.confirmed\s*==\s*'true'\s*\}\}/,
+      `Post-guard step missing the confirmation-output condition:\n${stepChunk.slice(0, 120)}`
     );
   }
 
-  assert.match(workflow, /^concurrency:\\s*$/m);
-  assert.match(workflow, /\\bgroup:\\s*aci-test-deploy\\b/);
-  assert.match(workflow, /\\bcancel-in-progress:\\s*false\\b/);
-  assert.match(workflow, /\\$GITHUB_STEP_SUMMARY/);
-  assert.match(workflow, /\\bPASS\\b/);
-  assert.match(workflow, /\\bFAIL\\b/);
-  assert.match(workflow, /\\bCLOUDFLARE_API_TOKEN\\b/);
-  assert.match(workflow, /\\bwrangler\\.test\\.toml\\b/);
-  assert.match(workflow, /\\baci-test\\b/);
-  assert.match(workflow, /\\baci-test-db\\b/);
+  assert.match(workflow, /^concurrency:\s*$/m);
+  assert.match(workflow, /\bgroup:\s*aci-test-deploy\b/);
+  assert.match(workflow, /\bcancel-in-progress:\s*false\b/);
+  assert.match(workflow, /\$GITHUB_STEP_SUMMARY/);
+  assert.match(workflow, /\bPASS\b/);
+  assert.match(workflow, /\bFAIL\b/);
+  assert.match(workflow, /\bCLOUDFLARE_API_TOKEN\b/);
+  assert.match(workflow, /\bwrangler\.test\.toml\b/);
+  assert.match(workflow, /\baci-test\b/);
+  assert.match(workflow, /\baci-test-db\b/);
   assert.match(workflow, new RegExp(TEST_D1_DATABASE_ID));
-  assert.match(workflow, new RegExp(EXPECTED_TEST_WORKER_URL.replace(/\\./g, "\\\\.")));
+  assert.match(workflow, new RegExp(EXPECTED_TEST_WORKER_URL.replace(/\./g, "\\.")));
 
   for (const forbidden of FORBIDDEN_PRODUCTION_IDENTIFIERS) {
     assert.equal(workflow.includes(forbidden), false, `Forbidden production identifier found: ${forbidden}`);
   }
-  assert.equal(/\\bwrangler\\.toml\\b|\\bwrangler\\.storage\\.toml\\b/.test(workflow), false);
+  assert.equal(/\bwrangler\.toml\b|\bwrangler\.storage\.toml\b/.test(workflow), false);
   assert.equal(workflow.includes("aci-deploy-verify.yml"), false);
   assert.equal(workflow.includes("d1-migrate-remote.yml"), false);
 });
