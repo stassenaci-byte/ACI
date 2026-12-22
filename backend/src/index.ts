@@ -89,6 +89,28 @@ import {
 import { listMissions } from "./db/improvements.js";
 import { runMissionSchedulerStep } from "./ai/improvement-engine.js";
 
+/**
+ * Selects the least recently serviced active mission. This gives every active
+ * mission a turn across cron ticks instead of repeatedly selecting the same
+ * first row after its updated_at timestamp changes. Priority breaks timestamp ties.
+ */
+export function selectNextScheduledMission<T extends {
+  id: string;
+  status: string;
+  priority: number;
+  updated_at: number;
+  created_at: number;
+}>(missions: T[]): T | null {
+  return missions
+    .filter((mission) => mission.status === "active")
+    .sort(
+      (a, b) =>
+        a.updated_at - b.updated_at ||
+        b.priority - a.priority ||
+        a.created_at - b.created_at
+    )[0] ?? null;
+}
+
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
     if (!ctx.env.DB || typeof ctx.env.DB.prepare !== "function") {
@@ -246,7 +268,7 @@ export default {
         .first<{ id: string }>();
       if (!ownerRow?.id) return;
       const missions = await listMissions(env.DB, ownerRow.id);
-      const active = missions.find((m) => m.status === "active");
+      const active = selectNextScheduledMission(missions);
       if (active) {
         await runMissionSchedulerStep(env, ownerRow.id, active.id, {
           leaseOwner: "cloudflare-cron",
