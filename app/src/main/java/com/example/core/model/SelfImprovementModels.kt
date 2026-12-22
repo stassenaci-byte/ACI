@@ -113,6 +113,7 @@ data class ImprovementCodePatchItem(
     val fromPath: String? = null,
     val action: String,
     val baseCommitSha: String? = null,
+    val expectedBranchHeadSha: String? = null,
     val contentSha256: String? = null,
     val byteSize: Int = 0,
     val contentPreview: String = ""
@@ -123,9 +124,14 @@ data class ImprovementCiDiagnostics(
     val prNumber: Int? = null,
     val prUrl: String? = null,
     val headSha: String = "",
-    val overallStatus: String = "no_checks",
+    val overallStatus: String = "missing",
     val failingStepSummary: String = "",
-    val failedJobCount: Int = 0
+    val failedJobCount: Int = 0,
+    val requiredChecksStatus: String = "none",
+    val missingRequiredChecks: List<String> = emptyList(),
+    val incomplete: Boolean = false,
+    val apiErrors: List<String> = emptyList(),
+    val workflowJobsChecked: Int = 0
 )
 
 data class ImprovementGitHubCheckResult(

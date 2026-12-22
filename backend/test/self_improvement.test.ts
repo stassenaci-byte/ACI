@@ -350,6 +350,12 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
       );
     }
     if (url.startsWith("https://api.github.com/")) {
+      if (url === "https://api.github.com/repos/stassenaci-byte/ACI") {
+        return new Response(
+          JSON.stringify({ full_name: "stassenaci-byte/ACI", default_branch: "main" }),
+          { status: 200 }
+        );
+      }
       if (url.endsWith("/git/ref/heads/main")) {
         return new Response(JSON.stringify({ object: { sha: "base-sha-001" } }), { status: 200 });
       }
@@ -363,9 +369,9 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
         if (!matchRef) {
           return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
         }
-        return new Response(JSON.stringify({ object: { sha: "branch-sha-001" } }), { status: 200 });
+        return new Response(JSON.stringify({ object: { sha: "base-sha-001" } }), { status: 200 });
       }
-      if (url.includes("/git/commits/branch-sha-001")) {
+      if (url.includes("/git/commits/base-sha-001") || url.includes("/git/commits/branch-sha-001")) {
         return new Response(JSON.stringify({ tree: { sha: "tree-base-001" } }), { status: 200 });
       }
       if (url.endsWith("/git/blobs")) {
@@ -381,13 +387,16 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
         return new Response(JSON.stringify({ object: { sha: "commit-new-001" } }), { status: 200 });
       }
       if (url.endsWith("/pulls") && init?.method === "POST") {
+        const prBody = JSON.parse(String(init.body)) as { head?: string; base?: string; title?: string };
         return new Response(
           JSON.stringify({
             number: 101,
             html_url: "https://github.com/stassenaci-byte/ACI/pull/101",
             state: "open",
-            title: "[ACI] Improvement",
+            title: prBody.title ?? "[ACI] Improvement",
             draft: true,
+            head: { ref: prBody.head ?? "" },
+            base: { ref: prBody.base ?? "main" },
           }),
           { status: 201 }
         );

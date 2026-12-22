@@ -112,6 +112,11 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         );
       }
 
+      // Branch protection required status checks (unconfigured by default)
+      if (path.includes("/protection/required_status_checks") && method === "GET") {
+        return new Response(JSON.stringify({ message: "Branch not protected" }), { status: 404 });
+      }
+
       // Git ref lookup
       if (path.startsWith("/git/ref/heads/") && method === "GET") {
         const branch = decodeURIComponent(path.slice("/git/ref/heads/".length));

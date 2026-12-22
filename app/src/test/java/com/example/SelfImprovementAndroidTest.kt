@@ -368,4 +368,68 @@ class SelfImprovementAndroidTest {
         assertTrue(requests.contains("GET /v1/improvements/proposals/p-99"))
         assertTrue(requests.contains("POST /v1/improvements/missions"))
     }
+
+    @Test
+    fun failClosedCiAndHardeningPatchFields_parseHonestly() = runTest(testDispatcher) {
+        val gateway = createMockGateway(this) { req ->
+            when {
+                req.url.encodedPath.endsWith("/check-ci") -> 200 to """
+                    {
+                      "branchName": "aci-improve/fix-ci",
+                      "prNumber": 88,
+                      "headSha": "deadbeef",
+                      "overallStatus": "indeterminate",
+                      "failingStepSummary": "CI result pagination was incomplete; cannot mark passing.",
+                      "failedJobs": [],
+                      "requiredChecks": { "status": "configured", "contexts": ["unit", "security"], "missing": ["security"] },
+                      "incomplete": true,
+                      "apiErrors": ["Workflow API timeout"],
+                      "workflowJobsChecked": 2
+                    }
+                """.trimIndent()
+                else -> 200 to """
+                    {
+                      "proposal": { "id": "p-hard", "title": "Harden CI", "status": "awaiting_approval" },
+                      "code_patches": [{
+                        "id": "pt-h1",
+                        "code_change_id": "cc-h1",
+                        "file_path": "backend/src/ci.ts",
+                        "action": "update",
+                        "base_commit_sha": "base1234567",
+                        "expected_branch_head_sha": "head9876543",
+                        "content_sha256": "abc123",
+                        "byte_size": 128,
+                        "content_preview": "export const strict = true;"
+                      }],
+                      "code_changes": [],
+                      "test_runs": [],
+                      "repair_attempts": [],
+                      "approvals": []
+                    }
+                """.trimIndent()
+            }
+        }
+
+        val ci = gateway.checkImprovementCi("https://aci-test.workers.dev", 30, "p-hard").getOrThrow()
+        assertEquals("indeterminate", ci.overallStatus)
+        assertTrue(ci.incomplete)
+        assertEquals("configured", ci.requiredChecksStatus)
+        assertEquals(listOf("security"), ci.missingRequiredChecks)
+        assertEquals(listOf("Workflow API timeout"), ci.apiErrors)
+        assertEquals(2, ci.workflowJobsChecked)
+
+        val detail = gateway.fetchImprovementProposalDetail("https://aci-test.workers.dev", 30, "p-hard").getOrThrow()
+        assertEquals("base1234567", detail.codePatches[0].baseCommitSha)
+        assertEquals("head9876543", detail.codePatches[0].expectedBranchHeadSha)
+    }
+
+    @Test
+    fun unauthorizedResponse_surfacesHonestErrorWithoutFakeSuccess() = runTest(testDispatcher) {
+        val gateway = createMockGateway(this) { _ ->
+            401 to """{ "error": { "code": "UNAUTHORIZED", "message": "Session expired." } }"""
+        }
+        val res = gateway.fetchImprovementStatus("https://aci-test.workers.dev", 30)
+        assertTrue(res.isFailure)
+        assertTrue((res.exceptionOrNull()?.message ?: "").contains("expired", ignoreCase = true))
+    }
 }

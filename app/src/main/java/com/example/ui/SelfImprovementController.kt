@@ -106,7 +106,11 @@ class SelfImprovementController(
                 .firstNotNullOfOrNull { it.exceptionOrNull() }
 
             if (firstError != null && statusRes.isFailure) {
-                val msg = (firstError as? BackendApiException)?.message
+                val apiEx = firstError as? BackendApiException
+                if (apiEx?.httpCode == 401) {
+                    onRequireSignedOutState()
+                }
+                val msg = apiEx?.message
                     ?: firstError.localizedMessage
                     ?: "Self-improvement backend unavailable."
                 taskTracker.failTask(taskId, msg)
@@ -137,7 +141,11 @@ class SelfImprovementController(
             _state.update { it.copy(isAnalyzing = true, errorMessage = null) }
             gateway.runImprovementAnalysis(s.workerBaseUrl, s.timeoutSeconds, useAi = useAi)
                 .onSuccess { res ->
-                    onNotice("Analyzed ${res.fileCount} files: ${res.proposalsCreated} new, ${res.proposalsDeduplicated} deduplicated.")
+                    val cacheNote = if (res.cachedFiles.isNotEmpty() || res.corruptedCachePaths.isNotEmpty()) {
+                        " (${res.inspectedFiles.size} fetched, ${res.cachedFiles.size} cached, ${res.corruptedCachePaths.size} re-fetched)"
+                    } else ""
+                    val timeoutNote = if (res.timedOut) " [time budget reached]" else ""
+                    onNotice("Analyzed ${res.fileCount} files$cacheNote$timeoutNote: ${res.proposalsCreated} new, ${res.proposalsDeduplicated} deduplicated.")
                     _state.update { it.copy(isAnalyzing = false) }
                     refreshAll()
                 }
@@ -226,13 +234,23 @@ class SelfImprovementController(
             _state.update { it.copy(isWorkingProposal = true) }
             gateway.checkImprovementCi(s.workerBaseUrl, s.timeoutSeconds, proposalId)
                 .onSuccess { ci ->
-                    val note = "[${ci.overallStatus.uppercase()}] ${ci.failingStepSummary}"
+                    val extras = buildList {
+                        if (ci.incomplete) add("pagination incomplete")
+                        if (ci.missingRequiredChecks.isNotEmpty()) {
+                            add("missing required: ${ci.missingRequiredChecks.joinToString(", ")}")
+                        }
+                        if (ci.apiErrors.isNotEmpty()) add("${ci.apiErrors.size} API error(s)")
+                    }
+                    val extraSuffix = if (extras.isNotEmpty()) " (${extras.joinToString("; ")})" else ""
+                    val note = "[${ci.overallStatus.uppercase()}] ${ci.failingStepSummary}$extraSuffix"
                     _state.update { it.copy(isWorkingProposal = false, lastCiSummary = note) }
-                    onNotice("CI status: ${ci.overallStatus}")
+                    onNotice("CI status: ${ci.overallStatus}$extraSuffix")
                     loadProposalDetail(proposalId)
                 }
                 .onFailure { err ->
-                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "CI check failed."
+                    val apiEx = err as? BackendApiException
+                    if (apiEx?.httpCode == 401) onRequireSignedOutState()
+                    val msg = apiEx?.message ?: err.localizedMessage ?: "CI check failed."
                     _state.update { it.copy(isWorkingProposal = false, lastCiSummary = msg) }
                     onNotice(msg)
                 }

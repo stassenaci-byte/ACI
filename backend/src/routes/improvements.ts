@@ -17,6 +17,7 @@ import {
   listProposals,
   listTasksForMission,
   recordOwnerApproval,
+  releaseApprovedProposalTasks,
   searchLearningRecords,
   setMissionStatus,
   updateProposalStatusAndPlan,
@@ -434,6 +435,11 @@ export async function handleProposalDecision(ctx: RouteContext): Promise<Respons
       status: nextStatus,
     });
 
+    let releasedTasksInfo: { releasedMissions: number; queuedTasks: number; reQueuedTasks: number } | null = null;
+    if (decision === "approved") {
+      releasedTasksInfo = await releaseApprovedProposalTasks(ctx.env.DB, auth.owner.ownerId, proposalId);
+    }
+
     if (decision === "rejected") {
       await insertLearningRecord(ctx.env.DB, {
         ownerId: auth.owner.ownerId,
@@ -453,10 +459,10 @@ export async function handleProposalDecision(ctx: RouteContext): Promise<Respons
       entityType: "proposal",
       entityId: proposalId,
       summary: `Owner recorded "${decision}" for "${proposal.title}".`,
-      metadata: { approval_id: approvalId, evidence_hash: evidenceHash },
+      metadata: { approval_id: approvalId, evidence_hash: evidenceHash, released_tasks: releasedTasksInfo },
     });
 
-    return jsonOk({ approval_id: approvalId, proposal: updated });
+    return jsonOk({ approval_id: approvalId, proposal: updated, released_tasks: releasedTasksInfo });
   } catch (err) {
     return handleError(err);
   }
@@ -488,6 +494,16 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       return jsonError(400, "INVALID_INPUT", "title and objective are required.");
     }
 
+    const hasProposalId = typeof body.proposal_id === "string" && body.proposal_id.trim().length > 0;
+    const requestedTaskType = typeof body.task_type === "string" ? body.task_type : "plan";
+    if (hasProposalId && !VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
+      return jsonError(
+        400,
+        "INVALID_TASK_TYPE",
+        `task_type must be one of: ${Array.from(VALID_TASK_TYPES).join(", ")}.`
+      );
+    }
+
     const mission = await createMission(ctx.env.DB, {
       ownerId: auth.owner.ownerId,
       title,
@@ -499,12 +515,8 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       scheduleCron: typeof body.schedule_cron === "string" ? body.schedule_cron : null,
     });
 
-    if (typeof body.proposal_id === "string") {
-      const requestedTaskType = typeof body.task_type === "string" ? body.task_type : "plan";
-      if (!VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
-        return jsonError(400, "INVALID_TASK_TYPE", `task_type must be one of: ${Array.from(VALID_TASK_TYPES).join(", ")}.`);
-      }
-      const proposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, body.proposal_id);
+    if (hasProposalId) {
+      const proposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, body.proposal_id as string);
       if (proposal) {
         await enqueueImprovementTask(ctx.env.DB, {
           ownerId: auth.owner.ownerId,

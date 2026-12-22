@@ -819,8 +819,10 @@ private fun ProposalDetailDialog(
                     HorizontalDivider(color = CharcoalHairlineSubtle)
                     Text("Validated Patches (${detail.codePatches.size})", style = MaterialTheme.typography.labelLarge)
                     detail.codePatches.take(4).forEach { patch ->
+                        val basePart = patch.baseCommitSha?.let { " base:${it.take(7)}" } ?: ""
+                        val branchPart = patch.expectedBranchHeadSha?.let { " head:${it.take(7)}" } ?: ""
                         Text(
-                            "• [${patch.action}] ${patch.filePath} (${patch.byteSize}B)${patch.contentSha256?.let { " sha:${it.take(8)}" } ?: ""}",
+                            "• [${patch.action}] ${patch.filePath} (${patch.byteSize}B)$basePart$branchPart${patch.contentSha256?.let { " sha:${it.take(8)}" } ?: ""}",
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace
                         )
@@ -940,16 +942,16 @@ private fun CreateMissionDialog(
 
 private fun capabilityColor(status: String) = when (status.lowercase()) {
     "verified_operational", "verified", "approved", "passed" -> StatusVerified
-    "blocked", "failed", "rejected", "critical" -> StatusError
-    "repairing", "awaiting_approval", "testing", "pr_opened" -> StatusWarning
+    "blocked", "failed", "failed_exhausted", "rejected", "critical" -> StatusError
+    "repairing", "awaiting_approval", "testing", "pr_opened", "skipped", "neutral", "missing", "indeterminate" -> StatusWarning
     "implemented", "tested", "planned", "in_progress" -> AciBlueBright
     else -> StatusIdle
 }
 
 private fun capabilityContainer(status: String) = when (status.lowercase()) {
     "verified_operational", "verified", "approved", "passed" -> StatusVerifiedContainer
-    "blocked", "failed", "rejected", "critical" -> StatusErrorContainer
-    "repairing", "awaiting_approval", "testing", "pr_opened" -> StatusWarningContainer
+    "blocked", "failed", "failed_exhausted", "rejected", "critical" -> StatusErrorContainer
+    "repairing", "awaiting_approval", "testing", "pr_opened", "skipped", "neutral", "missing", "indeterminate" -> StatusWarningContainer
     "implemented", "tested", "planned", "in_progress" -> AciBlueContainer
     else -> StatusIdleContainer
 }

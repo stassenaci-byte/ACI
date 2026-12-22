@@ -1,10 +1,11 @@
 /**
- * Real source-content repository analyzer with incremental SHA-based caching,
- * strict binary/secret/build-artifact exclusion, bounded context windows,
- * and honest tracking of which files were actually inspected vs skipped.
+ * Real source-content repository analyzer with SHA- & hash-verified incremental caching,
+ * secret redaction, strict binary/secret/build-artifact exclusion, bounded context/time windows,
+ * deleted/renamed cache pruning, and honest tracking of inspected vs cached vs uninspected files.
  */
 import type { Env } from "../env.js";
 import type { GitHubClient, GitHubTreeEntry } from "../integrations/github.js";
+import { sha256Hex } from "../security/crypto.js";
 import { matchProtectedRepoPath, normalizeRepoPath, sanitizeSecretText } from "./improvement-safety.js";
 
 const ANALYZABLE_EXTENSIONS = /\.(?:kt|java|ts|tsx|js|mjs|cjs|sql|json|yaml|yml|toml|gradle|md)$/i;
@@ -41,7 +42,19 @@ export interface InspectedSourceFile {
   sizeBytes: number;
   lineCount: number;
   content: string;
+  contentSha256: string;
   fromCache: boolean;
+}
+
+export interface FileCacheRecord {
+  blobSha: string;
+  commitSha: string | null;
+  sizeBytes: number;
+  lineCount: number;
+  cachedContent: string | null;
+  contentSha256: string | null;
+  isTruncated: boolean;
+  findingsJson: string;
 }
 
 export interface RepositoryInspectionResult {
@@ -50,10 +63,14 @@ export interface RepositoryInspectionResult {
   treeTruncated: boolean;
   totalTreeBlobs: number;
   inspectedFiles: InspectedSourceFile[];
+  cachedSourceFiles: InspectedSourceFile[];
   cachedPaths: string[];
   uninspectedPaths: string[];
+  corruptedCachePaths: string[];
+  deletedCachePaths: string[];
   skipped: Array<{ path: string; reason: string }>;
   totalBytesFetched: number;
+  timedOut: boolean;
   analyzedAt: number;
 }
 
@@ -105,12 +122,13 @@ export async function loadFileCacheMap(
   ownerId: string,
   repoName: string,
   branchName: string
-): Promise<Map<string, { blobSha: string; sizeBytes: number; lineCount: number; findingsJson: string }>> {
-  const map = new Map<string, { blobSha: string; sizeBytes: number; lineCount: number; findingsJson: string }>();
+): Promise<Map<string, FileCacheRecord>> {
+  const map = new Map<string, FileCacheRecord>();
   try {
     const res = await db
       .prepare(
-        `SELECT file_path, blob_sha, size_bytes, line_count, findings_json
+        `SELECT file_path, blob_sha, commit_sha, size_bytes, line_count,
+                cached_content, content_sha256, is_truncated, findings_json
          FROM improvement_file_cache
          WHERE owner_id = ? AND repo_name = ? AND branch_name = ?`
       )
@@ -119,15 +137,71 @@ export async function loadFileCacheMap(
     for (const row of res.results) {
       map.set(String(row.file_path), {
         blobSha: String(row.blob_sha),
+        commitSha: row.commit_sha ? String(row.commit_sha) : null,
         sizeBytes: Number(row.size_bytes ?? 0),
         lineCount: Number(row.line_count ?? 0),
+        cachedContent: typeof row.cached_content === "string" ? row.cached_content : null,
+        contentSha256: row.content_sha256 ? String(row.content_sha256) : null,
+        isTruncated: Number(row.is_truncated ?? 0) === 1,
         findingsJson: String(row.findings_json ?? "[]"),
       });
     }
   } catch {
-    // Graceful when migration 0005 has not been applied yet on a test DB
+    // Fallback for pre-0006 schemas: return metadata-only entries (content null forces safe re-fetch)
+    try {
+      const legacy = await db
+        .prepare(
+          `SELECT file_path, blob_sha, commit_sha, size_bytes, line_count, findings_json
+           FROM improvement_file_cache
+           WHERE owner_id = ? AND repo_name = ? AND branch_name = ?`
+        )
+        .bind(ownerId, repoName, branchName)
+        .all<Record<string, unknown>>();
+      for (const row of legacy.results) {
+        map.set(String(row.file_path), {
+          blobSha: String(row.blob_sha),
+          commitSha: row.commit_sha ? String(row.commit_sha) : null,
+          sizeBytes: Number(row.size_bytes ?? 0),
+          lineCount: Number(row.line_count ?? 0),
+          cachedContent: null,
+          contentSha256: null,
+          isTruncated: false,
+          findingsJson: String(row.findings_json ?? "[]"),
+        });
+      }
+    } catch {
+      // Non-fatal if migration 0005/0006 not applied
+    }
   }
   return map;
+}
+
+export async function pruneDeletedCacheEntries(
+  db: D1Database,
+  ownerId: string,
+  repoName: string,
+  branchName: string,
+  currentTreePaths: Set<string>,
+  existingCache: Map<string, FileCacheRecord>
+): Promise<string[]> {
+  const deleted: string[] = [];
+  for (const cachedPath of existingCache.keys()) {
+    if (!currentTreePaths.has(cachedPath)) {
+      deleted.push(cachedPath);
+      try {
+        await db
+          .prepare(
+            `DELETE FROM improvement_file_cache
+             WHERE owner_id = ? AND repo_name = ? AND branch_name = ? AND file_path = ?`
+          )
+          .bind(ownerId, repoName, branchName, cachedPath)
+          .run();
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+  return deleted;
 }
 
 export async function upsertFileCacheEntries(
@@ -137,24 +211,51 @@ export async function upsertFileCacheEntries(
     repoName: string;
     branchName: string;
     commitSha: string;
-    entries: Array<{ path: string; sha: string; sizeBytes: number; lineCount: number; findings?: unknown[] }>;
+    entries: Array<{
+      path: string;
+      sha: string;
+      sizeBytes: number;
+      lineCount: number;
+      content?: string;
+      findings?: unknown[];
+    }>;
+    extraSecrets?: string[];
+    maxContentBytes?: number;
     now?: number;
   }
 ): Promise<void> {
   const now = params.now ?? Date.now();
+  const maxContentBytes = Math.max(1024, Math.min(80_000, params.maxContentBytes ?? 32_000));
+  const encoder = new TextEncoder();
+
   for (const entry of params.entries) {
+    const redacted =
+      typeof entry.content === "string"
+        ? sanitizeSecretText(entry.content, params.extraSecrets ?? [])
+        : null;
+    let storedContent = redacted;
+    let isTruncated = 0;
+    if (storedContent !== null && encoder.encode(storedContent).byteLength > maxContentBytes) {
+      storedContent = storedContent.slice(0, maxContentBytes);
+      isTruncated = 1;
+    }
+    const contentSha = storedContent !== null ? await sha256Hex(storedContent) : null;
+
     try {
       await db
         .prepare(
           `INSERT INTO improvement_file_cache (
              id, owner_id, repo_name, branch_name, file_path, blob_sha, commit_sha,
-             size_bytes, line_count, findings_json, analyzed_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             size_bytes, line_count, cached_content, content_sha256, is_truncated, findings_json, analyzed_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (owner_id, repo_name, branch_name, file_path) DO UPDATE SET
              blob_sha = excluded.blob_sha,
              commit_sha = excluded.commit_sha,
              size_bytes = excluded.size_bytes,
              line_count = excluded.line_count,
+             cached_content = excluded.cached_content,
+             content_sha256 = excluded.content_sha256,
+             is_truncated = excluded.is_truncated,
              findings_json = excluded.findings_json,
              analyzed_at = excluded.analyzed_at`
         )
@@ -168,12 +269,14 @@ export async function upsertFileCacheEntries(
           params.commitSha,
           entry.sizeBytes,
           entry.lineCount,
+          storedContent,
+          contentSha,
+          isTruncated,
           JSON.stringify(entry.findings ?? []),
           now
         )
         .run();
     } catch {
-      // Non-fatal if migration 0005 is not yet applied
       return;
     }
   }
@@ -189,6 +292,7 @@ export async function fetchAndInspectRepositorySources(
     maxFilesToFetch?: number;
     maxBytesPerFile?: number;
     maxTotalBytes?: number;
+    maxDurationMs?: number;
     extraSecrets?: string[];
   }
 ): Promise<RepositoryInspectionResult> {
@@ -197,10 +301,13 @@ export async function fetchAndInspectRepositorySources(
   const maxFiles = Math.max(1, Math.min(35, options?.maxFilesToFetch ?? 20));
   const maxBytesPerFile = Math.max(1024, Math.min(80_000, options?.maxBytesPerFile ?? 32_000));
   const maxTotalBytes = Math.max(4096, Math.min(400_000, options?.maxTotalBytes ?? 160_000));
-  const now = Date.now();
+  const maxDurationMs = Math.max(1000, Math.min(30_000, options?.maxDurationMs ?? 15_000));
+  const startedAt = Date.now();
+  const extraSecrets = options?.extraSecrets ?? [];
 
   const tree = await client.getRepoTree(branch);
   const blobs = tree.entries.filter((e) => e.type === "blob");
+  const currentBlobPaths = new Set(blobs.map((b) => b.path));
   const skipped: Array<{ path: string; reason: string }> = [];
   const candidates: GitHubTreeEntry[] = [];
 
@@ -218,7 +325,6 @@ export async function fetchAndInspectRepositorySources(
       skipped.push({ path: entry.path, reason: `exceeds_max_file_bytes_${maxBytesPerFile}` });
       continue;
     }
-    // Never pull protected secret files even if someone renamed an extension
     if (matchProtectedRepoPath(entry.path)?.toLowerCase().includes("secret")) {
       skipped.push({ path: entry.path, reason: "excluded_protected_secret" });
       continue;
@@ -229,15 +335,46 @@ export async function fetchAndInspectRepositorySources(
   const prioritized = prioritizeCandidatePaths(candidates);
   const cache = await loadFileCacheMap(env.DB, ownerId, repoName, branch);
 
+  // Prune deleted/renamed entries only when we received the complete tree
+  const deletedCachePaths = !tree.truncated
+    ? await pruneDeletedCacheEntries(env.DB, ownerId, repoName, branch, currentBlobPaths, cache)
+    : [];
+
+  const cachedSourceFiles: InspectedSourceFile[] = [];
   const cachedPaths: string[] = [];
+  const corruptedCachePaths: string[] = [];
   const toFetch: string[] = [];
   const uninspectedPaths: string[] = [];
 
   for (const entry of prioritized) {
     const cached = cache.get(entry.path);
     if (cached && cached.blobSha === entry.sha) {
-      cachedPaths.push(entry.path);
-      continue;
+      // Strictly validate integrity: must have non-null, non-truncated content whose SHA-256 matches
+      if (
+        typeof cached.cachedContent === "string" &&
+        !cached.isTruncated &&
+        typeof cached.contentSha256 === "string" &&
+        cached.contentSha256.length === 64
+      ) {
+        const computedSha = await sha256Hex(cached.cachedContent);
+        if (computedSha === cached.contentSha256) {
+          cachedPaths.push(entry.path);
+          cachedSourceFiles.push({
+            path: entry.path,
+            sha: entry.sha,
+            sizeBytes: cached.sizeBytes,
+            lineCount: cached.lineCount,
+            content: sanitizeSecretText(cached.cachedContent, extraSecrets),
+            contentSha256: cached.contentSha256,
+            fromCache: true,
+          });
+          continue;
+        }
+        corruptedCachePaths.push(entry.path);
+      } else {
+        // Missing/truncated/legacy cache entry cannot supply usable source context -> re-fetch safely
+        corruptedCachePaths.push(entry.path);
+      }
     }
     if (toFetch.length < maxFiles) {
       toFetch.push(entry.path);
@@ -247,29 +384,49 @@ export async function fetchAndInspectRepositorySources(
     }
   }
 
-  const fetchedResult =
-    toFetch.length > 0
-      ? await client.readFilesBounded(toFetch, tree.commitSha, {
-          maxFiles,
-          maxBytesPerFile,
-          maxTotalBytes,
-          extraSecrets: options?.extraSecrets,
-        })
-      : { files: [], skipped: [], totalBytes: 0 };
+  let timedOut = false;
+  let fetchedResult: { files: Array<{ path: string; sha: string; sizeBytes: number; content: string }>; skipped: Array<{ path: string; reason: string }>; totalBytes: number } = {
+    files: [],
+    skipped: [],
+    totalBytes: 0,
+  };
+
+  if (toFetch.length > 0) {
+    if (Date.now() - startedAt > maxDurationMs) {
+      timedOut = true;
+      for (const p of toFetch) {
+        uninspectedPaths.push(p);
+        skipped.push({ path: p, reason: "processing_time_budget_exceeded" });
+      }
+    } else {
+      fetchedResult = await client.readFilesBounded(toFetch, tree.commitSha, {
+        maxFiles,
+        maxBytesPerFile,
+        maxTotalBytes,
+        extraSecrets,
+      });
+    }
+  }
 
   for (const sk of fetchedResult.skipped) {
     skipped.push(sk);
     uninspectedPaths.push(sk.path);
   }
 
-  const inspectedFiles: InspectedSourceFile[] = fetchedResult.files.map((f) => ({
-    path: f.path,
-    sha: f.sha,
-    sizeBytes: f.sizeBytes,
-    lineCount: f.content.split("\n").length,
-    content: f.content,
-    fromCache: false,
-  }));
+  const inspectedFiles: InspectedSourceFile[] = [];
+  for (const f of fetchedResult.files) {
+    const redacted = sanitizeSecretText(f.content, extraSecrets);
+    const contentSha256 = await sha256Hex(redacted);
+    inspectedFiles.push({
+      path: f.path,
+      sha: f.sha,
+      sizeBytes: f.sizeBytes,
+      lineCount: redacted.split("\n").length,
+      content: redacted,
+      contentSha256,
+      fromCache: false,
+    });
+  }
 
   return {
     branch,
@@ -277,11 +434,15 @@ export async function fetchAndInspectRepositorySources(
     treeTruncated: tree.truncated,
     totalTreeBlobs: blobs.length,
     inspectedFiles,
+    cachedSourceFiles,
     cachedPaths,
     uninspectedPaths,
+    corruptedCachePaths,
+    deletedCachePaths,
     skipped,
     totalBytesFetched: fetchedResult.totalBytes,
-    analyzedAt: now,
+    timedOut,
+    analyzedAt: startedAt,
   };
 }
 

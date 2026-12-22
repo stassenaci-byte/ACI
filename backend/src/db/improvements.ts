@@ -1314,7 +1314,8 @@ export async function getProposalDetail(
     const patchRes = await db
       .prepare(
         `SELECT id, code_change_id, file_path, from_path, action, base_commit_sha,
-                content_sha256, byte_size, SUBSTR(COALESCE(content, ''), 1, 600) AS content_preview,
+                expected_branch_head_sha, content_sha256, byte_size,
+                SUBSTR(COALESCE(content, ''), 1, 600) AS content_preview,
                 created_at
          FROM improvement_code_patches
          WHERE owner_id = ? AND proposal_id = ?
@@ -1327,7 +1328,26 @@ export async function getProposalDetail(
       content_preview: sanitizeSecretText(String(p.content_preview ?? "")),
     }));
   } catch {
-    codePatches = [];
+    try {
+      const legacyPatchRes = await db
+        .prepare(
+          `SELECT id, code_change_id, file_path, from_path, action, base_commit_sha,
+                  content_sha256, byte_size, SUBSTR(COALESCE(content, ''), 1, 600) AS content_preview,
+                  created_at
+           FROM improvement_code_patches
+           WHERE owner_id = ? AND proposal_id = ?
+           ORDER BY created_at DESC LIMIT 40`
+        )
+        .bind(ownerId, proposalId)
+        .all<Record<string, unknown>>();
+      codePatches = legacyPatchRes.results.map((p) => ({
+        ...p,
+        expected_branch_head_sha: null,
+        content_preview: sanitizeSecretText(String(p.content_preview ?? "")),
+      }));
+    } catch {
+      codePatches = [];
+    }
   }
 
   return {
@@ -1506,4 +1526,162 @@ export async function computeAndPersistMetrics(
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+/**
+ * Acquires a durable per-proposal lease lock to prevent concurrent competing commits
+ * or repairs on the same proposal/branch. Fails closed when held by another worker.
+ */
+export async function acquireProposalLock(
+  db: D1Database,
+  params: {
+    ownerId: string;
+    proposalId: string;
+    leaseOwner: string;
+    operation: string;
+    ttlMs?: number;
+    now?: number;
+  }
+): Promise<boolean> {
+  const now = params.now ?? Date.now();
+  const ttlMs = Math.max(5_000, Math.min(300_000, params.ttlMs ?? 60_000));
+  const lockedUntil = now + ttlMs;
+  const res = await db
+    .prepare(
+      `INSERT INTO improvement_proposal_locks (
+         owner_id, proposal_id, lease_owner, operation, locked_until, acquired_at
+       ) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (owner_id, proposal_id) DO UPDATE SET
+         lease_owner = excluded.lease_owner,
+         operation = excluded.operation,
+         locked_until = excluded.locked_until,
+         acquired_at = excluded.acquired_at
+       WHERE improvement_proposal_locks.locked_until <= ?
+          OR improvement_proposal_locks.lease_owner = excluded.lease_owner`
+    )
+    .bind(
+      params.ownerId,
+      params.proposalId,
+      params.leaseOwner,
+      params.operation.slice(0, 80),
+      lockedUntil,
+      now,
+      now
+    )
+    .run();
+  return Number(res.meta?.changes ?? 0) === 1;
+}
+
+export async function releaseProposalLock(
+  db: D1Database,
+  ownerId: string,
+  proposalId: string,
+  leaseOwner: string
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `DELETE FROM improvement_proposal_locks
+         WHERE owner_id = ? AND proposal_id = ? AND lease_owner = ?`
+      )
+      .bind(ownerId, proposalId, leaseOwner)
+      .run();
+  } catch {
+    // Best-effort release; lease TTL provides automatic recovery
+  }
+}
+
+/**
+ * Releases paused missions and queues the next stage after an owner explicitly approves
+ * a proposal that was paused at an approval gate (without ever bypassing approval).
+ */
+export async function releaseApprovedProposalTasks(
+  db: D1Database,
+  ownerId: string,
+  proposalId: string,
+  now = Date.now()
+): Promise<{ releasedMissions: number; queuedTasks: number; reQueuedTasks: number }> {
+  // Re-queue any tasks explicitly paused awaiting owner approval
+  const pausedRes = await db
+    .prepare(
+      `SELECT id, mission_id FROM improvement_tasks
+       WHERE owner_id = ? AND proposal_id = ? AND status = 'awaiting_approval'`
+    )
+    .bind(ownerId, proposalId)
+    .all<{ id: string; mission_id: string }>();
+
+  let reQueuedTasks = 0;
+  const missionIds = new Set<string>();
+  for (const row of pausedRes.results) {
+    missionIds.add(String(row.mission_id));
+    await db
+      .prepare(
+        `UPDATE improvement_tasks
+         SET status = 'queued', lease_owner = NULL, locked_until = NULL,
+             next_retry_at = NULL, updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
+      )
+      .bind(now, String(row.id), ownerId)
+      .run();
+    reQueuedTasks += 1;
+  }
+
+  // Also check missions waiting for approval after a completed 'plan' task
+  const awaitingMissions = await db
+    .prepare(
+      `SELECT DISTINCT m.id, p.priority_score, p.target_files_json, m.max_retries
+       FROM improvement_missions m
+       JOIN improvement_tasks t ON t.mission_id = m.id AND t.owner_id = m.owner_id
+       JOIN improvement_proposals p ON p.id = t.proposal_id AND p.owner_id = m.owner_id
+       WHERE m.owner_id = ? AND t.proposal_id = ? AND m.status = 'awaiting_approval'`
+    )
+    .bind(ownerId, proposalId)
+    .all<{ id: string; priority_score: number; target_files_json: string; max_retries: number }>();
+
+  let releasedMissions = 0;
+  let queuedTasks = 0;
+  for (const m of awaitingMissions.results) {
+    missionIds.add(String(m.id));
+    // Only enqueue generate_code if no runnable/paused generate_code/submit_pr/verify/repair task exists
+    const existingNext = await db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM improvement_tasks
+         WHERE owner_id = ? AND mission_id = ? AND proposal_id = ?
+           AND task_type IN ('generate_code', 'submit_pr', 'verify', 'repair')
+           AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')`
+      )
+      .bind(ownerId, String(m.id), proposalId)
+      .first<{ cnt: number }>();
+
+    if (Number(existingNext?.cnt ?? 0) === 0 && reQueuedTasks === 0) {
+      const targetFiles = safeParseJson<string[]>(m.target_files_json, []);
+      await enqueueImprovementTask(db, {
+        ownerId,
+        missionId: String(m.id),
+        proposalId,
+        taskType: "generate_code",
+        priority: Number(m.priority_score ?? 60),
+        targetFiles,
+        maxAttempts: Math.max(1, Number(m.max_retries ?? 2) + 1),
+        now,
+      });
+      queuedTasks += 1;
+    }
+  }
+
+  for (const missionId of missionIds) {
+    await db
+      .prepare(
+        `UPDATE improvement_missions
+         SET status = 'active',
+             summary = 'Resumed after explicit owner approval.',
+             updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
+      )
+      .bind(now, missionId, ownerId)
+      .run();
+    releasedMissions += 1;
+  }
+
+  return { releasedMissions, queuedTasks, reQueuedTasks };
 }

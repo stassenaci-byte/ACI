@@ -74,6 +74,9 @@ data class ImprovementAnalyzeResponse(
     @Json(name = "inspectedFiles") val inspectedFiles: List<String> = emptyList(),
     @Json(name = "cachedFiles") val cachedFiles: List<String> = emptyList(),
     @Json(name = "uninspectedFiles") val uninspectedFiles: List<String> = emptyList(),
+    @Json(name = "corruptedCachePaths") val corruptedCachePaths: List<String> = emptyList(),
+    @Json(name = "deletedCachePaths") val deletedCachePaths: List<String> = emptyList(),
+    @Json(name = "timedOut") val timedOut: Boolean = false,
     @Json(name = "proposalsCreated") val proposalsCreated: Int = 0,
     @Json(name = "proposalsDeduplicated") val proposalsDeduplicated: Int = 0,
     @Json(name = "promptInjectionWarnings") val promptInjectionWarnings: Int = 0,
@@ -172,6 +175,7 @@ data class ImprovementCodePatchDto(
     @Json(name = "from_path") val fromPath: String? = null,
     val action: String = "update",
     @Json(name = "base_commit_sha") val baseCommitSha: String? = null,
+    @Json(name = "expected_branch_head_sha") val expectedBranchHeadSha: String? = null,
     @Json(name = "content_sha256") val contentSha256: String? = null,
     @Json(name = "byte_size") val byteSize: Int = 0,
     @Json(name = "content_preview") val contentPreview: String = ""
@@ -214,14 +218,25 @@ data class ImprovementFailedJobRefDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class ImprovementRequiredChecksDto(
+    val status: String = "none",
+    val contexts: List<String> = emptyList(),
+    val missing: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class ImprovementCheckCiResponse(
     @Json(name = "branchName") val branchName: String = "",
     @Json(name = "prNumber") val prNumber: Int? = null,
     @Json(name = "prUrl") val prUrl: String? = null,
     @Json(name = "headSha") val headSha: String = "",
-    @Json(name = "overallStatus") val overallStatus: String = "no_checks",
+    @Json(name = "overallStatus") val overallStatus: String = "missing",
     @Json(name = "failingStepSummary") val failingStepSummary: String = "",
-    @Json(name = "failedJobs") val failedJobs: List<ImprovementFailedJobRefDto> = emptyList()
+    @Json(name = "failedJobs") val failedJobs: List<ImprovementFailedJobRefDto> = emptyList(),
+    @Json(name = "requiredChecks") val requiredChecks: ImprovementRequiredChecksDto = ImprovementRequiredChecksDto(),
+    val incomplete: Boolean = false,
+    @Json(name = "apiErrors") val apiErrors: List<String> = emptyList(),
+    @Json(name = "workflowJobsChecked") val workflowJobsChecked: Int = 0
 )
 
 @JsonClass(generateAdapter = true)

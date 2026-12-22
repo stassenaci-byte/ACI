@@ -196,6 +196,7 @@ suspend fun BackendGateway.fetchImprovementProposalDetail(
                 fromPath = it.fromPath,
                 action = it.action,
                 baseCommitSha = it.baseCommitSha,
+                expectedBranchHeadSha = it.expectedBranchHeadSha,
                 contentSha256 = it.contentSha256,
                 byteSize = it.byteSize,
                 contentPreview = it.contentPreview
@@ -265,7 +266,12 @@ suspend fun BackendGateway.checkImprovementCi(
         headSha = res.headSha,
         overallStatus = res.overallStatus,
         failingStepSummary = res.failingStepSummary,
-        failedJobCount = res.failedJobs.size
+        failedJobCount = res.failedJobs.size,
+        requiredChecksStatus = res.requiredChecks.status,
+        missingRequiredChecks = res.requiredChecks.missing,
+        incomplete = res.incomplete,
+        apiErrors = res.apiErrors,
+        workflowJobsChecked = res.workflowJobsChecked
     )
 }
 

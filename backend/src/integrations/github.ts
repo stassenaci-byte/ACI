@@ -632,26 +632,106 @@ export class GitHubClient {
     };
   }
 
-  async listCheckRuns(ref: string): Promise<GitHubCheckRun[]> {
-    const res = await this.requestJson<{
-      check_runs?: Array<{
-        id: number;
-        name: string;
-        status: string;
-        conclusion?: string | null;
-        html_url?: string | null;
-        output?: { summary?: string | null };
-      }>;
-    }>(this.repoPath(`/commits/${encodeURIComponent(ref)}/check-runs`));
+  async verifyRepositoryIdentity(): Promise<{ fullName: string; defaultBranch: string }> {
+    const repo = await this.requestJson<{ full_name?: string; default_branch?: string }>(this.repoPath(""));
+    const expected = `${this.owner}/${this.repoName}`.toLowerCase();
+    const actual = (repo.full_name ?? "").toLowerCase();
+    if (!actual || actual !== expected) {
+      throw new GitHubIntegrationError(
+        409,
+        "GITHUB_REPO_IDENTITY_MISMATCH",
+        `Configured repository "${this.owner}/${this.repoName}" does not match remote "${repo.full_name ?? "unknown"}".`
+      );
+    }
+    return { fullName: repo.full_name!, defaultBranch: repo.default_branch ?? this.baseBranch };
+  }
 
-    return (res.check_runs ?? []).map((run) => ({
-      id: run.id,
-      name: run.name,
-      status: run.status,
-      conclusion: run.conclusion ?? null,
-      htmlUrl: run.html_url ?? null,
-      summary: run.output?.summary ? sanitizeSecretText(run.output.summary, [this.token]) : null,
-    }));
+  async getRequiredStatusChecks(branch?: string): Promise<{
+    status: "configured" | "none" | "unavailable";
+    contexts: string[];
+    reason?: string;
+  }> {
+    const targetBranch = branch ?? this.baseBranch;
+    try {
+      const res = await this.requestJson<{
+        contexts?: string[];
+        checks?: Array<{ context?: string }>;
+      }>(this.repoPath(`/branches/${encodeURIComponent(targetBranch)}/protection/required_status_checks`));
+      const set = new Set<string>();
+      for (const ctx of res.contexts ?? []) {
+        if (typeof ctx === "string" && ctx.trim()) set.add(ctx.trim());
+      }
+      for (const chk of res.checks ?? []) {
+        if (chk?.context && chk.context.trim()) set.add(chk.context.trim());
+      }
+      const contexts = Array.from(set);
+      return { status: contexts.length > 0 ? "configured" : "none", contexts };
+    } catch (err) {
+      if (err instanceof GitHubIntegrationError && err.statusCode === 404) {
+        return { status: "none", contexts: [], reason: "No branch protection required status checks configured." };
+      }
+      return {
+        status: "unavailable",
+        contexts: [],
+        reason: sanitizeSecretText(err instanceof Error ? err.message : "Unable to read branch protection policy.", [this.token]),
+      };
+    }
+  }
+
+  async listCheckRunsDetailed(
+    ref: string,
+    options?: { maxPages?: number }
+  ): Promise<{ checkRuns: GitHubCheckRun[]; totalCount: number; incomplete: boolean }> {
+    const maxPages = Math.max(1, Math.min(5, options?.maxPages ?? 3));
+    const perPage = 100;
+    const collected: GitHubCheckRun[] = [];
+    let totalCount = 0;
+    let incomplete = false;
+
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.requestJson<{
+        total_count?: number;
+        check_runs?: Array<{
+          id: number;
+          name: string;
+          status: string;
+          conclusion?: string | null;
+          html_url?: string | null;
+          output?: { summary?: string | null };
+        }>;
+      }>(this.repoPath(`/commits/${encodeURIComponent(ref)}/check-runs?per_page=${perPage}&page=${page}`));
+
+      if (typeof res.total_count === "number" && res.total_count > totalCount) {
+        totalCount = res.total_count;
+      }
+      const batch = res.check_runs ?? [];
+      for (const run of batch) {
+        collected.push({
+          id: run.id,
+          name: run.name,
+          status: run.status,
+          conclusion: run.conclusion ?? null,
+          htmlUrl: run.html_url ?? null,
+          summary: run.output?.summary ? sanitizeSecretText(run.output.summary, [this.token]) : null,
+        });
+      }
+      if (collected.length >= totalCount && totalCount > 0) break;
+      if (batch.length < perPage) {
+        if (totalCount > collected.length) incomplete = true;
+        break;
+      }
+      if (page === maxPages && (totalCount === 0 || totalCount > collected.length)) {
+        incomplete = true;
+      }
+    }
+
+    if (totalCount > collected.length) incomplete = true;
+    return { checkRuns: collected, totalCount: Math.max(totalCount, collected.length), incomplete };
+  }
+
+  async listCheckRuns(ref: string): Promise<GitHubCheckRun[]> {
+    const detailed = await this.listCheckRunsDetailed(ref);
+    return detailed.checkRuns;
   }
 
   async getPullRequest(prNumber: number): Promise<GitHubPullRequestResult> {
@@ -719,53 +799,120 @@ export class GitHubClient {
     };
   }
 
-  async listWorkflowRunsForRef(headRef: string): Promise<GitHubWorkflowRun[]> {
-    const res = await this.requestJson<{
-      workflow_runs?: Array<{
-        id: number;
-        name?: string;
-        status?: string;
-        conclusion?: string | null;
-        head_branch?: string;
-        head_sha?: string;
-        html_url?: string | null;
-      }>;
-    }>(this.repoPath(`/actions/runs?branch=${encodeURIComponent(headRef)}&per_page=10`));
-    return (res.workflow_runs ?? []).map((r) => ({
-      id: r.id,
-      name: r.name ?? "workflow",
-      status: r.status ?? "unknown",
-      conclusion: r.conclusion ?? null,
-      headBranch: r.head_branch ?? headRef,
-      headSha: r.head_sha ?? "",
-      htmlUrl: r.html_url ?? null,
-    }));
+  async listWorkflowRunsForRefDetailed(
+    headRef: string,
+    options?: { headSha?: string; maxPages?: number }
+  ): Promise<{ runs: GitHubWorkflowRun[]; totalCount: number; incomplete: boolean }> {
+    const maxPages = Math.max(1, Math.min(4, options?.maxPages ?? 2));
+    const perPage = 30;
+    const collected: GitHubWorkflowRun[] = [];
+    let totalCount = 0;
+    let incomplete = false;
+
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.requestJson<{
+        total_count?: number;
+        workflow_runs?: Array<{
+          id: number;
+          name?: string;
+          status?: string;
+          conclusion?: string | null;
+          head_branch?: string;
+          head_sha?: string;
+          html_url?: string | null;
+        }>;
+      }>(this.repoPath(`/actions/runs?branch=${encodeURIComponent(headRef)}&per_page=${perPage}&page=${page}`));
+      if (typeof res.total_count === "number" && res.total_count > totalCount) totalCount = res.total_count;
+      const batch = res.workflow_runs ?? [];
+      for (const r of batch) {
+        collected.push({
+          id: r.id,
+          name: r.name ?? "workflow",
+          status: r.status ?? "unknown",
+          conclusion: r.conclusion ?? null,
+          headBranch: r.head_branch ?? headRef,
+          headSha: r.head_sha ?? "",
+          htmlUrl: r.html_url ?? null,
+        });
+      }
+      if (batch.length < perPage) {
+        if (totalCount > collected.length) incomplete = true;
+        break;
+      }
+      if (page === maxPages && totalCount > collected.length) incomplete = true;
+    }
+
+    const filtered = options?.headSha
+      ? collected.filter((r) => !r.headSha || r.headSha === options.headSha)
+      : collected;
+    return { runs: filtered, totalCount: Math.max(totalCount, collected.length), incomplete };
   }
 
-  async listJobsForRun(runId: number): Promise<GitHubWorkflowJob[]> {
+  async listWorkflowRunsForRef(headRef: string): Promise<GitHubWorkflowRun[]> {
+    const detailed = await this.listWorkflowRunsForRefDetailed(headRef);
+    return detailed.runs;
+  }
+
+  async listJobsForRunDetailed(
+    runId: number,
+    options?: { maxPages?: number }
+  ): Promise<{ jobs: GitHubWorkflowJob[]; totalCount: number; incomplete: boolean }> {
     if (!Number.isInteger(runId) || runId <= 0) {
       throw new GitHubIntegrationError(400, "GITHUB_INVALID_RUN", "Invalid workflow run ID.");
     }
-    const res = await this.requestJson<{
-      jobs?: Array<{
-        id: number;
-        name?: string;
-        status?: string;
-        conclusion?: string | null;
-        html_url?: string | null;
-        steps?: Array<{ name?: string; conclusion?: string | null }>;
-      }>;
-    }>(this.repoPath(`/actions/runs/${runId}/jobs?per_page=30`));
-    return (res.jobs ?? []).map((j) => ({
-      id: j.id,
-      name: j.name ?? "job",
-      status: j.status ?? "unknown",
-      conclusion: j.conclusion ?? null,
-      htmlUrl: j.html_url ?? null,
-      failedSteps: (j.steps ?? [])
-        .filter((s) => s.conclusion === "failure" || s.conclusion === "timed_out")
-        .map((s) => s.name ?? "unnamed_step"),
-    }));
+    const maxPages = Math.max(1, Math.min(4, options?.maxPages ?? 2));
+    const perPage = 50;
+    const collected: GitHubWorkflowJob[] = [];
+    let totalCount = 0;
+    let incomplete = false;
+
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.requestJson<{
+        total_count?: number;
+        jobs?: Array<{
+          id: number;
+          name?: string;
+          status?: string;
+          conclusion?: string | null;
+          html_url?: string | null;
+          steps?: Array<{ name?: string; status?: string; conclusion?: string | null }>;
+        }>;
+      }>(this.repoPath(`/actions/runs/${runId}/jobs?per_page=${perPage}&page=${page}`));
+      if (typeof res.total_count === "number" && res.total_count > totalCount) totalCount = res.total_count;
+      const batch = res.jobs ?? [];
+      for (const j of batch) {
+        collected.push({
+          id: j.id,
+          name: j.name ?? "job",
+          status: j.status ?? "unknown",
+          conclusion: j.conclusion ?? null,
+          htmlUrl: j.html_url ?? null,
+          failedSteps: (j.steps ?? [])
+            .filter(
+              (s) =>
+                s.conclusion === "failure" ||
+                s.conclusion === "timed_out" ||
+                s.conclusion === "cancelled" ||
+                s.conclusion === "startup_failure" ||
+                s.conclusion === "action_required"
+            )
+            .map((s) => s.name ?? "unnamed_step"),
+        });
+      }
+      if (batch.length < perPage) {
+        if (totalCount > collected.length) incomplete = true;
+        break;
+      }
+      if (page === maxPages && totalCount > collected.length) incomplete = true;
+    }
+
+    if (totalCount > collected.length) incomplete = true;
+    return { jobs: collected, totalCount: Math.max(totalCount, collected.length), incomplete };
+  }
+
+  async listJobsForRun(runId: number): Promise<GitHubWorkflowJob[]> {
+    const detailed = await this.listJobsForRunDetailed(runId);
+    return detailed.jobs;
   }
 
   async getJobLogs(jobId: number, maxBytes = 16_000): Promise<string> {
