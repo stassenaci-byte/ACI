@@ -142,13 +142,13 @@ fun KnowledgeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Self-Improvement Engine",
+                                text = "Development Partnership",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Inspect discoveries, approve proposals, control missions, and review verified progress.",
+                                text = "Work with ACI to identify what it needs, set its growth mission, and help it improve through the app.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -157,7 +157,7 @@ fun KnowledgeScreen(
                             onClick = onNavigateToImprovements,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("open_self_improvement_button")
+                                .testTag("open_development_partnership_button")
                         ) {
                             Text("Open")
                         }
