@@ -889,6 +889,24 @@ export async function enqueueImprovementTask(
   const now = params.now ?? Date.now();
   const id = crypto.randomUUID();
   const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
+  const dependsOn = [...new Set((params.dependsOn ?? []).map((value) => String(value).trim()))];
+  if (dependsOn.length > 50 || dependsOn.some((value) => !value || value === id)) {
+    throw new Error("Task dependencies must contain at most 50 valid, non-self task IDs.");
+  }
+  if (dependsOn.length > 0) {
+    const placeholders = dependsOn.map(() => "?").join(", ");
+    const dependencyRows = await db
+      .prepare(
+        `SELECT id FROM improvement_tasks
+         WHERE owner_id = ? AND mission_id = ? AND id IN (${placeholders})`
+      )
+      .bind(params.ownerId, params.missionId, ...dependsOn)
+      .all<{ id: string }>();
+    if (dependencyRows.results.length !== dependsOn.length) {
+      throw new Error("Every task dependency must already exist in the same owner mission.");
+    }
+  }
+
   const insertResult = await db
     .prepare(
       `INSERT INTO improvement_tasks (
@@ -909,7 +927,7 @@ export async function enqueueImprovementTask(
       params.proposalId,
       params.taskType,
       clampScore(params.priority),
-      JSON.stringify(params.dependsOn ?? []),
+      JSON.stringify(dependsOn),
       JSON.stringify(params.targetFiles),
       maxAttempts,
       now,
