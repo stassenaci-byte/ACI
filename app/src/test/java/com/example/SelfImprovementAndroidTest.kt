@@ -458,6 +458,7 @@ class SelfImprovementAndroidTest {
             .assertIsDisplayed()
         composeRule.onNodeWithTag("development_partner_check_github").performClick()
         composeRule.onNodeWithTag("development_partner_scan_repository").performClick()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("open_partnership_engine"))
         composeRule.onNodeWithTag("open_partnership_engine").performClick()
 
         assertTrue(checkClicked)
