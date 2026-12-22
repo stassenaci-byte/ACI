@@ -894,6 +894,6 @@ test("cancelled missions are terminal and cannot be resumed", async () => {
     env
   );
   assert.equal(resume.status, 409);
-  const body = (await resume.json()) as { error: { code: string } };
-  assert.equal(body.error.code, "MISSION_TERMINAL");
+  const body = (await resume.json()) as { code?: string; error?: string };
+  assert.equal(body.code, "MISSION_TERMINAL");
 });
