@@ -66,15 +66,13 @@ jobs:
       - name: Restore ACI upload keystore without exposing it
         env:
           KEYSTORE_BASE64: ${{ secrets.ACI_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ACI_UPLOAD_STORE_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
           keytool -list -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASSWORD >/dev/null
-        env:
-          STORE_PASSWORD: ${{ secrets.ACI_UPLOAD_STORE_PASSWORD }}
-          KEYSTORE_BASE64: ${{ secrets.ACI_UPLOAD_KEYSTORE_BASE64 }}
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
