@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleWorkerRequest } from "../src/index.js";
+import { handleWorkerRequest, selectNextScheduledMission } from "../src/index.js";
 import {
   evaluateCodeChangesSafety,
   detectPromptInjection,
@@ -22,6 +22,21 @@ import {
   EXPECTED_ACI_0004_INDEXES,
   EXPECTED_ACI_0004_TABLES,
 } from "../scripts/verify-d1-schema.mjs";
+
+test("scheduled mission selection rotates to the least recently serviced active mission", () => {
+  const missions = [
+    { id: "recent", status: "active", priority: 100, updated_at: 300, created_at: 10 },
+    { id: "old-low", status: "active", priority: 10, updated_at: 100, created_at: 20 },
+    { id: "old-high", status: "active", priority: 90, updated_at: 100, created_at: 30 },
+    { id: "paused", status: "paused", priority: 1000, updated_at: 1, created_at: 1 },
+  ];
+
+  assert.equal(selectNextScheduledMission(missions)?.id, "old-high");
+  missions[2]!.updated_at = 400;
+  assert.equal(selectNextScheduledMission(missions)?.id, "old-low");
+  missions[1]!.status = "awaiting_approval";
+  assert.equal(selectNextScheduledMission(missions)?.id, "recent");
+});
 
 async function bootstrapOwnerToken(env: ReturnType<typeof createTestEnv>["env"]): Promise<{
   token: string;
