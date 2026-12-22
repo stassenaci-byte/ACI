@@ -601,6 +601,11 @@ export async function handleResumeMission(ctx: RouteContext): Promise<Response> 
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
   const missionId = ctx.params.missionId ?? "";
+  const current = await getMissionById(ctx.env.DB, auth.owner.ownerId, missionId);
+  if (!current) return jsonError(404, "NOT_FOUND", "Mission not found.");
+  if (current.status === "cancelled" || current.status === "completed" || current.status === "failed") {
+    return jsonError(409, "MISSION_TERMINAL", `A ${current.status} mission cannot be resumed. Create a new mission instead.`);
+  }
   const updated = await setMissionStatus(ctx.env.DB, auth.owner.ownerId, missionId, "active", "Resumed by owner.");
   if (!updated) return jsonError(404, "NOT_FOUND", "Mission not found.");
 
