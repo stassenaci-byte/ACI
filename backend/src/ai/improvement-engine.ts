@@ -1592,13 +1592,13 @@ export async function runMissionSchedulerStep(
                  completed_at = ?, updated_at = ?, checkpoint_json = ?
              WHERE id = ? AND owner_id = ? AND lease_owner = ?`
           )
-          .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId)
+          .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId, leaseOwner)
           .run();
         await env.DB
           .prepare(
             `UPDATE improvement_missions
              SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-             WHERE id = ? AND owner_id = ? AND lease_owner = ?`
+             WHERE id = ? AND owner_id = ?`
           )
           .bind(now, missionId, ownerId)
           .run();
@@ -1801,7 +1801,7 @@ export async function runMissionSchedulerStep(
       .prepare(
         `UPDATE improvement_missions
          SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-         WHERE id = ? AND owner_id = ? AND lease_owner = ?`
+         WHERE id = ? AND owner_id = ?`
       )
       .bind(now, missionId, ownerId)
       .run();
