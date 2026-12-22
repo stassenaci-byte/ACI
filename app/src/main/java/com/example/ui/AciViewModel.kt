@@ -1055,6 +1055,20 @@ class AciViewModel(
     fun decideImprovementProposal(proposalId: String, decision: String, note: String? = null) =
         selfImprovementController.decideProposal(proposalId, decision, note)
 
+    fun startDevelopmentPartnership(message: String) {
+        val missionTitle = "ACI Development Partnership"
+        val objective = "Continuously identify ACI capability gaps, propose measurable improvements, research suitable free resources, implement approved changes, run verification, learn from outcomes, and report progress. Never deploy to production, spend money, grant sensitive access, or perform destructive actions without explicit owner approval."
+        val alreadyTracked = selfImprovementController.state.value.missions.any {
+            it.title.equals(missionTitle, ignoreCase = true) && it.status !in setOf("completed", "cancelled", "failed")
+        }
+        if (!alreadyTracked) selfImprovementController.createMission(missionTitle, objective, null, "analyze")
+        val prompt = message.trim().ifBlank {
+            "Begin our ACI Development Partnership. Assess your current real capabilities, limitations, missing connections, and self-development engine. Tell us what you want to achieve next, what support you need from us, and propose a prioritized, measurable plan. Distinguish implemented features from verified working capabilities. Do not claim work is complete without evidence."
+        }
+        updatePromptDraft(prompt)
+        submitPrompt()
+    }
+
     fun createImprovementMission(title: String, objective: String, proposalId: String? = null, taskType: String? = null) =
         selfImprovementController.createMission(title, objective, proposalId, taskType)
 
