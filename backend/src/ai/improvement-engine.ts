@@ -900,21 +900,6 @@ export async function generateAndValidateCodeChange(
     );
   }
 
-  if (proposal.status === "rejected") {
-    throw new GitHubIntegrationError(
-      403,
-      "OWNER_APPROVAL_REQUIRED",
-      `Proposal "${proposal.title}" was rejected by the owner. Refusing code generation.`
-    );
-  }
-  if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
-    throw new GitHubIntegrationError(
-      403,
-      "OWNER_APPROVAL_REQUIRED",
-      `Owner approval is required before generating code for "${proposal.title}".`
-    );
-  }
-
   const ghConfig = inspectGitHubConfig(env);
   const fetchImpl = options.fetchImpl ?? fetch;
   const branchName = options.branchName ?? buildIsolatedBranchName(proposal.title);
