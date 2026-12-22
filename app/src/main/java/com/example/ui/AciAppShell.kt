@@ -425,7 +425,10 @@ fun AciAppShell(viewModel: AciViewModel) {
 
                         composable(AciRoutes.ROUTE_DEVELOPMENT_PARTNER) {
                             DevelopmentPartnerScreen(
-                                onStartPartnership = viewModel::startDevelopmentPartnership,
+                                onStartPartnership = { message ->
+                                    viewModel.startDevelopmentPartnership(message)
+                                    navigateTopLevel(AciRoutes.ROUTE_HOME)
+                                },
                                 onOpenSelfImprovement = {
                                     navController.navigate(AciRoutes.ROUTE_IMPROVEMENTS) {
                                         launchSingleTop = true
