@@ -861,6 +861,23 @@ function buildFallbackPlan(proposal: ProposalDto, lessonsCount: number): Record<
   };
 }
 
+function assertProposalOwnerApproval(proposal: ProposalDto): void {
+  if (proposal.status === "rejected") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Proposal "${proposal.title}" was rejected by the owner. Refusing code generation or PR submission.`
+    );
+  }
+  if (proposal.requires_owner_approval && proposal.status !== "approved") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Owner approval is required before code generation or PR submission for "${proposal.title}".`
+    );
+  }
+}
+
 export async function generateAndValidateCodeChange(
   env: Env,
   ownerId: string,
@@ -885,20 +902,7 @@ export async function generateAndValidateCodeChange(
   const proposal = await getProposalById(env.DB, ownerId, proposalId);
   if (!proposal) throw new Error("Proposal not found.");
 
-  if (proposal.status === "rejected") {
-    throw new GitHubIntegrationError(
-      403,
-      "OWNER_APPROVAL_REQUIRED",
-      `Proposal "${proposal.title}" was rejected by the owner. Refusing to open/update PR.`
-    );
-  }
-  if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
-    throw new GitHubIntegrationError(
-      403,
-      "OWNER_APPROVAL_REQUIRED",
-      `Owner approval is required before opening/updating a PR for "${proposal.title}".`
-    );
-  }
+  assertProposalOwnerApproval(proposal);
 
   const ghConfig = inspectGitHubConfig(env);
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -1127,6 +1131,7 @@ export async function submitProposalPullRequest(
 }> {
   const proposal = await getProposalById(env.DB, ownerId, proposalId);
   if (!proposal) throw new Error("Proposal not found.");
+  assertProposalOwnerApproval(proposal);
 
   let resolvedChanges = params.changes ?? [];
   let branchName = params.branchName;
