@@ -429,6 +429,14 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     viewModel.startDevelopmentPartnership(message)
                                     navigateTopLevel(AciRoutes.ROUTE_HOME)
                                 },
+                                githubConfigured = selfImprovementState.status?.githubConfigured,
+                                githubRepo = selfImprovementState.status?.githubRepo,
+                                githubMissing = selfImprovementState.status?.githubMissing.orEmpty(),
+                                githubCheckNote = selfImprovementState.githubCheckNote,
+                                isAnalyzing = selfImprovementState.isAnalyzing,
+                                analysisError = selfImprovementState.errorMessage,
+                                onCheckGitHub = viewModel::checkImprovementGitHub,
+                                onScanRepository = { viewModel.runSelfImprovementAnalysis(useAi = true) },
                                 onOpenSelfImprovement = {
                                     navController.navigate(AciRoutes.ROUTE_IMPROVEMENTS) {
                                         launchSingleTop = true
