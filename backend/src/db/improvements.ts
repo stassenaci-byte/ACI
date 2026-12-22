@@ -889,7 +889,7 @@ export async function enqueueImprovementTask(
   const now = params.now ?? Date.now();
   const id = crypto.randomUUID();
   const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
-  await db
+  const insertResult = await db
     .prepare(
       `INSERT INTO improvement_tasks (
          id, owner_id, mission_id, proposal_id, task_type, status, priority,
@@ -919,9 +919,7 @@ export async function enqueueImprovementTask(
     )
     .run();
 
-  if (Number((await db.prepare(
-    `SELECT COUNT(*) AS cnt FROM improvement_tasks WHERE id = ? AND owner_id = ?`
-  ).bind(id, params.ownerId).first<{ cnt: number }>())?.cnt ?? 0) !== 1) {
+  if (Number(insertResult.meta?.changes ?? 0) !== 1) {
     throw new Error("Mission not found or not active; task was not queued.");
   }
 
