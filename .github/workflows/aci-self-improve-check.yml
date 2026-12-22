@@ -61,6 +61,10 @@ jobs:
           java-version: "17"
 
       - uses: android-actions/setup-android@v3
+        with:
+          # The legacy "tools" SDK package is no longer published by Google's repository.
+          # Install only current packages required by compileSdk 36.
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
 

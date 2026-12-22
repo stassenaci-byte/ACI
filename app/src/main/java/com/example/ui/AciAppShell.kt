@@ -60,6 +60,7 @@ import com.example.R
 import com.example.ui.components.AciTopBar
 import com.example.ui.components.ActiveTaskBanner
 import com.example.ui.screens.CreationsScreen
+import com.example.ui.screens.DevelopmentPartnerScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.KnowledgeScreen
@@ -79,6 +80,7 @@ object AciRoutes {
     const val ROUTE_STORAGE = "storage"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_IMPROVEMENTS = "improvements"
+    const val ROUTE_DEVELOPMENT_PARTNER = "development_partner"
 }
 
 private data class TopLevelDestination(
@@ -134,7 +136,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val currentDestination = backStackEntry?.destination
     val currentRoute = currentDestination?.route ?: AciRoutes.ROUTE_HOME
     val isSettingsRoute = currentRoute == AciRoutes.ROUTE_SETTINGS
-    val isSecondaryRoute = isSettingsRoute || currentRoute == AciRoutes.ROUTE_IMPROVEMENTS
+    val isSecondaryRoute = isSettingsRoute || currentRoute == AciRoutes.ROUTE_IMPROVEMENTS || currentRoute == AciRoutes.ROUTE_DEVELOPMENT_PARTNER
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -210,6 +212,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_STORAGE -> stringResource(R.string.nav_storage)
         AciRoutes.ROUTE_SETTINGS -> stringResource(R.string.nav_settings)
         AciRoutes.ROUTE_IMPROVEMENTS -> stringResource(R.string.nav_improvements)
+        AciRoutes.ROUTE_DEVELOPMENT_PARTNER -> "Development Partner"
         else -> "ACI"
     }
 
@@ -412,6 +415,29 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onRefreshMemory = viewModel::refreshMemorySummary,
                                 onNavigateToSettings = { openSettings() },
                                 onNavigateToImprovements = {
+                                    navController.navigate(AciRoutes.ROUTE_DEVELOPMENT_PARTNER) {
+                                        launchSingleTop = true
+                                    }
+                                    viewModel.refreshSelfImprovements()
+                                }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_DEVELOPMENT_PARTNER) {
+                            DevelopmentPartnerScreen(
+                                onStartPartnership = { message ->
+                                    viewModel.startDevelopmentPartnership(message)
+                                    navigateTopLevel(AciRoutes.ROUTE_HOME)
+                                },
+                                githubConfigured = selfImprovementState.status?.githubConfigured,
+                                githubRepo = selfImprovementState.status?.githubRepo,
+                                githubMissing = selfImprovementState.status?.githubMissing.orEmpty(),
+                                githubCheckNote = selfImprovementState.githubCheckNote,
+                                isAnalyzing = selfImprovementState.isAnalyzing,
+                                analysisError = selfImprovementState.errorMessage,
+                                onCheckGitHub = viewModel::checkImprovementGitHub,
+                                onScanRepository = { viewModel.runSelfImprovementAnalysis(useAi = true) },
+                                onOpenSelfImprovement = {
                                     navController.navigate(AciRoutes.ROUTE_IMPROVEMENTS) {
                                         launchSingleTop = true
                                     }

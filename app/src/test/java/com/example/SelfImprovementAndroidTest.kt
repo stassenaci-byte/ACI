@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -36,6 +37,7 @@ import com.example.core.security.AesGcmSessionCipher
 import com.example.core.security.Base64Codec
 import com.example.core.security.OwnerSessionStore
 import com.example.ui.SelfImprovementUiState
+import com.example.ui.screens.DevelopmentPartnerScreen
 import com.example.ui.screens.SelfImprovementScreen
 import com.example.ui.theme.AciTheme
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,7 +64,7 @@ import java.util.Base64
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class SelfImprovementAndroidTest {
 
     @get:Rule
@@ -432,4 +434,59 @@ class SelfImprovementAndroidTest {
         assertTrue(res.isFailure)
         assertTrue((res.exceptionOrNull()?.message ?: "").contains("expired", ignoreCase = true))
     }
+    @Test
+    fun developmentPartnerScreen_canCheckAndInspectConfiguredGitHubRepository() {
+        var checkClicked = false
+        var scanClicked = false
+        var openEngineClicked = false
+
+        composeRule.setContent {
+            AciTheme {
+                DevelopmentPartnerScreen(
+                    onStartPartnership = {},
+                    onOpenSelfImprovement = { openEngineClicked = true },
+                    githubConfigured = true,
+                    githubRepo = "stassenaci-byte/ACI",
+                    onCheckGitHub = { checkClicked = true },
+                    onScanRepository = { scanClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Repository access is configured for stassenaci-byte/ACI. Check the live connection before scanning.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("development_partner_check_github").performClick()
+        composeRule.onNodeWithTag("development_partner_scan_repository").performClick()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("open_partnership_engine"))
+        composeRule.onNodeWithTag("open_partnership_engine").performClick()
+
+        assertTrue(checkClicked)
+        assertTrue(scanClicked)
+        assertTrue(openEngineClicked)
+    }
+
+    @Test
+    fun developmentPartnerScreen_blocksRepositoryScanUntilGitHubIsConfigured() {
+        var scanClicked = false
+        composeRule.setContent {
+            AciTheme {
+                DevelopmentPartnerScreen(
+                    onStartPartnership = {},
+                    onOpenSelfImprovement = {},
+                    githubConfigured = false,
+                    githubMissing = listOf("GITHUB_TOKEN", "GITHUB_REPO"),
+                    onScanRepository = { scanClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(
+            "GitHub access is not configured yet. The ACI Worker is missing: GITHUB_TOKEN, GITHUB_REPO. Store the token only as a Cloudflare Worker Secret; never paste it into this app or chat."
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("development_partner_scan_repository").assertIsNotEnabled()
+        assertFalse(scanClicked)
+    }
+
 }

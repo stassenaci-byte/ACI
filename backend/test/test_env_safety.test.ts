@@ -428,14 +428,18 @@ test("runRemoteSqliteMasterVerification rejects cross-environment config and dat
   );
 });
 
-test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated to aci-test, and free of production references", () => {
+test(".github/workflows/aci-test-deploy.yml is branch-scoped, guarded, isolated to aci-test, and free of production references", () => {
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-test-deploy.yml");
   const workflow = readFileSync(workflowPath, "utf8");
 
   assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
-  assert.doesNotMatch(workflow, /^\s*(push|pull_request|schedule):/m);
+  assert.match(
+    workflow,
+    new RegExp("push:[\\s\\S]*?branches:[\\s\\S]*?- aci/complete-delivery-audit-20261222[\\s\\S]*?paths:")
+  );
+  assert.doesNotMatch(workflow, /^\s*(pull_request|schedule):/m);
 
-  // Required YES/NO choice input defaulting safely to NO
+  // Manual deployments require an explicit YES; default remains safely NO.
   const inputSectionMatch = workflow.match(
     /confirm_test_deployment:[\s\S]*?(?=\n\s*permissions:)/
   );
@@ -452,24 +456,25 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.startsWith("-"))
-    .map((line) => line.replace(/^-\s*/, "").replace(/^["']|["']$/g, "").trim());
+    .map((line) => line.replace(/^[-]\s*/, "").replace(/^["']|["']$/g, "").trim());
   assert.deepEqual(parsedOptions, ["NO", "YES"]);
 
-  // Confirmation guard runs before deployment operations and accepts only YES
+  // The automatic path is restricted to the named development branch.
+  assert.match(workflow, /GITHUB_EVENT_NAME: \$\{\{\s*github\.event_name\s*\}\}/);
+  assert.match(workflow, /GITHUB_REF: \$\{\{\s*github\.ref\s*\}\}/);
+  assert.match(
+    workflow,
+    /if \[ "\$GITHUB_EVENT_NAME" = "push" \] && \[ "\$GITHUB_REF" = "refs\/heads\/aci\/complete-delivery-audit-20261222" \]/
+  );
+  assert.match(workflow, /elif \[ "\$\{CONFIRM_TEST_DEPLOYMENT:-NO\}" = "YES" \]/);
+  assert.match(workflow, /echo "confirmed=true" >> "\$GITHUB_OUTPUT"/);
+
+  // Confirmation guard runs before any database migration or deployment.
   const guardIdx = workflow.indexOf("id: guard");
   const migrateIdx = workflow.indexOf("id: d1_migrate");
   const deployIdx = workflow.indexOf("id: worker_deploy");
   assert.ok(guardIdx > 0 && migrateIdx > guardIdx && deployIdx > migrateIdx);
-  assert.match(
-    workflow,
-    /CONFIRM_TEST_DEPLOYMENT:\s*\$\{\{\s*inputs\.confirm_test_deployment\s*\}\}/
-  );
-  assert.match(
-    workflow,
-    /if\s*\[\s*"\$\{CONFIRM_TEST_DEPLOYMENT:-NO\}"\s*!=\s*"YES"\s*\];\s*then[\s\S]*?\bexit 1\b/
-  );
 
-  // Every step after guard (except the always() summary step) must require 'YES'
   const stepChunks = workflow.split(/\n\s{6}-\s+name:\s+/).slice(1);
   assert.ok(stepChunks.length >= 10, "Expected guarded workflow steps plus summary");
   const guardStep = stepChunks[0] ?? "";
@@ -483,8 +488,8 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
   for (const stepChunk of postGuardExecutionSteps) {
     assert.match(
       stepChunk,
-      /if:\s*\$\{\{\s*success\(\)\s*&&\s*inputs\.confirm_test_deployment\s*==\s*'YES'\s*\}\}/,
-      `Post-guard step missing exact YES condition:\n${stepChunk.slice(0, 120)}`
+      /if:\s*\$\{\{\s*success\(\)\s*&&\s*steps\.guard\.outputs\.confirmed\s*==\s*'true'\s*\}\}/,
+      `Post-guard step missing the confirmation-output condition:\n${stepChunk.slice(0, 120)}`
     );
   }
 

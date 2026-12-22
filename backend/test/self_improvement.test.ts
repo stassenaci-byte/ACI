@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleWorkerRequest } from "../src/index.js";
+import { handleWorkerRequest, selectNextScheduledMission } from "../src/index.js";
 import {
   evaluateCodeChangesSafety,
   detectPromptInjection,
@@ -22,6 +22,21 @@ import {
   EXPECTED_ACI_0004_INDEXES,
   EXPECTED_ACI_0004_TABLES,
 } from "../scripts/verify-d1-schema.mjs";
+
+test("scheduled mission selection rotates to the least recently serviced active mission", () => {
+  const missions = [
+    { id: "recent", status: "active", priority: 100, updated_at: 300, created_at: 10 },
+    { id: "old-low", status: "active", priority: 10, updated_at: 100, created_at: 20 },
+    { id: "old-high", status: "active", priority: 90, updated_at: 100, created_at: 30 },
+    { id: "paused", status: "paused", priority: 1000, updated_at: 1, created_at: 1 },
+  ];
+
+  assert.equal(selectNextScheduledMission(missions)?.id, "old-high");
+  missions[2]!.updated_at = 400;
+  assert.equal(selectNextScheduledMission(missions)?.id, "old-low");
+  missions[1]!.status = "awaiting_approval";
+  assert.equal(selectNextScheduledMission(missions)?.id, "recent");
+});
 
 async function bootstrapOwnerToken(env: ReturnType<typeof createTestEnv>["env"]): Promise<{
   token: string;
@@ -271,6 +286,120 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   // Expired lease recovers cleanly to retry_scheduled
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 20_000);
   assert.equal(recovered, 2);
+  const recoveredTasks = await env.DB
+    .prepare(`SELECT id, status, next_retry_at FROM improvement_tasks
+              WHERE owner_id = ? AND mission_id = ? ORDER BY id`)
+    .bind(ownerId, mission.id)
+    .all<{ id: string; status: string; next_retry_at: number | null }>();
+  assert.equal(recoveredTasks.results.length, 3);
+  for (const task of recoveredTasks.results.filter((item) => item.status === "retry_scheduled")) {
+    assert.ok((task.next_retry_at ?? 0) > 20_000, "recovered task must use delayed retry backoff");
+  }
+});
+
+test("task dependencies are restricted to existing tasks in the same owner mission", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Dependency validation fixture",
+    category: "testing",
+    severity: "low",
+    problemDescription: "Validate dependency scope.",
+    proposedSolution: "Reject invalid dependency references.",
+    expectedBenefits: "Prevent permanently blocked task graphs.",
+    riskLevel: "low",
+    riskAssessment: "Test fixture only.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Invalid dependencies are rejected.",
+    verificationMethod: "Unit test.",
+    priorityScore: 50,
+    impactScore: 50,
+  });
+  const missionA = await createMission(env.DB, {
+    ownerId, title: "Mission A", objective: "Dependency source.",
+  });
+  const missionB = await createMission(env.DB, {
+    ownerId, title: "Mission B", objective: "Dependency target.",
+  });
+  const prerequisite = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: missionA.id, proposalId: proposal.proposal.id,
+    taskType: "plan", priority: 50, targetFiles: [],
+  });
+
+  const dependent = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: missionA.id, proposalId: proposal.proposal.id,
+    taskType: "verify", priority: 50, targetFiles: [], dependsOn: [prerequisite.id, prerequisite.id],
+  });
+  assert.deepEqual(dependent.depends_on, [prerequisite.id]);
+
+  await assert.rejects(
+    () => enqueueImprovementTask(env.DB, {
+      ownerId, missionId: missionB.id, proposalId: proposal.proposal.id,
+      taskType: "verify", priority: 50, targetFiles: [], dependsOn: [prerequisite.id],
+    }),
+    /same owner mission/
+  );
+  await assert.rejects(
+    () => enqueueImprovementTask(env.DB, {
+      ownerId, missionId: missionA.id, proposalId: proposal.proposal.id,
+      taskType: "verify", priority: 50, targetFiles: [], dependsOn: ["missing-task-id"],
+    }),
+    /same owner mission/
+  );
+});
+
+test("failed prerequisites cancel queued dependents transitively", async () => {
+  const { env, db } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Dependency failure propagation",
+    category: "reliability",
+    severity: "medium",
+    problemDescription: "A failed prerequisite must not strand dependent tasks.",
+    proposedSolution: "Cancel dependent tasks transitively.",
+    expectedBenefits: "Prevent permanently blocked mission queues.",
+    riskLevel: "low",
+    riskAssessment: "Bounded queue-state transition.",
+    effortEstimate: "S",
+    acceptanceCriteria: "All downstream tasks become cancelled.",
+    verificationMethod: "Unit test.",
+    priorityScore: 50,
+    impactScore: 50,
+  });
+  const mission = await createMission(env.DB, {
+    ownerId, title: "Dependency failure mission", objective: "Test propagation.",
+  });
+  const first = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "plan", priority: 50, targetFiles: [],
+  });
+  const second = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "verify", priority: 50, targetFiles: [], dependsOn: [first.id],
+  });
+  const third = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "learn", priority: 50, targetFiles: [], dependsOn: [second.id],
+  });
+
+  db.raw.prepare(
+    "UPDATE improvement_tasks SET status = 'failed_exhausted' WHERE id = ? AND owner_id = ?"
+  ).run(first.id, ownerId);
+
+  const claim = await claimNextRunnableTask(env.DB, {
+    ownerId, missionId: mission.id, leaseOwner: "worker-dependency-test", now: 50_000,
+  });
+  assert.equal(claim.task, null);
+  const rows = await env.DB
+    .prepare("SELECT id, status, last_error FROM improvement_tasks WHERE owner_id = ? AND mission_id = ?")
+    .bind(ownerId, mission.id)
+    .all<{ id: string; status: string; last_error: string | null }>();
+  const byId = new Map(rows.results.map((row) => [row.id, row]));
+  assert.equal(byId.get(second.id)?.status, "cancelled");
+  assert.equal(byId.get(third.id)?.status, "cancelled");
+  assert.match(byId.get(second.id)?.last_error ?? "", /prerequisite task failed/);
 });
 
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {

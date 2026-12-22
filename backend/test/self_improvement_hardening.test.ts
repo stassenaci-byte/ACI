@@ -418,6 +418,10 @@ test("stale-base protection rejects moved base branch, moved reused isolated bra
     impactScore: 70,
     targetFiles: ["backend/src/helper.ts"],
   });
+  await env.DB
+    .prepare("UPDATE improvement_proposals SET status = 'approved' WHERE id = ?")
+    .bind(proposal.id)
+    .run();
 
   const codeChangeId = await recordCodeChange(env.DB, {
     ownerId,
@@ -922,6 +926,10 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
     impactScore: 50,
     targetFiles: ["backend/src/safe.ts"],
   });
+  await env.DB
+    .prepare("UPDATE improvement_proposals SET status = 'approved' WHERE id = ?")
+    .bind(proposal.id)
+    .run();
   const gen = await generateAndValidateCodeChange(env, ownerId, proposal.id, {
     changes: [{ path: "backend/src/safe.ts", action: "create", content: "export const ok = 1;\n" }],
     fetchImpl: async () => new Response("Offline", { status: 503 }),

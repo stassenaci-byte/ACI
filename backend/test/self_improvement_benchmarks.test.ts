@@ -100,11 +100,8 @@ test("computeSmartPriorityScore favors high-impact low-risk work and penalizes r
 });
 
 test("direct generateAndValidateCodeChange and submitProposalPullRequest enforce owner approval gate", async () => {
-  const { env } = createTestEnv({
-    GITHUB_TOKEN: "ghp_mockTokenForApprovalGate111111111111111",
-    GITHUB_REPO: "stassenaci-byte/ACI",
-    GITHUB_BASE_BRANCH: "main",
-  });
+  // Approval must be enforced before any GitHub configuration or network access.
+  const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwner(env);
 
   const { proposal } = await upsertProposalDeduplicated(env.DB, {

@@ -514,6 +514,63 @@ test("GitHubClient enforces stale-base conflict detection, supports rename commi
   await assert.rejects(() => client.mergePullRequest(createdPr.number, true), /disabled|manual/i);
 });
 
+test("fresh development mission performs repository discovery and queues a proposal plan", async () => {
+  const state = makeFixtureState();
+  const { env } = createTestEnv({
+    GITHUB_TOKEN: FAKE_GH_TOKEN,
+    GITHUB_REPO: "stassenaci-byte/ACI-fixture",
+    GITHUB_BASE_BRANCH: "main",
+    GEMINI_API_KEY: FAKE_GEMINI_KEY,
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+    GEMINI_ALLOWED_MODELS: "gemini-3.5-flash-lite",
+  });
+  const { token } = await bootstrapOwner(env);
+  const mockFetch = createFixtureGitHubFetch(state);
+
+  const createRes = await handleWorkerRequest(
+    new Request("https://aci-test.workers.dev/v1/improvements/missions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Fresh ACI development mission",
+        objective: "Inspect the repository, identify a concrete improvement, and begin the approved workflow.",
+        task_type: "analyze",
+      }),
+    }),
+    env,
+    mockFetch
+  );
+
+  assert.equal(createRes.status, 201);
+  const created = (await createRes.json()) as {
+    mission: { id: string; status: string };
+    analysis: { source_mode: string; inspected_file_count: number };
+    selected_proposal: { id: string; target_files: string[] } | null;
+    next_step: string;
+  };
+  assert.equal(created.analysis.source_mode, "github");
+  assert.ok(created.analysis.inspected_file_count > 0);
+  assert.ok(created.selected_proposal?.id);
+  assert.ok(created.selected_proposal.target_files.length > 0);
+  assert.equal(created.next_step, "plan_queued");
+
+  const missionsRes = await handleWorkerRequest(
+    new Request("https://aci-test.workers.dev/v1/improvements/missions", {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    env
+  );
+  assert.equal(missionsRes.status, 200);
+  const missions = (await missionsRes.json()) as {
+    missions: Array<{ id: string; tasks: Array<{ task_type: string; proposal_id: string }> }>;
+  };
+  const mission = missions.missions.find((item) => item.id === created.mission.id);
+  assert.ok(mission);
+  assert.equal(mission.tasks.length, 1);
+  assert.equal(mission.tasks[0]!.task_type, "plan");
+  assert.equal(mission.tasks[0]!.proposal_id, created.selected_proposal.id);
+});
+
 test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching, patch, PR, CI fail, repair, verify, learn, and scheduler", async () => {
   const state = makeFixtureState();
   const { env, db } = createTestEnv({
@@ -858,4 +915,42 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
   const allAuditText = JSON.stringify(auditJson);
   assert.ok(!allAuditText.includes(FAKE_GH_TOKEN));
   assert.ok(!allAuditText.includes(FAKE_GEMINI_KEY));
+});
+
+
+test("cancelled missions are terminal and cannot be resumed", async () => {
+  const { env } = createTestEnv({
+    ACI_BOOTSTRAP_SECRET: "fixture-bootstrap-secret",
+  });
+  const { token } = await bootstrapOwner(env);
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const create = await handleWorkerRequest(
+    new Request("https://aci-test.workers.dev/v1/improvements/missions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Terminal mission", objective: "Verify cancellation is final." }),
+    }),
+    env
+  );
+  assert.equal(create.status, 201);
+  const created = (await create.json()) as { mission: { id: string } };
+  const cancel = await handleWorkerRequest(
+    new Request(`https://aci-test.workers.dev/v1/improvements/missions/${created.mission.id}/cancel`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reason: "Owner cancelled." }),
+    }),
+    env
+  );
+  assert.equal(cancel.status, 200);
+  const resume = await handleWorkerRequest(
+    new Request(`https://aci-test.workers.dev/v1/improvements/missions/${created.mission.id}/resume`, {
+      method: "POST",
+      headers,
+    }),
+    env
+  );
+  assert.equal(resume.status, 409);
+  const body = (await resume.json()) as { code?: string; error?: string };
+  assert.equal(body.code, "MISSION_TERMINAL");
 });
