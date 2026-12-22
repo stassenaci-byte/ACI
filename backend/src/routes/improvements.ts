@@ -524,8 +524,9 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
     }
 
     const hasProposalId = typeof body.proposal_id === "string" && body.proposal_id.trim().length > 0;
-    const requestedTaskType = typeof body.task_type === "string" ? body.task_type : "plan";
-    if (!VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
+    const hasTaskType = typeof body.task_type === "string";
+    const requestedTaskType = hasTaskType ? String(body.task_type) : "plan";
+    if ((hasProposalId || hasTaskType) && !VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
       return jsonError(
         400,
         "INVALID_TASK_TYPE",
@@ -540,7 +541,7 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       if (!targetProposal) {
         return jsonError(404, "NOT_FOUND", "Referenced proposal_id does not exist.");
       }
-    } else {
+    } else if (hasTaskType) {
       if (requestedTaskType !== "analyze") {
         return jsonError(
           400,
@@ -632,7 +633,9 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
         ? "plan_queued"
         : analysisSummary
           ? "owner_review_required_no_actionable_proposal"
-          : "task_queued",
+          : analysisSummary
+            ? "owner_review_required_no_actionable_proposal"
+            : "mission_created_no_task",
     }, 201);
   } catch (err) {
     return handleError(err);
