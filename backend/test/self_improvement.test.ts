@@ -334,6 +334,59 @@ test("task dependencies are restricted to existing tasks in the same owner missi
   );
 });
 
+test("failed prerequisites cancel queued dependents transitively", async () => {
+  const { env, db } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Dependency failure propagation",
+    category: "reliability",
+    severity: "medium",
+    problemDescription: "A failed prerequisite must not strand dependent tasks.",
+    proposedSolution: "Cancel dependent tasks transitively.",
+    expectedBenefits: "Prevent permanently blocked mission queues.",
+    riskLevel: "low",
+    riskAssessment: "Bounded queue-state transition.",
+    effortEstimate: "S",
+    acceptanceCriteria: "All downstream tasks become cancelled.",
+    verificationMethod: "Unit test.",
+    priorityScore: 50,
+    impactScore: 50,
+  });
+  const mission = await createMission(env.DB, {
+    ownerId, title: "Dependency failure mission", objective: "Test propagation.",
+  });
+  const first = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "plan", priority: 50, targetFiles: [],
+  });
+  const second = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "verify", priority: 50, targetFiles: [], dependsOn: [first.id],
+  });
+  const third = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "learn", priority: 50, targetFiles: [], dependsOn: [second.id],
+  });
+
+  db.raw.prepare(
+    "UPDATE improvement_tasks SET status = 'failed_exhausted' WHERE id = ? AND owner_id = ?"
+  ).run(first.id, ownerId);
+
+  const claim = await claimNextRunnableTask(env.DB, {
+    ownerId, missionId: mission.id, leaseOwner: "worker-dependency-test", now: 50_000,
+  });
+  assert.equal(claim.task, null);
+  const rows = await env.DB
+    .prepare("SELECT id, status, last_error FROM improvement_tasks WHERE owner_id = ? AND mission_id = ?")
+    .bind(ownerId, mission.id)
+    .all<{ id: string; status: string; last_error: string | null }>();
+  const byId = new Map(rows.results.map((row) => [row.id, row]));
+  assert.equal(byId.get(second.id)?.status, "cancelled");
+  assert.equal(byId.get(third.id)?.status, "cancelled");
+  assert.match(byId.get(second.id)?.last_error ?? "", /prerequisite task failed/);
+});
+
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
   const { env, db } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
