@@ -16,6 +16,7 @@ import {
   handleUpdateConversation,
 } from "./routes/chat.js";
 import {
+  handleCreateCreation,
   handleDeleteCreation,
   handleDownloadCreationArtifact,
   handleGetCreationDetail,
@@ -54,6 +55,26 @@ import {
 } from "./routes/files.js";
 import { handleHealthCheck } from "./routes/health.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
+import {
+  handleApproveTask,
+  handleCancelTask,
+  handleCreateTask,
+  handleGetTaskHistory,
+  handleListTasks,
+  handleRetryTask,
+  handleUpdateTask,
+} from "./routes/tasks.js";
+import {
+  handleListIntegrations,
+  handleSetIntegrationApproval,
+} from "./routes/integrations.js";
+import {
+  handleAssessIncomeOpportunity,
+  handleCreateIncomeOpportunity,
+  handleDeleteIncomeOpportunity,
+  handleListIncomeOpportunities,
+  handleUpdateIncomeOpportunity,
+} from "./routes/income.js";
 import {
   handleArchiveMemoryItem,
   handleCreateMemoryItem,
@@ -190,7 +211,22 @@ export function createWorkerRouter(): Router {
   router.delete("/v1/files/:fileId", withDatabase(handleDeleteFile));
   router.get("/v1/jobs", withDatabase(handleListJobs));
   router.get("/v1/jobs/:jobId", withDatabase(handleGetJobDetail));
+  router.get("/v1/tasks", withDatabase(handleListTasks));
+  router.post("/v1/tasks", withDatabase(handleCreateTask));
+  router.patch("/v1/tasks/:taskId", withDatabase(handleUpdateTask));
+  router.post("/v1/tasks/:taskId/approve", withDatabase(handleApproveTask));
+  router.post("/v1/tasks/:taskId/cancel", withDatabase(handleCancelTask));
+  router.post("/v1/tasks/:taskId/retry", withDatabase(handleRetryTask));
+  router.get("/v1/tasks/:taskId/history", withDatabase(handleGetTaskHistory));
+  router.get("/v1/integrations", withDatabase(handleListIntegrations));
+  router.post("/v1/integrations/:providerKey/approval", withDatabase(handleSetIntegrationApproval));
+  router.get("/v1/income/opportunities", withDatabase(handleListIncomeOpportunities));
+  router.post("/v1/income/opportunities", withDatabase(handleCreateIncomeOpportunity));
+  router.patch("/v1/income/opportunities/:opportunityId", withDatabase(handleUpdateIncomeOpportunity));
+  router.delete("/v1/income/opportunities/:opportunityId", withDatabase(handleDeleteIncomeOpportunity));
+  router.post("/v1/income/assess", withDatabase(handleAssessIncomeOpportunity));
   router.get("/v1/creations", withDatabase(handleListCreations));
+  router.post("/v1/creations", withDatabase(handleCreateCreation));
   router.get("/v1/creations/:creationId", withDatabase(handleGetCreationDetail));
   router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
   router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));

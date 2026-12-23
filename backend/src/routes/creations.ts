@@ -1,4 +1,5 @@
 import {
+  createCreationWithVersion,
   deleteCreationForOwner,
   getCreationForOwner,
   getCreationVersionForOwner,
@@ -53,6 +54,41 @@ export async function handleListCreations(ctx: RouteContext): Promise<Response> 
 
   const items = await listCreationsForOwner(ctx.env.DB, auth.owner.ownerId);
   return jsonOk({ items });
+}
+
+export async function handleCreateCreation(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{
+    title?: string;
+    category?: string;
+    summary?: string;
+  }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const title = parsed.data.title?.trim() ?? "";
+  if (!title || title.length > 200) {
+    return jsonError(400, "INVALID_TITLE", "title must be 1–200 characters.");
+  }
+
+  const rawCategory = parsed.data.category?.trim() ?? "document";
+  const category =
+    rawCategory === "code" || rawCategory === "system" || rawCategory === "media"
+      ? rawCategory
+      : "document";
+
+  const creation = await createCreationWithVersion(ctx.env.DB, {
+    id: crypto.randomUUID(),
+    ownerId: auth.owner.ownerId,
+    title,
+    category,
+    summary: parsed.data.summary?.trim() ?? "",
+    r2Bucket: null,
+    r2Key: null,
+  });
+
+  return jsonOk({ creation }, 201);
 }
 
 export async function handleGetCreationDetail(ctx: RouteContext): Promise<Response> {

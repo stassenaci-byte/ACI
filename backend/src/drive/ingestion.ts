@@ -2,6 +2,11 @@ import type { Env } from "../env.js";
 import { upsertDriveIndexedFile } from "../db/drive.js";
 import { sha256Hex, toBase64 } from "../security/crypto.js";
 import { downloadDriveFileContent, type DriveRemoteFile } from "./client.js";
+import {
+  extractOfficeOpenXmlText,
+  extractReadableTextSnippetsFromZip,
+  parseZipCentralDirectoryEntries,
+} from "./office-zip-extract.js";
 
 export type FileContentCategory =
   | "text_markdown"
@@ -228,23 +233,43 @@ export async function ingestDriveFileForProcessing(
       limitationsNote = `Text truncated at ${MAX_TEXT_CONTEXT_CHARS} characters (full file length ${rawText.length} chars).`;
     }
   } else if (category === "zip_archive" || category === "app_package") {
-    archiveEntries = inspectZipCentralDirectory(bytes, 100);
+    const detailedEntries = parseZipCentralDirectoryEntries(bytes, 100);
+    archiveEntries = detailedEntries.map(({ name, compressedSize, uncompressedSize, compressionMethod }) => ({
+      name,
+      compressedSize,
+      uncompressedSize,
+      compressionMethod,
+    }));
     if (archiveEntries.length > 0) {
       const hasManifest = archiveEntries.some((e) => e.name === "AndroidManifest.xml");
       const previewList = archiveEntries
         .slice(0, 40)
         .map((e) => `- ${e.name} (${e.uncompressedSize} bytes)`)
         .join("\n");
-      extractedText =
-        (category === "app_package"
-          ? `Application package manifest inspection (AndroidManifest.xml=${hasManifest ? "present" : "absent"}):\n`
-          : "ZIP archive directory listing:\n") + previewList;
-      extractionStatus = "manifest_inspected";
-      intelligenceStatus = "ready_for_gemini_text";
-      limitationsNote =
-        category === "app_package"
-          ? "APK/package central directory inspected; compiled binary DEX/resources are not decompiled."
-          : "ZIP archive entry listing inspected; compressed binary contents were not recursively unpacked.";
+      if (category === "app_package") {
+        extractedText = `Application package manifest inspection (AndroidManifest.xml=${hasManifest ? "present" : "absent"}):\n${previewList}`;
+        extractionStatus = "manifest_inspected";
+        intelligenceStatus = "ready_for_gemini_text";
+        limitationsNote =
+          "APK/package central directory inspected; compiled binary DEX/resources are not decompiled.";
+      } else {
+        const snippetResult = await extractReadableTextSnippetsFromZip(bytes, detailedEntries, 5, 8000);
+        if (snippetResult.filesRead > 0) {
+          extractedText = `ZIP archive directory listing:\n${previewList}\n\nExtracted text previews (${snippetResult.filesRead} file(s)):\n${snippetResult.text}`;
+          extractionStatus = "extracted_text";
+          lineCount = extractedText.split(/\r?\n/).length;
+          intelligenceStatus = "ready_for_gemini_text";
+          limitationsNote = snippetResult.truncated
+            ? "ZIP directory listed and readable text previews extracted (truncated to bounded safety caps); binary entries were not executed."
+            : "ZIP directory listed and readable text previews extracted safely; binary entries were not executed.";
+        } else {
+          extractedText = `ZIP archive directory listing:\n${previewList}`;
+          extractionStatus = "manifest_inspected";
+          intelligenceStatus = "ready_for_gemini_text";
+          limitationsNote =
+            "ZIP archive entry listing inspected; no readable small text entries found to extract.";
+        }
+      }
     } else {
       extractionStatus = "metadata_only";
       limitationsNote = "Archive central directory could not be parsed cleanly.";
@@ -270,20 +295,39 @@ export async function ingestDriveFileForProcessing(
         ? "PDF binary acquired; send inline to Gemini multimodal or attach extracted text."
         : `${category} binary acquired; requires Gemini multimodal input rather than plain-text parsing.`;
   } else if (category === "pdf_office") {
-    // Office binary (DOCX/XLSX/PPTX) - inspect ZIP manifest honestly without pretending full rich-text parsing
-    archiveEntries = inspectZipCentralDirectory(bytes, 60);
-    if (archiveEntries.length > 0) {
-      extractionStatus = "manifest_inspected";
-      extractedText = `Office container entries (${archiveEntries.length}):\n${archiveEntries
-        .slice(0, 20)
-        .map((e) => `- ${e.name} (${e.uncompressedSize} bytes)`)
-        .join("\n")}`;
+    // Office Open XML (DOCX/XLSX/PPTX): bounded pure-JS extraction with honest fallback for legacy binary (.doc/.xls/.ppt)
+    const detailedEntries = parseZipCentralDirectoryEntries(bytes, 100);
+    archiveEntries = detailedEntries.map(({ name, compressedSize, uncompressedSize, compressionMethod }) => ({
+      name,
+      compressedSize,
+      uncompressedSize,
+      compressionMethod,
+    }));
+    if (detailedEntries.length > 0) {
+      const office = await extractOfficeOpenXmlText(bytes, detailedEntries, file.name, file.mimeType);
+      if (office.extractedText) {
+        extractedText = office.extractedText;
+        lineCount = office.lineCount;
+        extractionStatus = "extracted_text";
+        intelligenceStatus = "ready_for_gemini_text";
+        limitationsNote = office.note;
+      } else {
+        extractionStatus = "manifest_inspected";
+        extractedText = `Office container entries (${archiveEntries.length}):\n${archiveEntries
+          .slice(0, 20)
+          .map((e) => `- ${e.name} (${e.uncompressedSize} bytes)`)
+          .join("\n")}`;
+        intelligenceStatus = "metadata_context_only";
+        limitationsNote =
+          office.note ??
+          "Office container inspected at entry level; no plain-text XML content could be extracted.";
+      }
     } else {
       extractionStatus = "metadata_only";
+      intelligenceStatus = "metadata_context_only";
+      limitationsNote =
+        "Legacy binary Office format (.doc/.xls/.ppt) or unrecognized container acquired; convert/export to DOCX/XLSX/PPTX or Markdown/CSV for full text extraction.";
     }
-    intelligenceStatus = "metadata_context_only";
-    limitationsNote =
-      "Office binary format acquired and inspected at container level; full Office XML text extraction is not yet enabled (export Google Docs/Sheets/Slides to Markdown/CSV for full text).";
   } else {
     extractionStatus = "metadata_only";
     intelligenceStatus = "metadata_context_only";

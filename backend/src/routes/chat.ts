@@ -4,6 +4,7 @@ import {
   saveInferenceOutputToDrive,
   type DriveGroundingInput,
 } from "../ai/grounding.js";
+import { listProviderDescriptors } from "../ai/provider-registry.js";
 import {
   ProviderError,
   type InferenceMessage,
@@ -129,6 +130,7 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
     allowed_models: getAllowedGeminiModels(ctx.env),
     streaming_supported: true,
     structured_output_supported: true,
+    providers: listProviderDescriptors(ctx.env),
   });
 }
 

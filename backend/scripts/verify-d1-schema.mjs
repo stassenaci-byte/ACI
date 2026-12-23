@@ -109,6 +109,76 @@ export const EXPECTED_ACI_0004_INDEXES = [
 
 export const EXPECTED_MIGRATION_0004 = "0004_self_improvement_proposals.sql";
 
+export const EXPECTED_ACI_0005_TABLES = [
+  "improvement_file_cache",
+  "improvement_code_patches",
+];
+
+export const EXPECTED_ACI_0005_INDEXES = [
+  "idx_improvement_file_cache_lookup",
+  "idx_improvement_code_patches_change",
+  "idx_improvement_code_patches_proposal",
+];
+
+export const EXPECTED_ACI_0006_TABLES = ["improvement_proposal_locks"];
+
+export const EXPECTED_ACI_0006_INDEXES = ["idx_improvement_proposal_locks_expiry"];
+
+export const EXPECTED_ACI_0008_TABLES = [
+  "memory_items",
+  "chat_response_evaluations",
+];
+
+export const EXPECTED_ACI_0008_INDEXES = [
+  "idx_chat_turns_client_msg",
+  "idx_chat_conversations_owner_active",
+  "idx_memory_items_owner_type",
+  "idx_memory_items_owner_status",
+  "idx_chat_eval_owner_verdict",
+  "idx_chat_eval_conv",
+];
+
+export const EXPECTED_ACI_0009_TABLES = [
+  "aci_tasks",
+  "aci_task_events",
+  "integration_connections",
+  "income_opportunities",
+];
+
+export const EXPECTED_ACI_0009_INDEXES = [
+  "idx_aci_tasks_owner_status",
+  "idx_aci_tasks_owner_schedule",
+  "idx_aci_task_events_task",
+  "idx_integration_connections_owner",
+  "idx_income_opportunities_owner_status",
+  "idx_income_opportunities_owner_eligibility",
+];
+
+export const EXPECTED_EXTENDED_MIGRATIONS = [
+  "0004_self_improvement_proposals.sql",
+  "0005_self_improvement_repair_ops.sql",
+  "0006_self_improvement_hardening.sql",
+  "0007_self_improvement_mission_cancel.sql",
+  "0008_persistent_memory_and_eval.sql",
+  "0009_tasks_integrations_income.sql",
+];
+
+export const EXPECTED_EXTENDED_TABLES = [
+  ...EXPECTED_ACI_0004_TABLES,
+  ...EXPECTED_ACI_0005_TABLES,
+  ...EXPECTED_ACI_0006_TABLES,
+  ...EXPECTED_ACI_0008_TABLES,
+  ...EXPECTED_ACI_0009_TABLES,
+];
+
+export const EXPECTED_EXTENDED_INDEXES = [
+  ...EXPECTED_ACI_0004_INDEXES,
+  ...EXPECTED_ACI_0005_INDEXES,
+  ...EXPECTED_ACI_0006_INDEXES,
+  ...EXPECTED_ACI_0008_INDEXES,
+  ...EXPECTED_ACI_0009_INDEXES,
+];
+
 /**
  * Verifies optional migration 0004 (autonomous self-improvement engine) tables and indexes.
  *
@@ -139,6 +209,46 @@ export function verifySelfImprovementSchemaRows(rows, migrationRows = []) {
     presentIndexes: EXPECTED_ACI_0004_INDEXES.filter((idx) => indexes.has(idx)),
     missingIndexes,
     migrationApplied,
+  };
+}
+
+/**
+ * Verifies extended migrations 0004–0009 tables, indexes, and applied migration history.
+ *
+ * @param {SqliteMasterRow[]} rows
+ * @param {MigrationHistoryRow[]} migrationRows
+ */
+export function verifyExtendedSchemaRows(rows, migrationRows = []) {
+  const tables = new Set();
+  const indexes = new Set();
+  const migrations = new Set();
+  for (const row of rows) {
+    if (!row || typeof row.name !== "string") continue;
+    if (row.type === "table") tables.add(row.name);
+    else if (row.type === "index") indexes.add(row.name);
+  }
+  for (const row of migrationRows) {
+    if (!row || typeof row.name !== "string") continue;
+    const trimmed = row.name.trim();
+    if (trimmed.length > 0) migrations.add(trimmed);
+  }
+  const presentTables = EXPECTED_EXTENDED_TABLES.filter((t) => tables.has(t));
+  const missingTables = EXPECTED_EXTENDED_TABLES.filter((t) => !tables.has(t));
+  const presentIndexes = EXPECTED_EXTENDED_INDEXES.filter((idx) => indexes.has(idx));
+  const missingIndexes = EXPECTED_EXTENDED_INDEXES.filter((idx) => !indexes.has(idx));
+  const presentMigrations = EXPECTED_EXTENDED_MIGRATIONS.filter((m) => migrations.has(m));
+  const missingMigrations = EXPECTED_EXTENDED_MIGRATIONS.filter((m) => !migrations.has(m));
+  return {
+    passed:
+      missingTables.length === 0 &&
+      missingIndexes.length === 0 &&
+      missingMigrations.length === 0,
+    presentTables,
+    missingTables,
+    presentIndexes,
+    missingIndexes,
+    presentMigrations,
+    missingMigrations,
   };
 }
 
@@ -272,6 +382,7 @@ export function runRemoteSqliteMasterVerification(options = {}) {
     );
   }
   const remote = options.remote ?? true;
+  const includeExtended = Boolean(options.includeExtended);
   const execWrangler = options.execWrangler ?? defaultExecWrangler;
   const targetFlag = remote ? "--remote" : "--local";
 
@@ -324,7 +435,16 @@ export function runRemoteSqliteMasterVerification(options = {}) {
     migrationRows = parseWranglerD1JsonRows(migrationsRes.stdout);
   }
 
-  return verifySqliteMasterRows(schemaRows, migrationRows);
+  const core = verifySqliteMasterRows(schemaRows, migrationRows);
+  if (!includeExtended) {
+    return core;
+  }
+  const extended = verifyExtendedSchemaRows(schemaRows, migrationRows);
+  return {
+    ...core,
+    passed: core.passed && extended.passed,
+    extended,
+  };
 }
 
 /**
@@ -337,6 +457,7 @@ function parseArgs(argv) {
     config: "wrangler.toml",
     remote: true,
     json: false,
+    includeExtended: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -347,6 +468,7 @@ function parseArgs(argv) {
     } else if (token === "--local") opts.remote = false;
     else if (token === "--remote") opts.remote = true;
     else if (token === "--json") opts.json = true;
+    else if (token === "--include-extended") opts.includeExtended = true;
   }
   if (!explicitDb && /(?:^|[\\/])wrangler\.test\.toml$/i.test(opts.config)) {
     opts.databaseName = "aci-test-db";
@@ -362,22 +484,37 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(JSON.stringify(report, null, 2));
     } else {
       console.log(
-        `D1 schema & migration verification (${opts.databaseName}, remote=${opts.remote}, config=${opts.config})`
+        `D1 schema & migration verification (${opts.databaseName}, remote=${opts.remote}, config=${opts.config}, extended=${opts.includeExtended})`
       );
       for (const item of report.objectResults) {
         console.log(`[${item.status}] ${item.category}: ${item.name}`);
       }
       console.log(
-        `Summary: tables=${report.presentTables.length}/${EXPECTED_ACI_TABLES.length}, indexes=${report.presentIndexes.length}/${EXPECTED_ACI_INDEXES.length}, migrations=${report.presentMigrations.length}/${EXPECTED_MIGRATIONS.length}`
+        `Core summary: tables=${report.presentTables.length}/${EXPECTED_ACI_TABLES.length}, indexes=${report.presentIndexes.length}/${EXPECTED_ACI_INDEXES.length}, migrations=${report.presentMigrations.length}/${EXPECTED_MIGRATIONS.length}`
       );
       if (report.missingTables.length > 0) {
-        console.error(`Missing tables: ${report.missingTables.join(", ")}`);
+        console.error(`Missing core tables: ${report.missingTables.join(", ")}`);
       }
       if (report.missingIndexes.length > 0) {
-        console.error(`Missing indexes: ${report.missingIndexes.join(", ")}`);
+        console.error(`Missing core indexes: ${report.missingIndexes.join(", ")}`);
       }
       if (report.missingMigrations.length > 0) {
-        console.error(`Missing migrations: ${report.missingMigrations.join(", ")}`);
+        console.error(`Missing core migrations: ${report.missingMigrations.join(", ")}`);
+      }
+      if ("extended" in report && report.extended) {
+        const ext = report.extended;
+        console.log(
+          `Extended summary (0004–0009): tables=${ext.presentTables.length}/${EXPECTED_EXTENDED_TABLES.length}, indexes=${ext.presentIndexes.length}/${EXPECTED_EXTENDED_INDEXES.length}, migrations=${ext.presentMigrations.length}/${EXPECTED_EXTENDED_MIGRATIONS.length}`
+        );
+        if (ext.missingTables.length > 0) {
+          console.error(`Missing extended tables: ${ext.missingTables.join(", ")}`);
+        }
+        if (ext.missingIndexes.length > 0) {
+          console.error(`Missing extended indexes: ${ext.missingIndexes.join(", ")}`);
+        }
+        if (ext.missingMigrations.length > 0) {
+          console.error(`Missing extended migrations: ${ext.missingMigrations.join(", ")}`);
+        }
       }
     }
     if (!report.passed) {

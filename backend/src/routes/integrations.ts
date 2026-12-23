@@ -1,0 +1,158 @@
+import { listProviderDescriptors } from "../ai/provider-registry.js";
+import {
+  listIntegrationConnections,
+  upsertIntegrationApproval,
+  type IntegrationAuthMode,
+  type IntegrationCategory,
+} from "../db/integrations.js";
+import { inspectGitHubConfig, inspectSecretStatus } from "../env.js";
+import { jsonError, jsonOk } from "../http/response.js";
+import type { RouteContext } from "../http/router.js";
+import { readJsonBody } from "../http/validation.js";
+import { requireOwnerSession } from "../security/auth.js";
+import { isR2BucketBound } from "../storage/r2.js";
+
+interface CatalogEntry {
+  provider_key: string;
+  display_name: string;
+  category: IntegrationCategory;
+  auth_mode: IntegrationAuthMode;
+  zero_cost_tier: boolean;
+  runtime_configured: boolean;
+  description: string;
+}
+
+function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
+  const secrets = inspectSecretStatus(ctx.env);
+  const github = inspectGitHubConfig(ctx.env);
+  const providers = listProviderDescriptors(ctx.env);
+  const gemini = providers.find((p) => p.id === "gemini");
+  const r2Bound =
+    isR2BucketBound(ctx.env, "ORIGINAL_FILES") ||
+    isR2BucketBound(ctx.env, "DERIVED_FILES") ||
+    isR2BucketBound(ctx.env, "CREATIONS_BUCKET");
+
+  return [
+    {
+      provider_key: "gemini",
+      display_name: "Google Gemini API",
+      category: "ai_provider",
+      auth_mode: "api_key_secret",
+      zero_cost_tier: true,
+      runtime_configured: Boolean(gemini?.configured),
+      description: `Default model: ${gemini?.default_model ?? "unset"}. Accessed server-side via GEMINI_API_KEY secret.`,
+    },
+    {
+      provider_key: "openai_compatible",
+      display_name: "OpenAI-Compatible Provider Slot",
+      category: "ai_provider",
+      auth_mode: "api_key_secret",
+      zero_cost_tier: true,
+      runtime_configured: false,
+      description: "Provider-independent InferenceProvider slot ready for future free-tier or local adapters.",
+    },
+    {
+      provider_key: "google_drive",
+      display_name: "Google Drive (5-Slot Connector)",
+      category: "storage",
+      auth_mode: "oauth",
+      zero_cost_tier: true,
+      runtime_configured: secrets.googleOAuthConfigured,
+      description: "Supports up to 5 separate Google Drive OAuth account slots with token encryption.",
+    },
+    {
+      provider_key: "cloudflare_r2",
+      display_name: "Cloudflare R2 Object Storage (Optional)",
+      category: "storage",
+      auth_mode: "none",
+      zero_cost_tier: true,
+      runtime_configured: r2Bound,
+      description: "Optional artifact/file storage; D1 metadata & Google Drive operate normally without R2.",
+    },
+    {
+      provider_key: "github",
+      display_name: "GitHub Repository & Isolated PRs",
+      category: "code_repo",
+      auth_mode: "api_key_secret",
+      zero_cost_tier: true,
+      runtime_configured: github.configured,
+      description: github.configured
+        ? `Configured for ${github.repo} (base: ${github.baseBranch}). Owner approval required for PR submission.`
+        : "Not configured: requires GITHUB_TOKEN secret and GITHUB_REPO variable.",
+    },
+    {
+      provider_key: "income_tracker",
+      display_name: "Namibia Zero-Cost Income Opportunity Tracker",
+      category: "freelance",
+      auth_mode: "none",
+      zero_cost_tier: true,
+      runtime_configured: true,
+      description: "Local D1 tracker with deterministic scam/fee/eligibility checks. Never auto-applies or spends funds.",
+    },
+  ];
+}
+
+export async function handleListIntegrations(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const catalog = buildIntegrationCatalog(ctx);
+  const saved = await listIntegrationConnections(ctx.env.DB, auth.owner.ownerId);
+  const savedByKey = new Map(saved.map((s) => [s.provider_key, s]));
+
+  const integrations = catalog.map((entry) => {
+    const row = savedByKey.get(entry.provider_key);
+    return {
+      ...entry,
+      owner_approved: row?.owner_approved ?? false,
+      status: entry.runtime_configured
+        ? row?.status === "disabled"
+          ? "disabled"
+          : "configured"
+        : row?.status ?? "available",
+      notes: row?.notes ?? null,
+      updated_at: row?.updated_at ?? null,
+    };
+  });
+
+  return jsonOk({ integrations });
+}
+
+export async function handleSetIntegrationApproval(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const providerKey = ctx.params.providerKey?.trim().toLowerCase() ?? "";
+  const entry = buildIntegrationCatalog(ctx).find((c) => c.provider_key === providerKey);
+  if (!entry) {
+    return jsonError(404, "INTEGRATION_NOT_FOUND", `Unknown integration provider "${providerKey}".`);
+  }
+
+  const parsed = await readJsonBody<{ approved?: boolean; disabled?: boolean; notes?: string | null }>(
+    ctx.request
+  );
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const approved = Boolean(parsed.data.approved);
+  const status = parsed.data.disabled
+    ? "disabled"
+    : entry.runtime_configured
+      ? "configured"
+      : approved
+        ? "available"
+        : "awaiting_approval";
+
+  const record = await upsertIntegrationApproval(ctx.env.DB, {
+    ownerId: auth.owner.ownerId,
+    providerKey: entry.provider_key,
+    displayName: entry.display_name,
+    category: entry.category,
+    authMode: entry.auth_mode,
+    zeroCostTier: entry.zero_cost_tier,
+    ownerApproved: approved,
+    status,
+    notes: parsed.data.notes ?? null,
+  });
+
+  return jsonOk({ integration: { ...entry, ...record } });
+}
