@@ -10,8 +10,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  attestations: write
 
 concurrency:
   group: aci-android-release-verification
@@ -106,6 +104,7 @@ jobs:
             echo "Developer display name: $ACI_DEVELOPER_DISPLAY_NAME"
             echo "Application ID: $PACKAGE_ID"
             echo "Signing certificate SHA-256: $CERT_SHA256"
+            echo "APK SHA-256: $(sha256sum "$APK" | awk '{print $1}')"
             echo "Git commit: $GITHUB_SHA"
             echo "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "Signature verification: PASS"
@@ -124,10 +123,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attest release APK build provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: app/build/outputs/apk/release/app-release.apk
 
       - name: Remove temporary signing material
         if: always()
