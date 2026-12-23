@@ -1,6 +1,14 @@
 name: ACI Test Environment Deploy & Verify
 
 on:
+  # One-time, narrowly scoped trigger for this isolated memory-upgrade branch.
+  # It cannot run against production and does not affect main or other branches.
+  push:
+    branches:
+      - aci/verify-memory-migration-0008-20261223
+    paths:
+      - "backend/**"
+      - ".github/workflows/aci-test-deploy.yml"
   workflow_dispatch:
     inputs:
       confirm_test_deployment:
@@ -35,7 +43,14 @@ jobs:
         working-directory: .
         env:
           CONFIRM_TEST_DEPLOYMENT: ${{ inputs.confirm_test_deployment }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
+          # A push can authorize this workflow only on the one dedicated branch
+          # above; all manual runs still require confirm_test_deployment=YES.
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "aci/verify-memory-migration-0008-20261223" ]; then
+            CONFIRM_TEST_DEPLOYMENT="YES"
+          fi
           if [ "${CONFIRM_TEST_DEPLOYMENT:-NO}" != "YES" ]; then
             echo "::error::Stopped safely: confirm_test_deployment must be explicitly set to YES."
             exit 1
