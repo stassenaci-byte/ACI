@@ -1,4 +1,4 @@
-name: ACI Android Preview Build
+name: ACI Android Build and Installable APK
 
 on:
   push:
@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   android-preview:
-    name: Android Unit Tests and Preview APK
+    name: Android Unit Tests and ACI APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -93,10 +93,10 @@ jobs:
           test -s app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload ACI Android Preview APK
+      - name: Upload ACI Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: ACI-Android-Preview-APK
+          name: ACI-Android-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
