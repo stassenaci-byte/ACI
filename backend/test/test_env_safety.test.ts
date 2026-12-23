@@ -428,7 +428,7 @@ test("runRemoteSqliteMasterVerification rejects cross-environment config and dat
   );
 });
 
-test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated to aci-test, and free of production references", () => {
+test(".github/workflows/aci-test-deploy.yml is manually gated and permits only the dedicated isolated-test branch trigger", () => {
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-test-deploy.yml");
   const workflow = readFileSync(workflowPath, "utf8");
 
