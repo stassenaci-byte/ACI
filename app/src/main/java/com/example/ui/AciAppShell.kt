@@ -163,6 +163,12 @@ fun AciAppShell(viewModel: AciViewModel) {
     val storageManagerState by viewModel.storageManagerState.collectAsStateWithLifecycle()
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val selfImprovementState by viewModel.selfImprovementState.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val conversationSearchQuery by viewModel.conversationSearchQuery.collectAsStateWithLifecycle()
+    val isLoadingConversations by viewModel.isLoadingConversations.collectAsStateWithLifecycle()
+    val persistentMemoryState by viewModel.persistentMemoryState.collectAsStateWithLifecycle()
+    val isRestoredFromCache by viewModel.isRestoredFromCache.collectAsStateWithLifecycle()
+    val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
     val uiNotice by viewModel.uiNotice.collectAsStateWithLifecycle()
 
@@ -370,7 +376,18 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onConfigureSaveReplyToDrive = viewModel::configureSaveReplyToDrive,
                                 onNavigateToStorage = { navigateTopLevel(AciRoutes.ROUTE_STORAGE) },
                                 saveReplyAsCreationTitle = saveReplyAsCreationTitle,
-                                onConfigureSaveReplyAsCreation = viewModel::configureSaveReplyAsCreation
+                                onConfigureSaveReplyAsCreation = viewModel::configureSaveReplyAsCreation,
+                                conversations = conversations,
+                                activeConversationId = activeConversationId,
+                                conversationSearchQuery = conversationSearchQuery,
+                                isLoadingConversations = isLoadingConversations,
+                                isRestoredFromCache = isRestoredFromCache,
+                                onOpenConversation = viewModel::openConversation,
+                                onRefreshConversations = viewModel::refreshConversations,
+                                onConversationSearchChange = viewModel::updateConversationSearchQuery,
+                                onRenameConversation = viewModel::renameConversation,
+                                onDeleteConversation = viewModel::deleteConversation,
+                                onRetryTurn = viewModel::retryTurn
                             )
                         }
 
@@ -407,16 +424,26 @@ fun AciAppShell(viewModel: AciViewModel) {
                             KnowledgeScreen(
                                 connectionState = connectionState,
                                 memoryState = memoryState,
+                                persistentMemoryState = persistentMemoryState,
                                 stagedFileCount = stagedFiles.size,
                                 sessionTurnCount = turns.size,
-                                onRefreshMemory = viewModel::refreshMemorySummary,
+                                onRefreshMemory = {
+                                    viewModel.refreshMemorySummary()
+                                    viewModel.refreshMemoryItems()
+                                },
                                 onNavigateToSettings = { openSettings() },
                                 onNavigateToImprovements = {
                                     navController.navigate(AciRoutes.ROUTE_IMPROVEMENTS) {
                                         launchSingleTop = true
                                     }
                                     viewModel.refreshSelfImprovements()
-                                }
+                                },
+                                onSelectMemoryFilter = viewModel::selectMemoryTypeFilter,
+                                onMemorySearchChange = viewModel::updateMemorySearchQuery,
+                                onRefreshMemoryItems = viewModel::refreshMemoryItems,
+                                onCreateMemoryItem = viewModel::createMemoryItem,
+                                onUpdateMemoryVerification = viewModel::updateMemoryVerification,
+                                onArchiveMemoryItem = viewModel::archiveMemoryItem
                             )
                         }
 

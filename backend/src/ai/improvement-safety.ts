@@ -70,7 +70,7 @@ const PROTECTED_PATH_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }
   { pattern: /^backend\/src\/routes\/auth\.ts$/i, reason: "Owner authentication routes are protected." },
   { pattern: /^backend\/src\/routes\/improvements\.ts$/i, reason: "Owner approval enforcement routes are protected." },
   { pattern: /^backend\/src\/integrations\/github\.ts$/i, reason: "GitHub permissions and isolated-branch guard module is protected." },
-  { pattern: /^backend\/migrations\/000[1-7]_[a-z0-9_]+\.sql$/i, reason: "Applied historical D1 migrations cannot be modified or deleted; create a new additive migration instead." },
+  { pattern: /^backend\/migrations\/000[1-8]_[a-z0-9_]+\.sql$/i, reason: "Applied historical D1 migrations cannot be modified or deleted; create a new additive migration instead." },
 ];
 
 const DISALLOWED_BINARY_EXTENSIONS = /\.(?:apk|aab|so|dex|jar|class|exe|dll|dylib|bin|wasm|zip|tar|gz|7z|png|jpe?g|webp|gif|pdf)$/i;

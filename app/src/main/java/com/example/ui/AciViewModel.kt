@@ -12,6 +12,7 @@ import com.example.core.model.BackendConnectionState
 import com.example.core.model.BackgroundTask
 import com.example.core.model.ChatSourceCitation
 import com.example.core.model.ChatUsageMetrics
+import com.example.core.model.ConversationSummary
 import com.example.core.model.ConversationTurn
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
@@ -19,9 +20,13 @@ import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
 import com.example.core.model.DriveFileItem
+import com.example.core.model.MemoryVerificationState
 import com.example.core.model.OwnerAuthState
+import com.example.core.model.PersistentMemoryItem
+import com.example.core.model.PersistentMemoryType
 import com.example.core.model.RemoteFileItem
 import com.example.core.model.StagedFile
+import com.example.core.model.TurnEvalSummary
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
 import com.example.core.network.BackendApiException
@@ -55,6 +60,13 @@ data class MemoryTelemetryState(
     val episodicCount: Int? = null,
     val semanticCount: Int? = null,
     val proceduralCount: Int? = null,
+    val personalMemoryCount: Int? = null,
+    val projectKnowledgeCount: Int? = null,
+    val learnedProcedureCount: Int? = null,
+    val verifiedImprovementCount: Int? = null,
+    val conversationCount: Int? = null,
+    val evaluationsCount: Int? = null,
+    val weakEvaluationsCount: Int? = null,
     val errorMessage: String? = null
 )
 
@@ -63,6 +75,7 @@ class AciViewModel(
 ) : ViewModel() {
 
     private val settingsRepo = container.settingsRepository
+    private val localChatRepo = container.localChatRepository
     private val gateway = container.backendGateway
     private val sessionStore = container.ownerSessionStore
     private val taskTracker = container.taskTracker
@@ -169,6 +182,14 @@ class AciViewModel(
         }
     )
 
+    private val memoryConversationController = MemoryAndConversationController(
+        container = container,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg }
+    )
+
     val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
     val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
     val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
@@ -180,6 +201,11 @@ class AciViewModel(
     val storageManagerState: StateFlow<AutonomousStorageUiState> = storageController.storageManagerState
     val saveReplyAsCreationTitle: StateFlow<String?> = storageController.saveReplyAsCreationTitle
     val selfImprovementState: StateFlow<SelfImprovementUiState> = selfImprovementController.state
+    val conversations: StateFlow<List<ConversationSummary>> = memoryConversationController.conversations
+    val conversationSearchQuery: StateFlow<String> = memoryConversationController.conversationSearchQuery
+    val isLoadingConversations: StateFlow<Boolean> = memoryConversationController.isLoadingConversations
+    val persistentMemoryState: StateFlow<PersistentMemoryUiState> = memoryConversationController.memoryUiState
+    val isRestoredFromCache: StateFlow<Boolean> = memoryConversationController.isRestoredFromCache
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
@@ -217,6 +243,8 @@ class AciViewModel(
             }
 
             val initial = settingsRepo.settingsFlow.first()
+            restoreLastConversationLocally(initial.lastActiveConversationId)
+
             if (initial.workerBaseUrl.isNotBlank()) {
                 if (initial.autoProbeOnLaunch) {
                     probeBackendHealth(overrideUrl = initial.workerBaseUrl)
@@ -232,6 +260,34 @@ class AciViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private suspend fun restoreLastConversationLocally(savedConversationId: String) {
+        val targetId = savedConversationId.trim().takeIf { it.isNotEmpty() }
+            ?: localChatRepo?.getMostRecentConversationId()
+            ?: return
+        if (_activeConversationId.value != null || _conversationTurns.value.isNotEmpty()) return
+        _activeConversationId.value = targetId
+        val cachedTurns = localChatRepo?.getTurnsForConversation(targetId).orEmpty()
+        if (cachedTurns.isNotEmpty()) {
+            _conversationTurns.value = cachedTurns
+            memoryConversationController.markRestoredFromCache(true)
+        }
+    }
+
+    private suspend fun syncConversationsAndActiveAfterAuth() {
+        memoryConversationController.refreshConversations()
+        val activeId = _activeConversationId.value
+            ?: settingsRepo.settingsFlow.first().lastActiveConversationId.takeIf { it.isNotBlank() }
+        if (!activeId.isNullOrBlank() && !activeId.startsWith("local-")) {
+            memoryConversationController.loadRemoteTurnsAndReconcile(activeId)
+                .onSuccess { merged ->
+                    if (_activeConversationId.value == activeId || _activeConversationId.value == null) {
+                        _activeConversationId.value = activeId
+                        _conversationTurns.value = merged
+                    }
+                }
         }
     }
 
@@ -317,6 +373,7 @@ class AciViewModel(
                         lastVerifiedAtMillis = System.currentTimeMillis()
                     )
                     connector.refreshMetadataSilently()
+                    syncConversationsAndActiveAfterAuth()
                     _uiNotice.value = "Owner account initialized and signed in."
                 }.onFailure { err ->
                     val apiErr = err as? BackendApiException
@@ -398,6 +455,7 @@ class AciViewModel(
                         lastVerifiedAtMillis = System.currentTimeMillis()
                     )
                     connector.refreshMetadataSilently()
+                    syncConversationsAndActiveAfterAuth()
                     _uiNotice.value = "Signed in as ${record.owner.displayName}."
                 }.onFailure { err ->
                     val apiErr = err as? BackendApiException
@@ -508,6 +566,7 @@ class AciViewModel(
                 lastVerifiedAtMillis = System.currentTimeMillis()
             )
             connector.refreshMetadataSilently()
+            syncConversationsAndActiveAfterAuth()
             if (!silentIfOffline) {
                 _uiNotice.value = "Owner session verified."
             }
@@ -550,7 +609,10 @@ class AciViewModel(
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
                 selfImprovementController.resetOnUrlClearedOrSignOut()
+                memoryConversationController.resetOnSignOut()
                 _activeConversationId.value = null
+                _conversationTurns.value = emptyList()
+                settingsRepo.updateLastActiveConversationId(null)
             }
             result.onSuccess {
                 taskTracker.completeTask(taskId, "Session revoked and cleared")
@@ -619,6 +681,34 @@ class AciViewModel(
             .filter { it.id in _attachedFileIds.value }
             .map { it.displayName }
 
+        _promptDraft.value = ""
+        _attachedFileIds.value = emptySet()
+
+        dispatchChatTurn(
+            promptText = text,
+            attachedNames = attachedNames,
+            existingUserTurnId = null,
+            clientMessageId = UUID.randomUUID().toString()
+        )
+    }
+
+    fun retryTurn(turn: ConversationTurn) {
+        if (turn.role != TurnRole.User || _isSendingTurn.value) return
+        val stableClientMsgId = turn.clientMessageId ?: turn.id
+        dispatchChatTurn(
+            promptText = turn.content,
+            attachedNames = turn.attachedFileNames.filterNot { it.startsWith("DRV-0") },
+            existingUserTurnId = turn.id,
+            clientMessageId = stableClientMsgId
+        )
+    }
+
+    private fun dispatchChatTurn(
+        promptText: String,
+        attachedNames: List<String>,
+        existingUserTurnId: String?,
+        clientMessageId: String
+    ) {
         val driveAttachments = attachedDriveFiles.value
         val combinedAttachedLabels = attachedNames + driveAttachments.map {
             "DRV-0${it.slotIndex}: ${it.file.name}"
@@ -629,29 +719,34 @@ class AciViewModel(
         val targetCreationTitle = saveReplyAsCreationTitle.value
 
         _isSendingTurn.value = true
-        _promptDraft.value = ""
-        _attachedFileIds.value = emptySet()
 
         viewModelScope.launch {
             try {
+                val localConversationId = _activeConversationId.value ?: "local-${UUID.randomUUID()}".also {
+                    _activeConversationId.value = it
+                }
                 val currentSettings = effectiveSettings()
                 if (currentSettings.workerBaseUrl.isBlank()) {
                     val userTurn = ConversationTurn(
-                        id = UUID.randomUUID().toString(),
+                        id = existingUserTurnId ?: UUID.randomUUID().toString(),
                         role = TurnRole.User,
-                        content = text,
+                        content = promptText,
                         attachedFileNames = combinedAttachedLabels,
                         timestampMillis = System.currentTimeMillis(),
-                        status = TurnStatus.BlockedNotConfigured
+                        status = TurnStatus.BlockedNotConfigured,
+                        conversationId = localConversationId,
+                        clientMessageId = clientMessageId
                     )
                     val noticeTurn = ConversationTurn(
                         id = UUID.randomUUID().toString(),
                         role = TurnRole.SystemNotice,
                         content = "Cognitive backend is not configured. Connect your Cloudflare Worker URL in Settings before sending turns — ACI will not simulate AI responses locally.",
                         timestampMillis = System.currentTimeMillis(),
-                        status = TurnStatus.BlockedNotConfigured
+                        status = TurnStatus.BlockedNotConfigured,
+                        conversationId = localConversationId
                     )
                     _conversationTurns.update { it + userTurn + noticeTurn }
+                    localChatRepo?.saveLocalTurn(localConversationId, userTurn)
                     return@launch
                 }
 
@@ -661,35 +756,48 @@ class AciViewModel(
                         _ownerAuthState.value = OwnerAuthState.SignedOut
                     }
                     val userTurn = ConversationTurn(
-                        id = UUID.randomUUID().toString(),
+                        id = existingUserTurnId ?: UUID.randomUUID().toString(),
                         role = TurnRole.User,
-                        content = text,
+                        content = promptText,
                         attachedFileNames = combinedAttachedLabels,
                         timestampMillis = System.currentTimeMillis(),
-                        status = TurnStatus.BlockedNotConfigured
+                        status = TurnStatus.BlockedNotConfigured,
+                        conversationId = localConversationId,
+                        clientMessageId = clientMessageId
                     )
                     val noticeTurn = ConversationTurn(
                         id = UUID.randomUUID().toString(),
                         role = TurnRole.SystemNotice,
                         content = "Owner sign-in required. Open Settings and sign in before sending cognitive turns.",
                         timestampMillis = System.currentTimeMillis(),
-                        status = TurnStatus.BlockedNotConfigured
+                        status = TurnStatus.BlockedNotConfigured,
+                        conversationId = localConversationId
                     )
                     _conversationTurns.update { it + userTurn + noticeTurn }
+                    localChatRepo?.saveLocalTurn(localConversationId, userTurn)
                     _uiNotice.value = "Sign in from Settings before sending turns."
                     return@launch
                 }
 
-                val userTurnId = UUID.randomUUID().toString()
+                val userTurnId = existingUserTurnId ?: UUID.randomUUID().toString()
                 val userTurn = ConversationTurn(
                     id = userTurnId,
                     role = TurnRole.User,
-                    content = text,
+                    content = promptText,
                     attachedFileNames = combinedAttachedLabels,
                     timestampMillis = System.currentTimeMillis(),
-                    status = TurnStatus.Sending
+                    status = TurnStatus.Sending,
+                    conversationId = localConversationId,
+                    clientMessageId = clientMessageId
                 )
-                _conversationTurns.update { it + userTurn }
+                if (existingUserTurnId != null) {
+                    _conversationTurns.update { turns ->
+                        turns.map { if (it.id == existingUserTurnId) userTurn else it }
+                    }
+                } else {
+                    _conversationTurns.update { it + userTurn }
+                }
+                localChatRepo?.saveLocalTurn(localConversationId, userTurn)
 
                 val driveCtx = driveAttachments.firstOrNull()?.let { first ->
                     val slot = first.slotIndex
@@ -717,13 +825,16 @@ class AciViewModel(
                         "POST /v1/chat/turns"
                     }
                 )
+                val serverConversationId = localConversationId.takeUnless { it.startsWith("local-") }
                 val result = gateway.sendGroundedChatTurn(
                     rawUrl = currentSettings.workerBaseUrl,
                     timeoutSeconds = currentSettings.timeoutSeconds.coerceAtLeast(30),
                     request = ChatTurnRequest(
-                        prompt = text,
+                        prompt = promptText,
                         attachedFileNames = attachedNames,
-                        conversationId = _activeConversationId.value,
+                        conversationId = serverConversationId,
+                        clientMessageId = clientMessageId,
+                        autoRetrieveMemory = true,
                         model = selectedModel,
                         driveContext = driveCtx,
                         saveAsCreation = saveAsCreationDto,
@@ -731,13 +842,68 @@ class AciViewModel(
                     )
                 )
                 result.onSuccess { response ->
+                    val dedupNote = if (response.deduplicated) " · deduplicated" else ""
                     taskTracker.completeTask(
                         taskId,
-                        "Gemini (${response.model ?: selectedModel}) · ${response.usage?.totalTokens ?: 0} tokens"
+                        "Gemini (${response.model ?: selectedModel}) · ${response.usage?.totalTokens ?: 0} tokens$dedupNote"
                     )
-                    if (!response.conversationId.isNullOrBlank()) {
-                        _activeConversationId.value = response.conversationId
+                    val resolvedConvId = response.conversationId?.takeIf { it.isNotBlank() } ?: localConversationId
+                    if (resolvedConvId != localConversationId) {
+                        localChatRepo?.promoteConversationId(localConversationId, resolvedConvId)
                     }
+                    _activeConversationId.value = resolvedConvId
+                    settingsRepo.updateLastActiveConversationId(resolvedConvId)
+                    memoryConversationController.markRestoredFromCache(false)
+
+                    val deliveredUserTurn = userTurn.copy(
+                        status = TurnStatus.Delivered,
+                        errorDetail = null,
+                        conversationId = resolvedConvId
+                    )
+                    val assistantTurn = ConversationTurn(
+                        id = response.turnId,
+                        role = TurnRole.Assistant,
+                        content = response.reply,
+                        timestampMillis = System.currentTimeMillis(),
+                        status = TurnStatus.Delivered,
+                        conversationId = resolvedConvId,
+                        model = response.model ?: selectedModel,
+                        usage = response.usage?.let {
+                            ChatUsageMetrics(
+                                promptTokens = it.promptTokens,
+                                candidatesTokens = it.candidatesTokens,
+                                totalTokens = it.totalTokens
+                            )
+                        },
+                        latencyMs = response.latencyMs,
+                        sources = response.sources.map { s ->
+                            ChatSourceCitation(
+                                sourceType = s.sourceType,
+                                driveSlotIndex = s.driveSlotIndex,
+                                driveFileId = s.driveFileId,
+                                fileName = s.fileName,
+                                mimeType = s.mimeType,
+                                groundingMode = s.groundingMode,
+                                excerptPreview = s.excerptPreview
+                            )
+                        },
+                        warnings = response.warnings,
+                        savedToDriveFileName = response.savedDriveFile?.name,
+                        evaluation = response.selfEvaluation?.let { ev ->
+                            TurnEvalSummary(
+                                overallScore = ev.overallScore,
+                                verdict = ev.verdict,
+                                flags = ev.flags,
+                                issues = ev.issues,
+                                linkedProposalId = ev.linkedProposalId
+                            )
+                        },
+                        retrievedMemoryCount = response.retrievedMemoryCount
+                    )
+
+                    localChatRepo?.saveLocalTurn(resolvedConvId, deliveredUserTurn)
+                    localChatRepo?.saveLocalTurn(resolvedConvId, assistantTurn)
+
                     connector.clearAttachedDriveFiles()
                     if (targetSaveSlot != null) {
                         connector.configureSaveReplyToDrive(null)
@@ -746,55 +912,27 @@ class AciViewModel(
                         storageController.configureSaveReplyAsCreation(null)
                     }
                     _conversationTurns.update { turns ->
-                        turns.map {
-                            if (it.id == userTurnId) it.copy(status = TurnStatus.Delivered) else it
-                        } + ConversationTurn(
-                            id = response.turnId,
-                            role = TurnRole.Assistant,
-                            content = response.reply,
-                            timestampMillis = System.currentTimeMillis(),
-                            status = TurnStatus.Delivered,
-                            conversationId = response.conversationId,
-                            model = response.model ?: selectedModel,
-                            usage = response.usage?.let {
-                                ChatUsageMetrics(
-                                    promptTokens = it.promptTokens,
-                                    candidatesTokens = it.candidatesTokens,
-                                    totalTokens = it.totalTokens
-                                )
-                            },
-                            latencyMs = response.latencyMs,
-                            sources = response.sources.map { s ->
-                                ChatSourceCitation(
-                                    sourceType = s.sourceType,
-                                    driveSlotIndex = s.driveSlotIndex,
-                                    driveFileId = s.driveFileId,
-                                    fileName = s.fileName,
-                                    mimeType = s.mimeType,
-                                    groundingMode = s.groundingMode,
-                                    excerptPreview = s.excerptPreview
-                                )
-                            },
-                            warnings = response.warnings,
-                            savedToDriveFileName = response.savedDriveFile?.name
-                        )
+                        val updated = turns.map {
+                            if (it.id == userTurnId) deliveredUserTurn else it
+                        }
+                        if (updated.any { it.id == assistantTurn.id }) updated else updated + assistantTurn
                     }
+                    memoryConversationController.refreshConversations()
                 }.onFailure { err ->
                     val message = err.localizedMessage ?: "Backend request failed"
                     taskTracker.failTask(taskId, message)
+                    val failedUserTurn = userTurn.copy(status = TurnStatus.Failed, errorDetail = message)
+                    localChatRepo?.saveLocalTurn(localConversationId, failedUserTurn)
                     _conversationTurns.update { turns ->
                         turns.map {
-                            if (it.id == userTurnId) {
-                                it.copy(status = TurnStatus.Failed, errorDetail = message)
-                            } else {
-                                it
-                            }
+                            if (it.id == userTurnId) failedUserTurn else it
                         } + ConversationTurn(
                             id = UUID.randomUUID().toString(),
                             role = TurnRole.SystemNotice,
-                            content = "Turn failed: $message",
+                            content = "Turn failed: $message — tap Retry on your message to safely resend without duplicates.",
                             timestampMillis = System.currentTimeMillis(),
-                            status = TurnStatus.Failed
+                            status = TurnStatus.Failed,
+                            conversationId = localConversationId
                         )
                     }
                 }
@@ -807,7 +945,68 @@ class AciViewModel(
     fun clearConversation() {
         _conversationTurns.value = emptyList()
         _activeConversationId.value = null
+        memoryConversationController.markRestoredFromCache(false)
+        viewModelScope.launch {
+            settingsRepo.updateLastActiveConversationId(null)
+        }
     }
+
+    fun openConversation(conversationId: String) {
+        viewModelScope.launch {
+            _activeConversationId.value = conversationId
+            settingsRepo.updateLastActiveConversationId(conversationId)
+            val cached = localChatRepo?.getTurnsForConversation(conversationId).orEmpty()
+            _conversationTurns.value = cached
+            memoryConversationController.markRestoredFromCache(cached.isNotEmpty())
+            if (!conversationId.startsWith("local-")) {
+                memoryConversationController.loadRemoteTurnsAndReconcile(conversationId)
+                    .onSuccess { merged ->
+                        if (_activeConversationId.value == conversationId) {
+                            _conversationTurns.value = merged
+                        }
+                    }
+            }
+        }
+    }
+
+    fun refreshConversations(overrideQuery: String? = null) =
+        memoryConversationController.refreshConversations(overrideQuery)
+
+    fun updateConversationSearchQuery(query: String) =
+        memoryConversationController.updateConversationSearchQuery(query)
+
+    fun renameConversation(conversationId: String, newTitle: String) =
+        memoryConversationController.renameConversation(conversationId, newTitle)
+
+    fun deleteConversation(conversationId: String) =
+        memoryConversationController.deleteConversation(conversationId) {
+            if (_activeConversationId.value == conversationId) {
+                clearConversation()
+            }
+        }
+
+    fun selectMemoryTypeFilter(type: PersistentMemoryType?) =
+        memoryConversationController.selectMemoryTypeFilter(type)
+
+    fun updateMemorySearchQuery(query: String) =
+        memoryConversationController.updateMemorySearchQuery(query)
+
+    fun refreshMemoryItems() =
+        memoryConversationController.refreshMemoryItems()
+
+    fun createMemoryItem(
+        memoryType: PersistentMemoryType,
+        title: String,
+        content: String,
+        sourceRef: String? = null,
+        confidence: Int = 80
+    ) = memoryConversationController.createMemoryItem(memoryType, title, content, sourceRef, confidence)
+
+    fun updateMemoryVerification(item: PersistentMemoryItem, status: MemoryVerificationState) =
+        memoryConversationController.updateMemoryVerification(item, status)
+
+    fun archiveMemoryItem(item: PersistentMemoryItem) =
+        memoryConversationController.archiveMemoryItem(item)
 
     fun saveWorkerUrl(rawUrl: String, runProbeAfterSave: Boolean = true) {
         viewModelScope.launch {
@@ -949,7 +1148,14 @@ class AciViewModel(
                     isLoading = false,
                     episodicCount = counts.episodic,
                     semanticCount = counts.semantic,
-                    proceduralCount = counts.procedural
+                    proceduralCount = counts.procedural,
+                    personalMemoryCount = counts.personalMemory,
+                    projectKnowledgeCount = counts.projectKnowledge,
+                    learnedProcedureCount = counts.learnedProcedure,
+                    verifiedImprovementCount = counts.verifiedImprovement,
+                    conversationCount = counts.conversationCount,
+                    evaluationsCount = counts.evaluationsCount,
+                    weakEvaluationsCount = counts.weakEvaluationsCount
                 )
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Unable to query memory index"

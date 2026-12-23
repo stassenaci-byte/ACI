@@ -889,21 +889,6 @@ export async function generateAndValidateCodeChange(
     throw new GitHubIntegrationError(
       403,
       "OWNER_APPROVAL_REQUIRED",
-      `Proposal "${proposal.title}" was rejected by the owner. Refusing to open/update PR.`
-    );
-  }
-  if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
-    throw new GitHubIntegrationError(
-      403,
-      "OWNER_APPROVAL_REQUIRED",
-      `Owner approval is required before opening/updating a PR for "${proposal.title}".`
-    );
-  }
-
-  if (proposal.status === "rejected") {
-    throw new GitHubIntegrationError(
-      403,
-      "OWNER_APPROVAL_REQUIRED",
       `Proposal "${proposal.title}" was rejected by the owner. Refusing code generation.`
     );
   }
@@ -1142,6 +1127,21 @@ export async function submitProposalPullRequest(
 }> {
   const proposal = await getProposalById(env.DB, ownerId, proposalId);
   if (!proposal) throw new Error("Proposal not found.");
+
+  if (proposal.status === "rejected") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Proposal "${proposal.title}" was rejected by the owner. Refusing to open/update PR.`
+    );
+  }
+  if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
+    throw new GitHubIntegrationError(
+      403,
+      "OWNER_APPROVAL_REQUIRED",
+      `Owner approval is required before opening/updating a PR for "${proposal.title}".`
+    );
+  }
 
   let resolvedChanges = params.changes ?? [];
   let branchName = params.branchName;

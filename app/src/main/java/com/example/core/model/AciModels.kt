@@ -93,6 +93,53 @@ data class ChatSourceCitation(
     val excerptPreview: String? = null
 )
 
+data class TurnEvalSummary(
+    val overallScore: Int,
+    val verdict: String,
+    val flags: List<String> = emptyList(),
+    val issues: List<String> = emptyList(),
+    val linkedProposalId: String? = null
+)
+
+data class ConversationSummary(
+    val id: String,
+    val title: String,
+    val defaultModel: String? = null,
+    val turnCount: Int = 0,
+    val lastMessagePreview: String? = null,
+    val archived: Boolean = false,
+    val updatedAtMillis: Long = 0L
+)
+
+enum class PersistentMemoryType(val apiValue: String, val label: String) {
+    PersonalMemory("personal_memory", "Personal"),
+    ProjectKnowledge("project_knowledge", "Projects"),
+    LearnedProcedure("learned_procedure", "Procedures"),
+    VerifiedImprovement("verified_improvement", "Improvements")
+}
+
+enum class MemoryVerificationState(val apiValue: String, val label: String) {
+    Unverified("unverified", "Unverified"),
+    Corroborated("corroborated", "Corroborated"),
+    Verified("verified", "Verified"),
+    Disputed("disputed", "Disputed"),
+    Deprecated("deprecated", "Deprecated")
+}
+
+data class PersistentMemoryItem(
+    val id: String,
+    val memoryType: PersistentMemoryType,
+    val title: String,
+    val content: String,
+    val sourceType: String = "owner_input",
+    val sourceRef: String? = null,
+    val confidence: Int = 70,
+    val verificationStatus: MemoryVerificationState = MemoryVerificationState.Unverified,
+    val tags: List<String> = emptyList(),
+    val updatedAtMillis: Long = 0L,
+    val syncedWithCloud: Boolean = true
+)
+
 data class ConversationTurn(
     val id: String,
     val role: TurnRole,
@@ -102,12 +149,15 @@ data class ConversationTurn(
     val status: TurnStatus = TurnStatus.Delivered,
     val errorDetail: String? = null,
     val conversationId: String? = null,
+    val clientMessageId: String? = null,
     val model: String? = null,
     val usage: ChatUsageMetrics? = null,
     val latencyMs: Long? = null,
     val sources: List<ChatSourceCitation> = emptyList(),
     val warnings: List<String> = emptyList(),
-    val savedToDriveFileName: String? = null
+    val savedToDriveFileName: String? = null,
+    val evaluation: TurnEvalSummary? = null,
+    val retrievedMemoryCount: Int = 0
 )
 
 enum class CreationCategory(val label: String) {
@@ -323,5 +373,6 @@ data class AciSettings(
     val workerBaseUrl: String = "",
     val timeoutSeconds: Int = 15,
     val autoProbeOnLaunch: Boolean = false,
-    val diagnosticLogsEnabled: Boolean = true
+    val diagnosticLogsEnabled: Boolean = true,
+    val lastActiveConversationId: String = ""
 )

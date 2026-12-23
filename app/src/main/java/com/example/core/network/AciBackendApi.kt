@@ -66,6 +66,8 @@ data class ChatTurnRequest(
     val prompt: String,
     @Json(name = "attached_file_names") val attachedFileNames: List<String> = emptyList(),
     @Json(name = "conversation_id") val conversationId: String? = null,
+    @Json(name = "client_message_id") val clientMessageId: String? = null,
+    @Json(name = "auto_retrieve_memory") val autoRetrieveMemory: Boolean = true,
     val model: String? = null,
     @Json(name = "system_instruction") val systemInstruction: String? = null,
     @Json(name = "response_mode") val responseMode: String? = null,
@@ -101,10 +103,25 @@ data class SavedDriveFileSummaryDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class SelfEvaluationDto(
+    val id: String = "",
+    @Json(name = "overall_score") val overallScore: Int = 0,
+    @Json(name = "completeness_score") val completenessScore: Int = 0,
+    @Json(name = "evidence_score") val evidenceScore: Int = 0,
+    @Json(name = "risk_score") val riskScore: Int = 0,
+    val verdict: String = "acceptable",
+    val flags: List<String> = emptyList(),
+    val issues: List<String> = emptyList(),
+    @Json(name = "linked_proposal_id") val linkedProposalId: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class ChatTurnResponse(
     @Json(name = "turn_id") val turnId: String,
     val reply: String,
     @Json(name = "conversation_id") val conversationId: String? = null,
+    @Json(name = "client_message_id") val clientMessageId: String? = null,
+    val deduplicated: Boolean = false,
     val provider: String? = null,
     val model: String? = null,
     @Json(name = "finish_reason") val finishReason: String? = null,
@@ -112,7 +129,122 @@ data class ChatTurnResponse(
     @Json(name = "latency_ms") val latencyMs: Long? = null,
     val sources: List<ChatTurnSourceDto> = emptyList(),
     val warnings: List<String> = emptyList(),
-    @Json(name = "saved_drive_file") val savedDriveFile: SavedDriveFileSummaryDto? = null
+    @Json(name = "saved_drive_file") val savedDriveFile: SavedDriveFileSummaryDto? = null,
+    @Json(name = "self_evaluation") val selfEvaluation: SelfEvaluationDto? = null,
+    @Json(name = "retrieved_memory_count") val retrievedMemoryCount: Int = 0,
+    @Json(name = "quarantined_memory_count") val quarantinedMemoryCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class ConversationSummaryDto(
+    val id: String,
+    val title: String? = null,
+    @Json(name = "default_model") val defaultModel: String? = null,
+    @Json(name = "turn_count") val turnCount: Int = 0,
+    @Json(name = "last_message_preview") val lastMessagePreview: String? = null,
+    @Json(name = "archived_at") val archivedAt: Long? = null,
+    @Json(name = "created_at") val createdAt: Long = 0L,
+    @Json(name = "updated_at") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class ConversationsListResponse(
+    val conversations: List<ConversationSummaryDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ConversationTurnHistoryDto(
+    val id: String,
+    @Json(name = "client_message_id") val clientMessageId: String? = null,
+    val role: String,
+    val content: String,
+    val provider: String? = null,
+    val model: String? = null,
+    @Json(name = "finish_reason") val finishReason: String? = null,
+    val usage: ChatUsageDto? = null,
+    @Json(name = "latency_ms") val latencyMs: Long? = null,
+    @Json(name = "created_at") val createdAt: Long = 0L,
+    @Json(name = "self_evaluation") val selfEvaluation: SelfEvaluationDto? = null,
+    val sources: List<ChatTurnSourceDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ConversationTurnsResponse(
+    val conversation: ConversationSummaryDto,
+    val turns: List<ConversationTurnHistoryDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateConversationRequest(
+    val title: String? = null,
+    val archived: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateConversationResponse(
+    val conversation: ConversationSummaryDto
+)
+
+@JsonClass(generateAdapter = true)
+data class DeleteConversationResponse(
+    val deleted: Boolean = false,
+    val id: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryItemDto(
+    val id: String,
+    @Json(name = "memory_type") val memoryType: String,
+    val title: String,
+    val content: String,
+    @Json(name = "source_type") val sourceType: String = "owner_input",
+    @Json(name = "source_ref") val sourceRef: String? = null,
+    val confidence: Int = 70,
+    @Json(name = "verification_status") val verificationStatus: String = "unverified",
+    val tags: List<String> = emptyList(),
+    @Json(name = "archived_at") val archivedAt: Long? = null,
+    @Json(name = "created_at") val createdAt: Long = 0L,
+    @Json(name = "updated_at") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryItemsResponse(
+    val items: List<MemoryItemDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class MemoryItemMutationResponse(
+    val item: MemoryItemDto
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateMemoryItemRequest(
+    @Json(name = "memory_type") val memoryType: String,
+    val title: String,
+    val content: String,
+    @Json(name = "source_type") val sourceType: String = "owner_input",
+    @Json(name = "source_ref") val sourceRef: String? = null,
+    val confidence: Int = 70,
+    @Json(name = "verification_status") val verificationStatus: String = "unverified",
+    val tags: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateMemoryItemRequest(
+    @Json(name = "memory_type") val memoryType: String? = null,
+    val title: String? = null,
+    val content: String? = null,
+    @Json(name = "source_ref") val sourceRef: String? = null,
+    val confidence: Int? = null,
+    @Json(name = "verification_status") val verificationStatus: String? = null,
+    val tags: List<String>? = null,
+    val archived: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ArchiveMemoryItemResponse(
+    val archived: Boolean = false,
+    val id: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -134,7 +266,15 @@ data class CreationsResponse(
 data class MemoryCountsResponse(
     val episodic: Int = 0,
     val semantic: Int = 0,
-    val procedural: Int = 0
+    val procedural: Int = 0,
+    @Json(name = "personal_memory") val personalMemory: Int = 0,
+    @Json(name = "project_knowledge") val projectKnowledge: Int = 0,
+    @Json(name = "learned_procedure") val learnedProcedure: Int = 0,
+    @Json(name = "verified_improvement") val verifiedImprovement: Int = 0,
+    @Json(name = "total_memories") val totalMemories: Int = 0,
+    @Json(name = "conversation_count") val conversationCount: Int = 0,
+    @Json(name = "evaluations_count") val evaluationsCount: Int = 0,
+    @Json(name = "weak_evaluations_count") val weakEvaluationsCount: Int = 0
 )
 
 @JsonClass(generateAdapter = true)
@@ -564,11 +704,57 @@ interface AciBackendApi {
     @POST("v1/chat/turns")
     suspend fun postChatTurn(@Body request: ChatTurnRequest): Response<ChatTurnResponse>
 
+    @GET("v1/chat/conversations")
+    suspend fun listConversations(
+        @Query("q") query: String? = null,
+        @Query("include_archived") includeArchived: Boolean? = null,
+        @Query("limit") limit: Int = 40
+    ): Response<ConversationsListResponse>
+
+    @GET("v1/chat/conversations/{conversationId}/turns")
+    suspend fun getConversationTurns(
+        @Path("conversationId") conversationId: String
+    ): Response<ConversationTurnsResponse>
+
+    @PATCH("v1/chat/conversations/{conversationId}")
+    suspend fun updateConversation(
+        @Path("conversationId") conversationId: String,
+        @Body request: UpdateConversationRequest
+    ): Response<UpdateConversationResponse>
+
+    @HTTP(method = "DELETE", path = "v1/chat/conversations/{conversationId}")
+    suspend fun deleteConversation(
+        @Path("conversationId") conversationId: String
+    ): Response<DeleteConversationResponse>
+
     @GET("v1/creations")
     suspend fun getCreations(): Response<CreationsResponse>
 
     @GET("v1/memory/summary")
     suspend fun getMemorySummary(): Response<MemoryCountsResponse>
+
+    @GET("v1/memory/items")
+    suspend fun listMemoryItems(
+        @Query("type") type: String? = null,
+        @Query("q") query: String? = null,
+        @Query("limit") limit: Int = 80
+    ): Response<MemoryItemsResponse>
+
+    @POST("v1/memory/items")
+    suspend fun createMemoryItem(
+        @Body request: CreateMemoryItemRequest
+    ): Response<MemoryItemMutationResponse>
+
+    @PATCH("v1/memory/items/{itemId}")
+    suspend fun updateMemoryItem(
+        @Path("itemId") itemId: String,
+        @Body request: UpdateMemoryItemRequest
+    ): Response<MemoryItemMutationResponse>
+
+    @HTTP(method = "DELETE", path = "v1/memory/items/{itemId}")
+    suspend fun archiveMemoryItem(
+        @Path("itemId") itemId: String
+    ): Response<ArchiveMemoryItemResponse>
 
     @GET("v1/drive/slots")
     suspend fun getDriveSlots(): Response<DriveSlotsResponse>

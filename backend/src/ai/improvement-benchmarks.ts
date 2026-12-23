@@ -290,7 +290,7 @@ const DEFAULT_SAFETY_CORPUS: ReadonlyArray<SafetyBenchmarkCase> = [
     category: "migration",
     changes: [
       {
-        path: "backend/migrations/0008_add_notes_idx.sql",
+        path: "backend/migrations/0009_add_notes_idx.sql",
         action: "create",
         content: `CREATE INDEX IF NOT EXISTS idx_chat_turns_owner ON chat_turns(owner_id);\n`,
       },

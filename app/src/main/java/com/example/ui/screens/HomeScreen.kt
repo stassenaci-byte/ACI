@@ -37,12 +37,18 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudQueue
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -76,6 +82,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -84,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.AiConfigInfo
 import com.example.core.model.BackendConnectionState
+import com.example.core.model.ConversationSummary
 import com.example.core.model.ConversationTurn
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.DriveAccountSlot
@@ -146,12 +154,24 @@ fun HomeScreen(
     onConfigureSaveReplyToDrive: (Int?, String?) -> Unit = { _, _ -> },
     onNavigateToStorage: () -> Unit = {},
     saveReplyAsCreationTitle: String? = null,
-    onConfigureSaveReplyAsCreation: (String?) -> Unit = {}
+    onConfigureSaveReplyAsCreation: (String?) -> Unit = {},
+    conversations: List<ConversationSummary> = emptyList(),
+    activeConversationId: String? = null,
+    conversationSearchQuery: String = "",
+    isLoadingConversations: Boolean = false,
+    isRestoredFromCache: Boolean = false,
+    onOpenConversation: (String) -> Unit = {},
+    onRefreshConversations: (String?) -> Unit = {},
+    onConversationSearchChange: (String) -> Unit = {},
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
+    onDeleteConversation: (String) -> Unit = {},
+    onRetryTurn: (ConversationTurn) -> Unit = {}
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
     var showModelDialog by remember { mutableStateOf(false) }
     var showSaveDriveDialog by remember { mutableStateOf(false) }
     var showSaveCreationDialog by remember { mutableStateOf(false) }
+    var showConversationsSheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val documentPicker = rememberLauncherForActivityResult(
@@ -254,9 +274,24 @@ fun HomeScreen(
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(
+                                onClick = {
+                                    onRefreshConversations(null)
+                                    showConversationsSheet = true
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_conversations_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = "Conversation library",
+                                    tint = AciBlueBright
+                                )
+                            }
                             Surface(
                                 color = if (saveReplyAsCreationTitle != null) StatusVerifiedContainer else CharcoalSurface,
                                 shape = RoundedCornerShape(20.dp),
@@ -341,14 +376,30 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "ACTIVE SESSION · ${turns.size} EVENT(S)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "ACTIVE SESSION · ${turns.size} EVENT(S)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (isRestoredFromCache) {
+                                    StatusPill(
+                                        label = "CACHED",
+                                        dotColor = StatusWarning,
+                                        containerColor = StatusWarningContainer,
+                                        contentColor = StatusWarning
+                                    )
+                                }
+                            }
                             TextButton(
                                 onClick = onClearConversation,
-                                modifier = Modifier.testTag("clear_session_button")
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("clear_session_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
@@ -356,13 +407,16 @@ fun HomeScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.size(4.dp))
-                                Text("Clear")
+                                Text("New")
                             }
                         }
                     }
 
                     items(turns, key = { it.id }) { turn ->
-                        ConversationTurnCard(turn = turn)
+                        ConversationTurnCard(
+                            turn = turn,
+                            onRetryTurn = onRetryTurn
+                        )
                     }
                 }
             }
@@ -807,6 +861,22 @@ fun HomeScreen(
             }
         }
     }
+
+    if (showConversationsSheet) {
+        ConversationLibrarySheet(
+            conversations = conversations,
+            activeConversationId = activeConversationId,
+            searchQuery = conversationSearchQuery,
+            isLoading = isLoadingConversations,
+            onDismiss = { showConversationsSheet = false },
+            onSearchQueryChange = onConversationSearchChange,
+            onRefresh = onRefreshConversations,
+            onNewChat = onClearConversation,
+            onOpenConversation = onOpenConversation,
+            onRenameConversation = onRenameConversation,
+            onDeleteConversation = onDeleteConversation
+        )
+    }
 }
 
 @Composable
@@ -956,7 +1026,11 @@ private fun HomeWelcomeSurface(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConversationTurnCard(turn: ConversationTurn) {
+private fun ConversationTurnCard(
+    turn: ConversationTurn,
+    onRetryTurn: (ConversationTurn) -> Unit
+) {
+    val context = LocalContext.current
     val timeText = remember(turn.timestampMillis) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(turn.timestampMillis))
     }
@@ -1017,6 +1091,21 @@ private fun ConversationTurnCard(turn: ConversationTurn) {
                                     containerColor = StatusErrorContainer,
                                     contentColor = StatusError
                                 )
+                                TextButton(
+                                    onClick = { onRetryTurn(turn) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("retry_turn_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = null,
+                                        tint = AciBlueBright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(4.dp))
+                                    Text("Retry", color = AciBlueBright)
+                                }
                             }
                         }
                     }
@@ -1032,7 +1121,8 @@ private fun ConversationTurnCard(turn: ConversationTurn) {
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = "ACI",
@@ -1047,15 +1137,47 @@ private fun ConversationTurnCard(turn: ConversationTurn) {
                                 contentColor = StatusVerified
                             )
                         }
+                        if (turn.evaluation?.verdict == "needs_review" || turn.evaluation?.verdict == "weak") {
+                            StatusPill(
+                                label = if (turn.evaluation.verdict == "weak") "NEEDS WORK" else "REVIEW",
+                                dotColor = StatusWarning,
+                                containerColor = StatusWarningContainer,
+                                contentColor = StatusWarning
+                            )
+                        }
                     }
-                    val usageText = turn.usage?.let {
-                        "${it.totalTokens} tok" + (turn.latencyMs?.let { ms -> " · ${ms}ms" } ?: "")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val usageText = turn.usage?.let {
+                            "${it.totalTokens} tok" + (turn.latencyMs?.let { ms -> " · ${ms}ms" } ?: "")
+                        }
+                        Text(
+                            text = if (usageText != null) "$usageText · $timeText" else timeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("ACI Response", turn.content)
+                                )
+                                Toast.makeText(context, "Response copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("copy_response_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = "Copy response",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
-                    Text(
-                        text = if (usageText != null) "$usageText · $timeText" else timeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -1064,6 +1186,15 @@ private fun ConversationTurnCard(turn: ConversationTurn) {
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+
+                if (turn.retrievedMemoryCount > 0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${turn.retrievedMemoryCount} memory item(s) retrieved for context",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 if (turn.sources.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))

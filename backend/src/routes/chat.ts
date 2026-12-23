@@ -9,9 +9,16 @@ import {
   type InferenceMessage,
   type InferencePart,
 } from "../ai/provider.js";
+import { retrieveRelevantMemoryContext } from "../ai/memory-retrieval.js";
+import {
+  listEvaluationsForConversation,
+  recordAndLinkResponseEvaluation,
+} from "../ai/self-evaluator.js";
 import {
   createChatConversation,
   createCreationRecord,
+  deleteChatConversation,
+  findTurnPairByClientMessageId,
   getChatConversation,
   insertChatTurn,
   insertChatTurnSources,
@@ -19,6 +26,7 @@ import {
   listConversationTurns,
   listSourcesForTurn,
   touchChatConversation,
+  updateChatConversationMeta,
 } from "../db/chat.js";
 import { createCreationWithVersion } from "../db/creations.js";
 import { upsertProceduralPolicy } from "../db/knowledge.js";
@@ -49,6 +57,8 @@ const DEFAULT_SYSTEM_INSTRUCTION =
 interface ChatTurnBody extends Record<string, unknown> {
   prompt?: string;
   conversation_id?: string | null;
+  client_message_id?: string | null;
+  auto_retrieve_memory?: boolean;
   model?: string | null;
   system_instruction?: string | null;
   temperature?: number | null;
@@ -126,16 +136,76 @@ export async function handleListConversations(ctx: RouteContext): Promise<Respon
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
-  const conversations = await listChatConversations(ctx.env.DB, auth.owner.ownerId);
+  const url = new URL(ctx.request.url);
+  const query = url.searchParams.get("q")?.trim() || undefined;
+  const includeArchived = url.searchParams.get("include_archived") === "true";
+  const limit = Number(url.searchParams.get("limit") ?? 40);
+
+  const conversations = await listChatConversations(ctx.env.DB, auth.owner.ownerId, {
+    query,
+    includeArchived,
+    limit: Number.isFinite(limit) ? limit : 40,
+  });
   return jsonOk({
     conversations: conversations.map((c) => ({
       id: c.id,
       title: c.title,
       default_model: c.default_model,
+      turn_count: c.turn_count,
+      last_message_preview: c.last_message_preview,
+      archived_at: c.archived_at,
       created_at: c.created_at,
       updated_at: c.updated_at,
     })),
   });
+}
+
+export async function handleUpdateConversation(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const convId = ctx.params.conversationId?.trim();
+  if (!convId) {
+    return jsonError(400, "INVALID_CONVERSATION_ID", "conversationId is required.");
+  }
+
+  const parsed = await readJsonBody<{ title?: string; archived?: boolean }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const updated = await updateChatConversationMeta(ctx.env.DB, auth.owner.ownerId, convId, {
+    title: typeof parsed.data.title === "string" ? parsed.data.title : undefined,
+    archived: typeof parsed.data.archived === "boolean" ? parsed.data.archived : undefined,
+  });
+  if (!updated) {
+    return jsonError(404, "CONVERSATION_NOT_FOUND", "Conversation not found.");
+  }
+
+  return jsonOk({
+    conversation: {
+      id: updated.id,
+      title: updated.title,
+      default_model: updated.default_model,
+      archived_at: updated.archived_at,
+      created_at: updated.created_at,
+      updated_at: updated.updated_at,
+    },
+  });
+}
+
+export async function handleDeleteConversation(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const convId = ctx.params.conversationId?.trim();
+  if (!convId) {
+    return jsonError(400, "INVALID_CONVERSATION_ID", "conversationId is required.");
+  }
+
+  const deleted = await deleteChatConversation(ctx.env.DB, auth.owner.ownerId, convId);
+  if (!deleted) {
+    return jsonError(404, "CONVERSATION_NOT_FOUND", "Conversation not found.");
+  }
+  return jsonOk({ deleted: true, id: convId });
 }
 
 export async function handleGetConversationTurns(ctx: RouteContext): Promise<Response> {
@@ -152,12 +222,17 @@ export async function handleGetConversationTurns(ctx: RouteContext): Promise<Res
     return jsonError(404, "CONVERSATION_NOT_FOUND", "Conversation not found.");
   }
 
-  const turns = await listConversationTurns(ctx.env.DB, auth.owner.ownerId, convId, 100);
+  const [turns, evalMap] = await Promise.all([
+    listConversationTurns(ctx.env.DB, auth.owner.ownerId, convId, 100),
+    listEvaluationsForConversation(ctx.env.DB, auth.owner.ownerId, convId),
+  ]);
   const enrichedTurns = await Promise.all(
     turns.map(async (turn) => {
       const sources = await listSourcesForTurn(ctx.env.DB, auth.owner.ownerId, turn.id);
+      const evaluation = evalMap.get(turn.id) ?? null;
       return {
         id: turn.id,
+        client_message_id: turn.client_message_id,
         role: turn.role,
         content: turn.content,
         provider: turn.provider,
@@ -172,6 +247,7 @@ export async function handleGetConversationTurns(ctx: RouteContext): Promise<Res
           : null,
         latency_ms: turn.latency_ms,
         created_at: turn.created_at,
+        self_evaluation: evaluation,
         sources: sources.map((s) => ({
           source_type: s.source_type,
           drive_slot_index: s.drive_slot_index,
@@ -190,6 +266,7 @@ export async function handleGetConversationTurns(ctx: RouteContext): Promise<Res
       id: conversation.id,
       title: conversation.title,
       default_model: conversation.default_model,
+      archived_at: conversation.archived_at,
       created_at: conversation.created_at,
       updated_at: conversation.updated_at,
     },
@@ -254,6 +331,59 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
   const provider = new GeminiProvider(ctx.env);
 
   try {
+    const clientMessageId = body.client_message_id?.trim().slice(0, 128) || null;
+    if (clientMessageId) {
+      const existingPair = await findTurnPairByClientMessageId(
+        ctx.env.DB,
+        auth.owner.ownerId,
+        clientMessageId,
+        body.conversation_id?.trim() || null
+      );
+      if (existingPair?.assistantTurn) {
+        const [sources, evalMap] = await Promise.all([
+          listSourcesForTurn(ctx.env.DB, auth.owner.ownerId, existingPair.assistantTurn.id),
+          listEvaluationsForConversation(
+            ctx.env.DB,
+            auth.owner.ownerId,
+            existingPair.assistantTurn.conversation_id
+          ),
+        ]);
+        return jsonOk({
+          turn_id: existingPair.assistantTurn.id,
+          conversation_id: existingPair.assistantTurn.conversation_id,
+          client_message_id: clientMessageId,
+          deduplicated: true,
+          provider: existingPair.assistantTurn.provider,
+          model: existingPair.assistantTurn.model,
+          reply: existingPair.assistantTurn.content,
+          structured_output: null,
+          finish_reason: existingPair.assistantTurn.finish_reason,
+          usage: {
+            prompt_tokens: existingPair.assistantTurn.prompt_tokens ?? 0,
+            candidates_tokens: existingPair.assistantTurn.candidates_tokens ?? 0,
+            total_tokens: existingPair.assistantTurn.total_tokens ?? 0,
+          },
+          latency_ms: existingPair.assistantTurn.latency_ms,
+          sources: sources.map((s) => ({
+            source_type: s.source_type,
+            drive_slot_index: s.drive_slot_index,
+            drive_file_id: s.drive_file_id,
+            file_name: s.file_name,
+            mime_type: s.mime_type,
+            grounding_mode: s.grounding_mode,
+            excerpt_preview: s.excerpt_preview,
+          })),
+          warnings: [],
+          saved_creation: null,
+          saved_drive_file: null,
+          self_evaluation: evalMap.get(existingPair.assistantTurn.id) ?? null,
+          retrieved_memory_count: 0,
+          retrieved_memory_ids: [],
+          quarantined_memory_count: 0,
+        });
+      }
+    }
+
     // 1. Resolve or create conversation
     const now = Date.now();
     let conversation = body.conversation_id?.trim()
@@ -298,14 +428,33 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       parts: [{ type: "text", text: t.content }],
     }));
 
-    // 3. Prepare Drive + local attachment grounding context (clean separation from inference)
+    // 3. Prepare Drive + local attachment grounding context & bounded cross-session memory retrieval
     const grounding = await prepareDriveGroundingContext(ctx.env, auth.owner.ownerId, {
       driveContext,
       attachedFileNames: Array.isArray(body.attached_file_names) ? body.attached_file_names : [],
       fetchImpl: ctx.fetchImpl,
     });
 
-    const userParts: InferencePart[] = [...grounding.contextParts, { type: "text", text: prompt }];
+    const autoRetrieve = body.auto_retrieve_memory !== false;
+    const retrievedMemory = autoRetrieve
+      ? await retrieveRelevantMemoryContext(ctx.env.DB, auth.owner.ownerId, prompt, {
+          maxItems: 6,
+          maxChars: 1800,
+          extraSecrets: [
+            ctx.env.GEMINI_API_KEY,
+            ctx.env.GITHUB_TOKEN,
+            ctx.env.TOKEN_ENCRYPTION_KEY,
+            ctx.env.GOOGLE_OAUTH_CLIENT_SECRET,
+            ctx.env.ACI_BOOTSTRAP_SECRET,
+          ].filter((v): v is string => typeof v === "string" && v.trim().length > 0),
+        })
+      : { items: [], quarantinedCount: 0, contextBlock: "", charCount: 0 };
+
+    const userParts: InferencePart[] = [...grounding.contextParts];
+    if (retrievedMemory.contextBlock) {
+      userParts.push({ type: "text", text: retrievedMemory.contextBlock });
+    }
+    userParts.push({ type: "text", text: prompt });
     messages.push({ role: "user", parts: userParts });
 
     const inferenceReq = {
@@ -328,6 +477,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
         ownerId: auth.owner.ownerId,
         role: "user",
         content: prompt,
+        clientMessageId,
         now,
       });
       if (grounding.sources.length > 0) {
@@ -400,9 +550,21 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                     now: doneAt,
                   });
                 }
+                const evaluation = await recordAndLinkResponseEvaluation(ctx.env.DB, {
+                  ownerId: auth.owner.ownerId,
+                  conversationId,
+                  turnId: assistantTurnId,
+                  prompt,
+                  reply: evt.response.text,
+                  finishReason: evt.response.finishReason,
+                  sourceCount: grounding.sources.length,
+                  retrievedMemoryCount: retrievedMemory.items.length,
+                  now: doneAt,
+                });
                 sendEvent("done", {
                   turn_id: assistantTurnId,
                   conversation_id: conversationId,
+                  client_message_id: clientMessageId,
                   provider: evt.response.provider,
                   model: evt.response.model,
                   reply: evt.response.text,
@@ -413,6 +575,8 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                     total_tokens: evt.response.usage.totalTokens,
                   },
                   latency_ms: evt.response.latencyMs,
+                  self_evaluation: evaluation,
+                  retrieved_memory_count: retrievedMemory.items.length,
                 });
               }
             }
@@ -452,6 +616,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       ownerId: auth.owner.ownerId,
       role: "user",
       content: prompt,
+      clientMessageId,
       now,
     });
     await insertChatTurn(ctx.env.DB, {
@@ -478,6 +643,18 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
         now: completedAt,
       });
     }
+
+    const selfEvaluation = await recordAndLinkResponseEvaluation(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      conversationId: conversation.id,
+      turnId: assistantTurnId,
+      prompt,
+      reply: result.text,
+      finishReason: result.finishReason,
+      sourceCount: grounding.sources.length,
+      retrievedMemoryCount: retrievedMemory.items.length,
+      now: completedAt,
+    });
 
     await touchChatConversation(ctx.env.DB, auth.owner.ownerId, conversation.id, {}, completedAt);
 
@@ -637,6 +814,8 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     return jsonOk({
       turn_id: assistantTurnId,
       conversation_id: conversation.id,
+      client_message_id: clientMessageId,
+      deduplicated: false,
       provider: result.provider,
       model: result.model,
       reply: result.text,
@@ -660,6 +839,10 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       warnings: grounding.warnings,
       saved_creation: savedCreation,
       saved_drive_file: savedDriveFile,
+      self_evaluation: selfEvaluation,
+      retrieved_memory_count: retrievedMemory.items.length,
+      retrieved_memory_ids: retrievedMemory.items.map((m) => m.id),
+      quarantined_memory_count: retrievedMemory.quarantinedCount,
     });
   } catch (err) {
     const mapped = mapChatError(err);

@@ -2,6 +2,7 @@ package com.example.core.di
 
 import android.content.Context
 import android.net.Uri
+import com.example.core.data.LocalChatRepository
 import com.example.core.data.LocalFileRepository
 import com.example.core.data.LocalUploadPayload
 import com.example.core.data.SettingsRepository
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface AciDependencies {
     val settingsRepository: SettingsRepository
+    val localChatRepository: LocalChatRepository?
+        get() = null
     val stagedFilesFlow: Flow<List<StagedFile>>
     val networkStatusFlow: Flow<DeviceNetworkStatus>
     val ownerSessionStore: OwnerSessionStore
@@ -48,6 +51,10 @@ class AciAppContainer(
 
     override val settingsRepository: SettingsRepository by lazy {
         SettingsRepository(appContext)
+    }
+
+    override val localChatRepository: LocalChatRepository by lazy {
+        LocalChatRepository(appContext)
     }
 
     val localFileRepository: LocalFileRepository by lazy {

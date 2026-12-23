@@ -4,8 +4,14 @@ export interface ChatConversationRow {
   title: string | null;
   system_instruction: string | null;
   default_model: string | null;
+  archived_at: number | null;
   created_at: number;
   updated_at: number;
+}
+
+export interface ChatConversationSummaryRow extends ChatConversationRow {
+  turn_count: number;
+  last_message_preview: string | null;
 }
 
 export interface ChatTurnRow {
@@ -21,6 +27,7 @@ export interface ChatTurnRow {
   candidates_tokens: number | null;
   total_tokens: number | null;
   latency_ms: number | null;
+  client_message_id: string | null;
   created_at: number;
 }
 
@@ -63,8 +70,8 @@ export async function createChatConversation(
   await db
     .prepare(
       `INSERT INTO chat_conversations (
-         id, owner_id, title, system_instruction, default_model, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+         id, owner_id, title, system_instruction, default_model, archived_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`
     )
     .bind(
       params.id,
@@ -83,6 +90,7 @@ export async function createChatConversation(
     title: params.title ?? null,
     system_instruction: params.systemInstruction ?? null,
     default_model: params.defaultModel ?? null,
+    archived_at: null,
     created_at: now,
     updated_at: now,
   };
@@ -106,19 +114,104 @@ export async function getChatConversation(
 export async function listChatConversations(
   db: D1Database,
   ownerId: string,
-  limit = 30
-): Promise<ChatConversationRow[]> {
-  const bounded = Math.min(100, Math.max(1, limit));
+  options: number | { query?: string; includeArchived?: boolean; limit?: number } = 30
+): Promise<ChatConversationSummaryRow[]> {
+  const opts = typeof options === "number" ? { limit: options } : options;
+  const bounded = Math.min(100, Math.max(1, opts.limit ?? 30));
+  const clauses = ["c.owner_id = ?"];
+  const params: unknown[] = [ownerId];
+
+  if (!opts.includeArchived) {
+    clauses.push("c.archived_at IS NULL");
+  }
+
+  const q = opts.query?.trim();
+  if (q) {
+    const escaped = q.replace(/[%_\\]/g, "\\$&");
+    const like = `%${escaped}%`;
+    clauses.push(
+      `(COALESCE(c.title, '') LIKE ? ESCAPE '\\' OR EXISTS (
+          SELECT 1 FROM chat_turns st
+          WHERE st.conversation_id = c.id AND st.owner_id = c.owner_id
+            AND st.content LIKE ? ESCAPE '\\'
+       ))`
+    );
+    params.push(like, like);
+  }
+
+  params.push(bounded);
+
   const res = await db
     .prepare(
-      `SELECT * FROM chat_conversations
-       WHERE owner_id = ?
-       ORDER BY updated_at DESC
+      `SELECT c.id, c.owner_id, c.title, c.system_instruction, c.default_model,
+              c.archived_at, c.created_at, c.updated_at,
+              (SELECT COUNT(*) FROM chat_turns t WHERE t.conversation_id = c.id AND t.owner_id = c.owner_id) AS turn_count,
+              (SELECT SUBSTR(t.content, 1, 140) FROM chat_turns t
+               WHERE t.conversation_id = c.id AND t.owner_id = c.owner_id
+               ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1) AS last_message_preview
+       FROM chat_conversations c
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY c.updated_at DESC, c.rowid DESC
        LIMIT ?`
     )
-    .bind(ownerId, bounded)
-    .all<ChatConversationRow>();
-  return res.results;
+    .bind(...params)
+    .all<ChatConversationSummaryRow>();
+  return res.results.map((r) => ({
+    ...r,
+    archived_at: r.archived_at ?? null,
+    turn_count: Number(r.turn_count ?? 0),
+    last_message_preview: r.last_message_preview ?? null,
+  }));
+}
+
+export async function updateChatConversationMeta(
+  db: D1Database,
+  ownerId: string,
+  conversationId: string,
+  updates: { title?: string | null; archived?: boolean },
+  now = Date.now()
+): Promise<ChatConversationRow | null> {
+  const existing = await getChatConversation(db, ownerId, conversationId);
+  if (!existing) return null;
+
+  const nextTitle =
+    updates.title !== undefined
+      ? updates.title?.trim().slice(0, 120) || existing.title
+      : existing.title;
+  const nextArchivedAt =
+    updates.archived === true
+      ? existing.archived_at ?? now
+      : updates.archived === false
+        ? null
+        : existing.archived_at;
+
+  await db
+    .prepare(
+      `UPDATE chat_conversations
+       SET title = ?, archived_at = ?, updated_at = ?
+       WHERE id = ? AND owner_id = ?`
+    )
+    .bind(nextTitle, nextArchivedAt, now, conversationId, ownerId)
+    .run();
+
+  return {
+    ...existing,
+    title: nextTitle,
+    archived_at: nextArchivedAt,
+    updated_at: now,
+  };
+}
+
+export async function deleteChatConversation(
+  db: D1Database,
+  ownerId: string,
+  conversationId: string
+): Promise<boolean> {
+  const res = await db
+    .prepare(`DELETE FROM chat_conversations WHERE id = ? AND owner_id = ?`)
+    .bind(conversationId, ownerId)
+    .run();
+  return (res.meta.changes ?? 0) > 0;
 }
 
 export async function touchChatConversation(
@@ -167,17 +260,19 @@ export async function insertChatTurn(
     candidatesTokens?: number | null;
     totalTokens?: number | null;
     latencyMs?: number | null;
+    clientMessageId?: string | null;
     now?: number;
   }
 ): Promise<ChatTurnRow> {
   const now = params.now ?? Date.now();
+  const clientMsgId = params.clientMessageId?.trim().slice(0, 128) || null;
   await db
     .prepare(
       `INSERT INTO chat_turns (
          id, conversation_id, owner_id, role, content, provider, model,
          finish_reason, prompt_tokens, candidates_tokens, total_tokens,
-         latency_ms, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         latency_ms, client_message_id, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       params.id,
@@ -192,6 +287,7 @@ export async function insertChatTurn(
       params.candidatesTokens ?? null,
       params.totalTokens ?? null,
       params.latencyMs ?? null,
+      clientMsgId,
       now
     )
     .run();
@@ -209,8 +305,62 @@ export async function insertChatTurn(
     candidates_tokens: params.candidatesTokens ?? null,
     total_tokens: params.totalTokens ?? null,
     latency_ms: params.latencyMs ?? null,
+    client_message_id: clientMsgId,
     created_at: now,
   };
+}
+
+export async function findTurnPairByClientMessageId(
+  db: D1Database,
+  ownerId: string,
+  clientMessageId: string,
+  conversationId?: string | null
+): Promise<{ userTurn: ChatTurnRow; assistantTurn: ChatTurnRow | null } | null> {
+  const cleanId = clientMessageId.trim();
+  if (!cleanId) return null;
+
+  const userTurn = conversationId
+    ? await db
+        .prepare(
+          `SELECT id, conversation_id, owner_id, role, content, provider, model,
+                  finish_reason, prompt_tokens, candidates_tokens, total_tokens,
+                  latency_ms, client_message_id, created_at
+           FROM chat_turns
+           WHERE owner_id = ? AND conversation_id = ? AND client_message_id = ? AND role = 'user'
+           LIMIT 1`
+        )
+        .bind(ownerId, conversationId, cleanId)
+        .first<ChatTurnRow>()
+    : await db
+        .prepare(
+          `SELECT id, conversation_id, owner_id, role, content, provider, model,
+                  finish_reason, prompt_tokens, candidates_tokens, total_tokens,
+                  latency_ms, client_message_id, created_at
+           FROM chat_turns
+           WHERE owner_id = ? AND client_message_id = ? AND role = 'user'
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT 1`
+        )
+        .bind(ownerId, cleanId)
+        .first<ChatTurnRow>();
+
+  if (!userTurn) return null;
+
+  const assistantTurn = await db
+    .prepare(
+      `SELECT id, conversation_id, owner_id, role, content, provider, model,
+              finish_reason, prompt_tokens, candidates_tokens, total_tokens,
+              latency_ms, client_message_id, created_at
+       FROM chat_turns
+       WHERE owner_id = ? AND conversation_id = ? AND role = 'model'
+         AND (created_at > ? OR (created_at = ?))
+       ORDER BY created_at ASC, rowid ASC
+       LIMIT 1`
+    )
+    .bind(ownerId, userTurn.conversation_id, userTurn.created_at, userTurn.created_at)
+    .first<ChatTurnRow>();
+
+  return { userTurn, assistantTurn: assistantTurn ?? null };
 }
 
 export async function listConversationTurns(
@@ -224,11 +374,11 @@ export async function listConversationTurns(
     .prepare(
       `SELECT id, conversation_id, owner_id, role, content, provider, model,
               finish_reason, prompt_tokens, candidates_tokens, total_tokens,
-              latency_ms, created_at
+              latency_ms, client_message_id, created_at
        FROM (
          SELECT id, conversation_id, owner_id, role, content, provider, model,
                 finish_reason, prompt_tokens, candidates_tokens, total_tokens,
-                latency_ms, created_at, rowid AS _turn_rowid
+                latency_ms, client_message_id, created_at, rowid AS _turn_rowid
          FROM chat_turns
          WHERE owner_id = ? AND conversation_id = ?
          ORDER BY created_at DESC,
