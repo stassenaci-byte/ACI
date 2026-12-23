@@ -67,6 +67,7 @@ jobs:
           test -f migrations/0001_initial_schema.sql
           test -f migrations/0002_owner_singleton_and_auth_limits.sql
           test -f migrations/0003_google_connector_foundation.sql
+          test -f migrations/0008_persistent_memory_and_eval.sql
           npm run test:env:validate
           node -e '
             const fs = require("node:fs");
@@ -182,7 +183,7 @@ jobs:
           npm run test:env:validate
           npm run test:env:dry-run
 
-      - name: Stage 5 — Apply Migrations 0001–0003 to aci-test-db
+      - name: Stage 5 — Apply All Pending Migrations (0001–0008) to aci-test-db
         id: d1_migrate
         if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
         env:
@@ -198,7 +199,7 @@ jobs:
           fi
           npx wrangler d1 migrations apply aci-test-db --remote --config wrangler.test.toml --force
 
-      - name: Stage 6 — Verify Remote Test D1 Schema (19 Tables & 21 Indexes)
+      - name: Stage 6 — Verify Remote Test D1 Schema, Full Migration History & Memory/Evaluation Objects
         id: d1_verify
         if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
         env:
@@ -212,6 +213,7 @@ jobs:
             unset CLOUDFLARE_ACCOUNT_ID
           fi
           npm run d1:verify:test:remote
+          node scripts/verify-test-d1-migrations.mjs
 
       - name: Stage 7 — Deploy Isolated Worker aci-test
         id: worker_deploy
@@ -265,8 +267,8 @@ jobs:
             echo "| 2. Config & Resource Validation | $(map_outcome '${{ steps.config_validate.outcome }}') |"
             echo "| 3. Wrangler Auth & D1/Worker Identity | $(map_outcome '${{ steps.wrangler_identity.outcome }}') |"
             echo "| 4. Typecheck, Tests, Config & Dry-Run | $(map_outcome '${{ steps.tests_and_dry_run.outcome }}') |"
-            echo "| 5. Remote D1 Migrations (0001–0003) | $(map_outcome '${{ steps.d1_migrate.outcome }}') |"
-            echo "| 6. Remote D1 Schema Verification (19 tables / 21 indexes) | $(map_outcome '${{ steps.d1_verify.outcome }}') |"
+            echo "| 5. Remote D1 Migrations (all checked-in migrations through 0008) | $(map_outcome '${{ steps.d1_migrate.outcome }}') |"
+            echo "| 6. Remote D1 Schema + Full Migration History + Memory/Evaluation Verification | $(map_outcome '${{ steps.d1_verify.outcome }}') |"
             echo "| 7. Deploy Worker aci-test | $(map_outcome '${{ steps.worker_deploy.outcome }}') |"
             echo "| 8. Live Endpoint, Headers, Auth & Secret-Leak Verification | $(map_outcome '${{ steps.live_verify.outcome }}') |"
           } >> "$GITHUB_STEP_SUMMARY"
