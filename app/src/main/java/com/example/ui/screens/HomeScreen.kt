@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -76,8 +77,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -957,6 +960,8 @@ private fun HomeWelcomeSurface(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConversationTurnCard(turn: ConversationTurn) {
+    val clipboardManager = LocalClipboardManager.current
+    var copied by remember(turn.id) { mutableStateOf(false) }
     val timeText = remember(turn.timestampMillis) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(turn.timestampMillis))
     }
@@ -1064,6 +1069,27 @@ private fun ConversationTurnCard(turn: ConversationTurn) {
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(turn.content))
+                            copied = true
+                        },
+                        modifier = Modifier.testTag("copy_assistant_reply_${turn.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (copied) "Copied" else "Copy")
+                    }
+                }
 
                 if (turn.sources.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
