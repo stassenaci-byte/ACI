@@ -161,6 +161,10 @@ function scoreProviderForTask(
   if (provider.id === "openai_compatible") {
     score += taskType === "coding" || taskType === "fast_qa" ? 12 : 5;
   }
+  // Native Cloudflare Workers AI binding serves as zero-key edge failover
+  if (provider.id === "workers_ai") {
+    score += taskType === "fast_qa" ? 10 : 4;
+  }
   return score;
 }
 

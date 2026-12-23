@@ -7,6 +7,7 @@ import com.example.core.model.AciTaskEventItem
 import com.example.core.model.AciTaskItem
 import com.example.core.model.AiProviderStatusItem
 import com.example.core.model.AiRouteDecisionInfo
+import com.example.core.model.DiscoveredResourceItem
 import com.example.core.model.IncomeOpportunityItem
 import com.example.core.model.IncomeRiskAssessment
 import com.example.core.model.IncomeSummaryTotals
@@ -19,11 +20,14 @@ import com.example.core.network.createIncomeOpportunity
 import com.example.core.network.createWorkspaceTask
 import com.example.core.network.deleteIncomeOpportunity
 import com.example.core.network.fetchAiProvidersStatus
+import com.example.core.network.fetchDiscoveredResources
 import com.example.core.network.fetchIncomeOpportunities
 import com.example.core.network.fetchIntegrationsCatalog
 import com.example.core.network.fetchWorkspaceTaskHistory
 import com.example.core.network.fetchWorkspaceTasks
 import com.example.core.network.retryWorkspaceTask
+import com.example.core.network.runDueWorkspaceTasks
+import com.example.core.network.runWorkspaceTask
 import com.example.core.network.setIntegrationApproval
 import com.example.core.network.testAiRoute
 import com.example.core.network.updateIncomeOpportunity
@@ -39,9 +43,11 @@ data class WorkspaceUiState(
     val tasks: List<AciTaskItem> = emptyList(),
     val selectedTaskHistory: Pair<AciTaskItem, List<AciTaskEventItem>>? = null,
     val isLoadingTasks: Boolean = false,
+    val isRunningTasks: Boolean = false,
     val tasksError: String? = null,
 
     val integrations: List<IntegrationCatalogItem> = emptyList(),
+    val discoveredResources: List<DiscoveredResourceItem> = emptyList(),
     val aiProviders: List<AiProviderStatusItem> = emptyList(),
     val lastRouteDecision: AiRouteDecisionInfo? = null,
     val isLoadingIntegrations: Boolean = false,
@@ -185,6 +191,42 @@ class AciWorkspaceController(
         }
     }
 
+    fun runTask(taskId: String) {
+        scope.launch {
+            val s = requireReady("running task") ?: return@launch
+            _state.update { it.copy(isRunningTasks = true) }
+            gateway.runWorkspaceTask(s.workerBaseUrl, s.timeoutSeconds, taskId)
+                .onSuccess { (status, _) ->
+                    _state.update { it.copy(isRunningTasks = false) }
+                    onNotice("Task run finished: $status.")
+                    refreshTasks()
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isRunningTasks = false) }
+                    onNotice(handleErr(err, "Failed to run task."))
+                }
+        }
+    }
+
+    fun runDueTasks() {
+        scope.launch {
+            val s = requireReady("running due tasks") ?: return@launch
+            _state.update { it.copy(isRunningTasks = true) }
+            gateway.runDueWorkspaceTasks(s.workerBaseUrl, s.timeoutSeconds)
+                .onSuccess { report ->
+                    _state.update { it.copy(isRunningTasks = false) }
+                    onNotice(
+                        "Ran ${report.selectedCount} due task(s): ${report.completedCount} done, ${report.retryScheduledCount} retrying, ${report.failedCount} failed."
+                    )
+                    refreshTasks()
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isRunningTasks = false) }
+                    onNotice(handleErr(err, "Failed to run due task queue."))
+                }
+        }
+    }
+
     fun loadTaskHistory(task: AciTaskItem) {
         scope.launch {
             val s = requireReady("loading task history") ?: return@launch
@@ -208,6 +250,7 @@ class AciWorkspaceController(
             _state.update { it.copy(isLoadingIntegrations = true, integrationsError = null) }
             val intRes = gateway.fetchIntegrationsCatalog(s.workerBaseUrl, s.timeoutSeconds)
             val provRes = gateway.fetchAiProvidersStatus(s.workerBaseUrl, s.timeoutSeconds)
+            val discRes = gateway.fetchDiscoveredResources(s.workerBaseUrl, s.timeoutSeconds)
 
             if (intRes.isFailure) {
                 val msg = handleErr(intRes.exceptionOrNull()!!, "Unable to load integrations.")
@@ -217,6 +260,7 @@ class AciWorkspaceController(
             _state.update {
                 it.copy(
                     integrations = intRes.getOrDefault(emptyList()),
+                    discoveredResources = discRes.getOrDefault(it.discoveredResources),
                     aiProviders = provRes.getOrDefault(it.aiProviders),
                     isLoadingIntegrations = false
                 )

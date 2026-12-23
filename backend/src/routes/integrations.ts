@@ -1,4 +1,5 @@
 import { listProviderDescriptors } from "../ai/provider-registry.js";
+import { discoverResources } from "../ai/resource-discovery.js";
 import {
   listIntegrationConnections,
   upsertIntegrationApproval,
@@ -27,6 +28,7 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
   const github = inspectGitHubConfig(ctx.env);
   const providers = listProviderDescriptors(ctx.env);
   const gemini = providers.find((p) => p.id === "gemini");
+  const workersAi = providers.find((p) => p.id === "workers_ai");
   const openaiCompatible = providers.find((p) => p.id === "openai_compatible");
   const r2Bound =
     isR2BucketBound(ctx.env, "ORIGINAL_FILES") ||
@@ -42,6 +44,17 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
       zero_cost_tier: true,
       runtime_configured: Boolean(gemini?.configured),
       description: `Default model: ${gemini?.default_model ?? "unset"}. Accessed server-side via GEMINI_API_KEY secret.`,
+    },
+    {
+      provider_key: "workers_ai",
+      display_name: "Cloudflare Workers AI (Zero-Key Fallback)",
+      category: "ai_provider",
+      auth_mode: "none",
+      zero_cost_tier: true,
+      runtime_configured: Boolean(workersAi?.configured),
+      description:
+        workersAi?.note ??
+        "Optional native Cloudflare Workers AI binding for zero-key fallback inference.",
     },
     {
       provider_key: "openai_compatible",
@@ -158,4 +171,20 @@ export async function handleSetIntegrationApproval(ctx: RouteContext): Promise<R
   });
 
   return jsonOk({ integration: { ...entry, ...record } });
+}
+
+export async function handleDiscoverResources(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const category = ctx.url.searchParams.get("category") ?? undefined;
+  const zeroCostParam = ctx.url.searchParams.get("zero_cost_only");
+  const zeroCostOnly = zeroCostParam !== "false";
+  const resources = discoverResources({ category, zeroCostOnly });
+
+  return jsonOk({
+    resources,
+    zero_cost_default: true,
+    note: "Directory reflects verified zero-cost/open-source tiers and honest limitations. Always verify live quotas, terms, and Namibia eligibility directly with each provider.",
+  });
 }

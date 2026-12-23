@@ -1038,6 +1038,16 @@ interface AciBackendApi {
         @Path("taskId") taskId: String
     ): Response<TaskMutationResponseDto>
 
+    @POST("v1/tasks/{taskId}/run")
+    suspend fun runWorkspaceTask(
+        @Path("taskId") taskId: String
+    ): Response<RunTaskResponseDto>
+
+    @POST("v1/tasks/run-due")
+    suspend fun runDueWorkspaceTasks(
+        @Body request: Map<String, Int> = emptyMap()
+    ): Response<RunDueTasksResponseDto>
+
     @GET("v1/tasks/{taskId}/history")
     suspend fun getWorkspaceTaskHistory(
         @Path("taskId") taskId: String
@@ -1045,6 +1055,18 @@ interface AciBackendApi {
 
     @GET("v1/integrations")
     suspend fun listIntegrations(): Response<IntegrationsListResponseDto>
+
+    @GET("v1/integrations/discover")
+    suspend fun discoverResources(
+        @Query("category") category: String? = null,
+        @Query("zero_cost_only") zeroCostOnly: Boolean = true
+    ): Response<DiscoverResourcesResponseDto>
+
+    @POST("v1/creations/{creationId}/publish-drive")
+    suspend fun publishCreationToDrive(
+        @Path("creationId") creationId: String,
+        @Body request: PublishCreationToDriveRequestDto
+    ): Response<PublishCreationToDriveResponseDto>
 
     @POST("v1/integrations/{providerKey}/approval")
     suspend fun setIntegrationApproval(

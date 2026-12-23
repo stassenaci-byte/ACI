@@ -20,8 +20,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
@@ -74,7 +76,10 @@ fun CreationsScreen(
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onDownloadCreation: (CreationArtifact) -> Unit = {},
-    onCreateCreation: (title: String, category: String, summary: String) -> Unit = { _, _, _ -> }
+    onCreateCreation: (title: String, category: String, summary: String, artifactFormat: String?) -> Unit = { _, _, _, _ -> },
+    onPublishToDrive: (creationId: String, slotIndex: Int) -> Unit = { _, _ -> },
+    onOpenDrawingStudio: () -> Unit = {},
+    writableDriveSlotIndexes: List<Int> = emptyList()
 ) {
     val isBackendConfigured = connectionState !is BackendConnectionState.NotConfigured
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -158,17 +163,33 @@ fun CreationsScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Button(
-                        onClick = { showCreateDialog = true },
-                        enabled = isBackendConfigured,
-                        colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("creations_new_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("New Creation Project")
+                        Button(
+                            onClick = { showCreateDialog = true },
+                            enabled = isBackendConfigured,
+                            colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("creations_new_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Generate File")
+                        }
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenDrawingStudio,
+                            label = { Text("Drawing Studio") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Brush, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("creations_open_drawing_button")
+                        )
                     }
                 }
             }
@@ -260,7 +281,9 @@ fun CreationsScreen(
                         items(filtered, key = { it.id }) { artifact ->
                             CreationArtifactCard(
                                 artifact = artifact,
-                                onDownload = { onDownloadCreation(artifact) }
+                                writableDriveSlotIndexes = writableDriveSlotIndexes,
+                                onDownload = { onDownloadCreation(artifact) },
+                                onPublishDrive = { slotIdx -> onPublishToDrive(artifact.id, slotIdx) }
                             )
                         }
                     }
@@ -272,18 +295,20 @@ fun CreationsScreen(
     if (showCreateDialog) {
         var title by remember { mutableStateOf("") }
         var category by remember { mutableStateOf("document") }
+        var artifactFormat by remember { mutableStateOf("docx") }
         var summary by remember { mutableStateOf("") }
         val options = listOf(
             "document" to "Document / Book",
             "code" to "Code / App",
-            "media" to "Storyboard / Script",
+            "media" to "SVG / 3D / Audio",
             "system" to "System Spec"
         )
+        val formats = listOf("docx", "xlsx", "csv", "pptx", "html", "svg", "obj", "stl", "wav", "md", "json")
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             containerColor = CharcoalElevated,
-            title = { Text("New Creation (D1-First)") },
+            title = { Text("Generate Real Creation File") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -304,16 +329,31 @@ fun CreationsScreen(
                             )
                         }
                     }
+                    Text(
+                        text = "Output format (real downloadable file)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(formats, key = { it }) { fmt ->
+                            FilterChip(
+                                selected = artifactFormat == fmt,
+                                onClick = { artifactFormat = fmt },
+                                label = { Text(".${fmt.uppercase()}") },
+                                modifier = Modifier.testTag("creation_format_$fmt")
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = summary,
                         onValueChange = { summary = it },
-                        label = { Text("Outline / brief / notes") },
+                        label = { Text("Content / sections / CSV rows / notes") },
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (category == "media") {
+                    if (artifactFormat in listOf("svg", "obj", "stl", "wav")) {
                         Text(
-                            text = "Note: Saves structured storyboard, prompt pack, or script in D1. Live image/video/audio rendering requires external provider credentials.",
+                            text = "Generates real procedural .${artifactFormat.uppercase()} files directly in the backend (no paid APIs). Photorealistic AI imagery/video requires external GPU providers.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -324,13 +364,13 @@ fun CreationsScreen(
                 TextButton(
                     onClick = {
                         if (title.isNotBlank()) {
-                            onCreateCreation(title, category, summary)
+                            onCreateCreation(title, category, summary, artifactFormat)
                             showCreateDialog = false
                         }
                     },
                     modifier = Modifier.testTag("creation_dialog_save")
                 ) {
-                    Text("Save to D1", color = AciBlueBright)
+                    Text("Generate .${artifactFormat.uppercase()}", color = AciBlueBright)
                 }
             },
             dismissButton = {
@@ -343,7 +383,9 @@ fun CreationsScreen(
 @Composable
 private fun CreationArtifactCard(
     artifact: CreationArtifact,
-    onDownload: () -> Unit
+    writableDriveSlotIndexes: List<Int>,
+    onDownload: () -> Unit,
+    onPublishDrive: (Int) -> Unit
 ) {
     val updatedText = remember(artifact.updatedAtMillis) {
         if (artifact.updatedAtMillis <= 0L) "Synced"
@@ -385,13 +427,29 @@ private fun CreationArtifactCard(
             Text(
                 text = buildString {
                     append(updatedText)
-                    artifact.r2Key?.let { append(" · R2: $it") }
+                    artifact.r2Key?.let { append(" · Artifact: $it") }
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = AciBlueBright,
                 modifier = Modifier.weight(1f)
             )
-            if (artifact.r2Key != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (writableDriveSlotIndexes.isNotEmpty()) {
+                    val targetSlot = writableDriveSlotIndexes.first()
+                    IconButton(
+                        onClick = { onPublishDrive(targetSlot) },
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("publish_creation_${artifact.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudUpload,
+                            contentDescription = "Publish to Google Drive slot DRV-0$targetSlot",
+                            tint = AciBlueBright
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onDownload,
                     modifier = Modifier

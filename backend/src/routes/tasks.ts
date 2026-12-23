@@ -1,3 +1,4 @@
+import { executeTaskById, runDueTasksBatch } from "../ai/task-executor.js";
 import {
   approveTask,
   cancelTask,
@@ -216,4 +217,42 @@ export async function handleGetTaskHistory(ctx: RouteContext): Promise<Response>
 
   const events = await listTaskEvents(ctx.env.DB, auth.owner.ownerId, taskId);
   return jsonOk({ task, events });
+}
+
+export async function handleRunTask(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const taskId = ctx.params.taskId?.trim();
+  if (!taskId) return jsonError(400, "INVALID_TASK_ID", "Missing taskId.");
+
+  const result = await executeTaskById(ctx.env, auth.owner.ownerId, taskId, {
+    leaseOwner: "owner-manual-run",
+    fetchImpl: ctx.fetchImpl,
+  });
+  const updatedTask = await getTaskById(ctx.env.DB, auth.owner.ownerId, taskId);
+  if (!updatedTask) return jsonError(404, "TASK_NOT_FOUND", "Task not found.");
+
+  return jsonOk({
+    execution: result,
+    task: updatedTask,
+  });
+}
+
+export async function handleRunDueTasks(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{ max_concurrency?: number; max_tasks?: number }>(ctx.request);
+  const maxConcurrency = parsed.ok ? parsed.data.max_concurrency : undefined;
+  const maxTasks = parsed.ok ? parsed.data.max_tasks : undefined;
+
+  const report = await runDueTasksBatch(ctx.env, auth.owner.ownerId, {
+    maxConcurrency,
+    maxTasks,
+    leaseOwner: "owner-batch-run",
+    fetchImpl: ctx.fetchImpl,
+  });
+
+  return jsonOk({ report });
 }

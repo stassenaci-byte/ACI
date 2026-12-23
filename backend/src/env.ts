@@ -29,6 +29,12 @@ export interface Env {
   OPENAI_COMPATIBLE_BASE_URL?: string;
   OPENAI_COMPATIBLE_MODEL?: string;
   OPENAI_COMPATIBLE_API_KEY?: string;
+
+  // Optional native Cloudflare Workers AI binding (zero external API key required when bound in Worker config)
+  AI?: {
+    run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+  };
+  WORKERS_AI_MODEL?: string;
 }
 
 export interface SecretStatus {

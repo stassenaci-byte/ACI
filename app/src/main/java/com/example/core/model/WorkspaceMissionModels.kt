@@ -133,3 +133,24 @@ data class DeviceCapabilityReport(
     val recommendedTier: String,
     val explanation: String
 )
+
+data class DiscoveredResourceItem(
+    val id: String,
+    val name: String,
+    val category: String,
+    val zeroCostTier: Boolean,
+    val pricingNote: String,
+    val namibiaNotes: String,
+    val requiresApproval: Boolean,
+    val capabilities: List<String>,
+    val limitations: String
+)
+
+data class DueTasksRunSummary(
+    val recoveredStaleLeases: Int,
+    val selectedCount: Int,
+    val completedCount: Int,
+    val failedCount: Int,
+    val retryScheduledCount: Int,
+    val skippedCount: Int
+)

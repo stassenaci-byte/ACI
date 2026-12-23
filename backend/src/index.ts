@@ -20,8 +20,10 @@ import {
   handleCreateCreation,
   handleDeleteCreation,
   handleDownloadCreationArtifact,
+  handleGenerateCreationArtifact,
   handleGetCreationDetail,
   handleListCreations,
+  handlePublishCreationToDrive,
 } from "./routes/creations.js";
 import {
   handleCreateDriveFolder,
@@ -63,9 +65,12 @@ import {
   handleGetTaskHistory,
   handleListTasks,
   handleRetryTask,
+  handleRunDueTasks,
+  handleRunTask,
   handleUpdateTask,
 } from "./routes/tasks.js";
 import {
+  handleDiscoverResources,
   handleListIntegrations,
   handleSetIntegrationApproval,
 } from "./routes/integrations.js";
@@ -120,6 +125,7 @@ import {
 } from "./routes/improvements.js";
 import { listMissions } from "./db/improvements.js";
 import { runMissionSchedulerStep } from "./ai/improvement-engine.js";
+import { runDueTasksBatch } from "./ai/task-executor.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -215,12 +221,15 @@ export function createWorkerRouter(): Router {
   router.get("/v1/jobs/:jobId", withDatabase(handleGetJobDetail));
   router.get("/v1/tasks", withDatabase(handleListTasks));
   router.post("/v1/tasks", withDatabase(handleCreateTask));
+  router.post("/v1/tasks/run-due", withDatabase(handleRunDueTasks));
   router.patch("/v1/tasks/:taskId", withDatabase(handleUpdateTask));
   router.post("/v1/tasks/:taskId/approve", withDatabase(handleApproveTask));
   router.post("/v1/tasks/:taskId/cancel", withDatabase(handleCancelTask));
   router.post("/v1/tasks/:taskId/retry", withDatabase(handleRetryTask));
+  router.post("/v1/tasks/:taskId/run", withDatabase(handleRunTask));
   router.get("/v1/tasks/:taskId/history", withDatabase(handleGetTaskHistory));
   router.get("/v1/integrations", withDatabase(handleListIntegrations));
+  router.get("/v1/integrations/discover", withDatabase(handleDiscoverResources));
   router.post("/v1/integrations/:providerKey/approval", withDatabase(handleSetIntegrationApproval));
   router.get("/v1/income/opportunities", withDatabase(handleListIncomeOpportunities));
   router.post("/v1/income/opportunities", withDatabase(handleCreateIncomeOpportunity));
@@ -230,7 +239,9 @@ export function createWorkerRouter(): Router {
   router.get("/v1/creations", withDatabase(handleListCreations));
   router.post("/v1/creations", withDatabase(handleCreateCreation));
   router.get("/v1/creations/:creationId", withDatabase(handleGetCreationDetail));
+  router.post("/v1/creations/:creationId/generate", withDatabase(handleGenerateCreationArtifact));
   router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
+  router.post("/v1/creations/:creationId/publish-drive", withDatabase(handlePublishCreationToDrive));
   router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
   router.get("/v1/memory/items", withDatabase(handleListMemoryItems));
@@ -308,9 +319,14 @@ export default {
           leaseOwner: "cloudflare-cron",
         });
       }
+      await runDueTasksBatch(env, ownerRow.id, {
+        maxConcurrency: 3,
+        maxTasks: 6,
+        leaseOwner: "cloudflare-cron",
+      });
     } catch (err) {
       console.error(
-        "Scheduled self-improvement tick failed:",
+        "Scheduled ACI cron tick failed:",
         err instanceof Error ? err.message : "unknown"
       );
     }

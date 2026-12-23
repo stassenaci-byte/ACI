@@ -54,12 +54,36 @@ data class AiRouteResponseDto(
 data class CreateCreationRequestDto(
     val title: String,
     val category: String = "document",
-    val summary: String = ""
+    val summary: String = "",
+    @Json(name = "artifact_format") val artifactFormat: String? = null,
+    val body: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreationArtifactMetaDto(
+    val id: String = "",
+    @Json(name = "artifact_format") val artifactFormat: String = "",
+    val filename: String = "",
+    @Json(name = "mime_type") val mimeType: String = "",
+    @Json(name = "size_bytes") val sizeBytes: Long = 0L,
+    @Json(name = "sha256_hex") val sha256Hex: String = ""
 )
 
 @JsonClass(generateAdapter = true)
 data class CreateCreationResponseDto(
-    val creation: CreationDto
+    val creation: CreationDto,
+    val artifact: CreationArtifactMetaDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PublishCreationToDriveRequestDto(
+    @Json(name = "slot_index") val slotIndex: Int,
+    @Json(name = "file_name") val fileName: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PublishCreationToDriveResponseDto(
+    val published: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -251,4 +275,51 @@ data class IncomeAssessmentDto(
 @JsonClass(generateAdapter = true)
 data class AssessIncomeResponseDto(
     val assessment: IncomeAssessmentDto
+)
+
+@JsonClass(generateAdapter = true)
+data class TaskExecutionResultDto(
+    @Json(name = "task_id") val taskId: String = "",
+    val status: String = "",
+    val reason: String = "",
+    @Json(name = "linked_creation_id") val linkedCreationId: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RunTaskResponseDto(
+    val execution: TaskExecutionResultDto = TaskExecutionResultDto(),
+    val task: AciTaskDto
+)
+
+@JsonClass(generateAdapter = true)
+data class DueTasksReportDto(
+    @Json(name = "recovered_stale_leases") val recoveredStaleLeases: Int = 0,
+    @Json(name = "selected_count") val selectedCount: Int = 0,
+    @Json(name = "completed_count") val completedCount: Int = 0,
+    @Json(name = "failed_count") val failedCount: Int = 0,
+    @Json(name = "retry_scheduled_count") val retryScheduledCount: Int = 0,
+    @Json(name = "skipped_count") val skippedCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class RunDueTasksResponseDto(
+    val report: DueTasksReportDto = DueTasksReportDto()
+)
+
+@JsonClass(generateAdapter = true)
+data class DiscoveredResourceDto(
+    val id: String,
+    val name: String,
+    val category: String = "general",
+    @Json(name = "zero_cost_tier") val zeroCostTier: Boolean = true,
+    @Json(name = "pricing_note") val pricingNote: String = "",
+    @Json(name = "namibia_notes") val namibiaNotes: String = "",
+    @Json(name = "requires_approval") val requiresApproval: Boolean = true,
+    val capabilities: List<String> = emptyList(),
+    val limitations: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class DiscoverResourcesResponseDto(
+    val resources: List<DiscoveredResourceDto> = emptyList()
 )

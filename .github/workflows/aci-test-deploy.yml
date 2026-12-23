@@ -73,6 +73,7 @@ jobs:
           test -f migrations/0007_self_improvement_mission_cancel.sql
           test -f migrations/0008_persistent_memory_and_eval.sql
           test -f migrations/0009_tasks_integrations_income.sql
+          test -f migrations/0010_creation_artifacts_and_task_leases.sql
           npm run test:env:validate
           node -e '
             const fs = require("node:fs");
@@ -188,7 +189,7 @@ jobs:
           npm run test:env:validate
           npm run test:env:dry-run
 
-      - name: Stage 5 — Apply Migrations 0001–0009 to aci-test-db
+      - name: Stage 5 — Apply Migrations 0001–0010 to aci-test-db
         id: d1_migrate
         if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
         env:
@@ -204,7 +205,7 @@ jobs:
           fi
           npx wrangler d1 migrations apply aci-test-db --remote --config wrangler.test.toml --force
 
-      - name: Stage 6 — Verify Remote Test D1 Schema (Core 0001–0003 + Extended 0004–0009)
+      - name: Stage 6 — Verify Remote Test D1 Schema (Core 0001–0003 + Extended 0004–0010)
         id: d1_verify
         if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
         env:
@@ -271,7 +272,7 @@ jobs:
             echo "| 2. Config & Resource Validation | $(map_outcome '${{ steps.config_validate.outcome }}') |"
             echo "| 3. Wrangler Auth & D1/Worker Identity | $(map_outcome '${{ steps.wrangler_identity.outcome }}') |"
             echo "| 4. Typecheck, Tests, Config & Dry-Run | $(map_outcome '${{ steps.tests_and_dry_run.outcome }}') |"
-            echo "| 5. Remote D1 Migrations (0001–0009) | $(map_outcome '${{ steps.d1_migrate.outcome }}') |"
+            echo "| 5. Remote D1 Migrations (0001–0010) | $(map_outcome '${{ steps.d1_migrate.outcome }}') |"
             echo "| 6. Remote D1 Schema Verification (Core + Extended) | $(map_outcome '${{ steps.d1_verify.outcome }}') |"
             echo "| 7. Deploy Worker aci-test | $(map_outcome '${{ steps.worker_deploy.outcome }}') |"
             echo "| 8. Live Endpoint, Headers, Auth & Secret-Leak Verification | $(map_outcome '${{ steps.live_verify.outcome }}') |"

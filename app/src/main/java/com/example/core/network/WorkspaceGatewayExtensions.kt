@@ -7,6 +7,8 @@ import com.example.core.model.AiRouteDecisionInfo
 import com.example.core.model.AiRouteFallbackEntry
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
+import com.example.core.model.DiscoveredResourceItem
+import com.example.core.model.DueTasksRunSummary
 import com.example.core.model.IncomeOpportunityItem
 import com.example.core.model.IncomeRiskAssessment
 import com.example.core.model.IncomeSummaryTotals
@@ -113,9 +115,18 @@ suspend fun BackendGateway.createWorkspaceCreation(
     timeoutSeconds: Int,
     title: String,
     category: String,
-    summary: String
+    summary: String,
+    artifactFormat: String? = null
 ): Result<CreationArtifact> = executeWorkspaceProtected(rawUrl, timeoutSeconds) { api ->
-    api.createCreation(CreateCreationRequestDto(title = title, category = category, summary = summary))
+    api.createCreation(
+        CreateCreationRequestDto(
+            title = title,
+            category = category,
+            summary = summary,
+            artifactFormat = artifactFormat?.takeIf { it.isNotBlank() },
+            body = summary.takeIf { it.isNotBlank() }
+        )
+    )
 }.map { dto ->
     val c = dto.creation
     CreationArtifact(
@@ -128,9 +139,21 @@ suspend fun BackendGateway.createWorkspaceCreation(
         },
         summary = c.summary,
         updatedAtMillis = c.updatedAtMillis,
-        r2Key = c.r2Key
+        r2Key = c.r2Key ?: dto.artifact?.filename
     )
 }
+
+suspend fun BackendGateway.publishCreationToDrive(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    creationId: String,
+    slotIndex: Int
+): Result<Boolean> = executeWorkspaceProtected(rawUrl, timeoutSeconds) { api ->
+    api.publishCreationToDrive(
+        creationId = creationId,
+        request = PublishCreationToDriveRequestDto(slotIndex = slotIndex)
+    )
+}.map { it.published }
 
 suspend fun BackendGateway.fetchWorkspaceTasks(
     rawUrl: String,
@@ -186,6 +209,31 @@ suspend fun BackendGateway.retryWorkspaceTask(
     api.retryWorkspaceTask(taskId)
 }.map { it.task.toModel() }
 
+suspend fun BackendGateway.runWorkspaceTask(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    taskId: String
+): Result<Pair<String, AciTaskItem>> = executeWorkspaceProtected(rawUrl, timeoutSeconds) { api ->
+    api.runWorkspaceTask(taskId)
+}.map { resp -> resp.execution.status to resp.task.toModel() }
+
+suspend fun BackendGateway.runDueWorkspaceTasks(
+    rawUrl: String,
+    timeoutSeconds: Int
+): Result<DueTasksRunSummary> = executeWorkspaceProtected(rawUrl, timeoutSeconds) { api ->
+    api.runDueWorkspaceTasks(mapOf("max_concurrency" to 3, "max_tasks" to 6))
+}.map { resp ->
+    val r = resp.report
+    DueTasksRunSummary(
+        recoveredStaleLeases = r.recoveredStaleLeases,
+        selectedCount = r.selectedCount,
+        completedCount = r.completedCount,
+        failedCount = r.failedCount,
+        retryScheduledCount = r.retryScheduledCount,
+        skippedCount = r.skippedCount
+    )
+}
+
 suspend fun BackendGateway.fetchWorkspaceTaskHistory(
     rawUrl: String,
     timeoutSeconds: Int,
@@ -200,6 +248,28 @@ suspend fun BackendGateway.fetchIntegrationsCatalog(
 ): Result<List<IntegrationCatalogItem>> = executeWorkspaceProtected(rawUrl, timeoutSeconds) { api ->
     api.listIntegrations()
 }.map { it.integrations.map { row -> row.toModel() } }
+
+suspend fun BackendGateway.fetchDiscoveredResources(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    category: String? = null
+): Result<List<DiscoveredResourceItem>> = executeWorkspaceProtected(rawUrl, timeoutSeconds) { api ->
+    api.discoverResources(category = category, zeroCostOnly = true)
+}.map { resp ->
+    resp.resources.map { r ->
+        DiscoveredResourceItem(
+            id = r.id,
+            name = r.name,
+            category = r.category,
+            zeroCostTier = r.zeroCostTier,
+            pricingNote = r.pricingNote,
+            namibiaNotes = r.namibiaNotes,
+            requiresApproval = r.requiresApproval,
+            capabilities = r.capabilities,
+            limitations = r.limitations
+        )
+    }
+}
 
 suspend fun BackendGateway.setIntegrationApproval(
     rawUrl: String,

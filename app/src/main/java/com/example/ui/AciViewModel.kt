@@ -1294,7 +1294,12 @@ class AciViewModel(
 
     fun searchImprovementLearning() = selfImprovementController.searchLearning()
 
-    fun createNewCreation(title: String, category: String, summary: String) {
+    fun createNewCreation(
+        title: String,
+        category: String,
+        summary: String,
+        artifactFormat: String? = null
+    ) {
         viewModelScope.launch {
             val currentSettings = effectiveSettings()
             if (currentSettings.workerBaseUrl.isBlank()) {
@@ -1313,12 +1318,38 @@ class AciViewModel(
                 timeoutSeconds = currentSettings.timeoutSeconds,
                 title = title.trim(),
                 category = category,
-                summary = summary.trim()
+                summary = summary.trim(),
+                artifactFormat = artifactFormat
             ).onSuccess {
-                _uiNotice.value = "Saved creation '${it.title}' in D1."
+                val fmtNote = if (!artifactFormat.isNullOrBlank()) " with real .${artifactFormat.lowercase()} file" else ""
+                _uiNotice.value = "Saved creation '${it.title}'$fmtNote."
                 refreshCreations()
             }.onFailure { err ->
                 _uiNotice.value = err.localizedMessage ?: "Failed to create project."
+            }
+        }
+    }
+
+    fun publishCreationToDrive(creationId: String, slotIndex: Int) {
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank()) {
+                _uiNotice.value = "Configure your Worker URL in Settings before publishing to Drive."
+                return@launch
+            }
+            if (sessionStore.hydrateCacheIfNeeded() == null) {
+                _uiNotice.value = "Owner sign-in required before publishing to Drive."
+                return@launch
+            }
+            gateway.publishCreationToDrive(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                creationId = creationId,
+                slotIndex = slotIndex
+            ).onSuccess {
+                _uiNotice.value = "Published creation artifact to Google Drive slot DRV-0$slotIndex."
+            }.onFailure { err ->
+                _uiNotice.value = err.localizedMessage ?: "Failed to publish creation to Drive."
             }
         }
     }
@@ -1338,6 +1369,10 @@ class AciViewModel(
     fun cancelWorkspaceTask(taskId: String) = workspaceController.cancelTask(taskId)
 
     fun retryWorkspaceTask(taskId: String) = workspaceController.retryTask(taskId)
+
+    fun runWorkspaceTask(taskId: String) = workspaceController.runTask(taskId)
+
+    fun runDueWorkspaceTasks() = workspaceController.runDueTasks()
 
     fun openWorkspaceTaskHistory(task: AciTaskItem) = workspaceController.loadTaskHistory(task)
 

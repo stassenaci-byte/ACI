@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.AlertDialog
@@ -80,6 +81,8 @@ fun TasksScreen(
     onApproveTask: (String) -> Unit,
     onCancelTask: (String) -> Unit,
     onRetryTask: (String) -> Unit,
+    onRunTask: (String) -> Unit = {},
+    onRunDueTasks: () -> Unit = {},
     onOpenHistory: (AciTaskItem) -> Unit,
     onDismissHistory: () -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -126,17 +129,37 @@ fun TasksScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = { showCreateDialog = true },
-                        enabled = isConfigured,
-                        colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("tasks_create_button")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("New Task")
+                        Button(
+                            onClick = { showCreateDialog = true },
+                            enabled = isConfigured,
+                            colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("tasks_create_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("New Task")
+                        }
+                        OutlinedButton(
+                            onClick = onRunDueTasks,
+                            enabled = isConfigured && !state.isRunningTasks,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("tasks_run_due_button")
+                        ) {
+                            if (state.isRunningTasks) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AciBlueBright)
+                            } else {
+                                Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text("Run Due Queue")
+                            }
+                        }
                     }
                 }
             }
@@ -194,9 +217,11 @@ fun TasksScreen(
                 items(state.tasks, key = { it.id }) { task ->
                     TaskItemCard(
                         task = task,
+                        isRunning = state.isRunningTasks,
                         onApprove = { onApproveTask(task.id) },
                         onCancel = { onCancelTask(task.id) },
                         onRetry = { onRetryTask(task.id) },
+                        onRun = { onRunTask(task.id) },
                         onHistory = { onOpenHistory(task) }
                     )
                 }
@@ -287,9 +312,11 @@ fun TasksScreen(
 @Composable
 private fun TaskItemCard(
     task: AciTaskItem,
+    isRunning: Boolean,
     onApprove: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
+    onRun: () -> Unit,
     onHistory: () -> Unit
 ) {
     val (dot, bg, fg) = when (task.status) {
@@ -346,6 +373,20 @@ private fun TaskItemCard(
                     Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.size(4.dp))
                     Text("Approve")
+                }
+            }
+            if (task.status == WorkspaceTaskStatus.Pending) {
+                Button(
+                    onClick = onRun,
+                    enabled = !isRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("run_task_${task.id}")
+                ) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text("Run Now")
                 }
             }
             if (task.status == WorkspaceTaskStatus.Failed || task.status == WorkspaceTaskStatus.Paused) {

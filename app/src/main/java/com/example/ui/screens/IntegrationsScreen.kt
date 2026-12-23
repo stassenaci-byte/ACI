@@ -262,6 +262,33 @@ fun IntegrationsScreen(
                 items(state.integrations, key = { it.providerKey }) { item ->
                     IntegrationRowCard(item = item, onToggleApproval = { approved -> onToggleApproval(item.providerKey, approved) })
                 }
+                if (state.discoveredResources.isNotEmpty()) {
+                    item(key = "discover_header") {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Zero-Cost Resource Directory",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(state.discoveredResources, key = { "res_${it.id}" }) { res ->
+                        AciCard {
+                            Text(res.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
+                            Text(
+                                text = "${res.category} · ${if (res.zeroCostTier) "Zero-cost tier" else "Paid"} · ${if (res.requiresApproval) "Approval required" else "Ready"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AciBlueBright
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(res.pricingNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text("Namibia note: ${res.namibiaNotes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text("Limitations: ${res.limitations}", style = MaterialTheme.typography.labelSmall, color = StatusWarning)
+                        }
+                    }
+                }
             }
         }
     }

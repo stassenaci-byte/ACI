@@ -13,12 +13,16 @@
     <string name="nav_tasks">Tasks</string>
     <string name="nav_integrations">Integrations</string>
     <string name="nav_income">Opportunities</string>
+    <string name="nav_drawing">Drawing Studio</string>
 
     <!-- Content descriptions -->
     <string name="cd_settings">Open settings and backend controls</string>
     <string name="cd_connection_status">Backend connection status</string>
     <string name="cd_attach_file">Attach device file</string>
     <string name="cd_send_prompt">Send cognitive prompt</string>
+    <string name="cd_voice_input">Dictate prompt with voice input</string>
+    <string name="cd_read_aloud">Read response aloud</string>
+    <string name="cd_stop_aloud">Stop reading aloud</string>
     <string name="cd_back">Navigate back</string>
     <string name="cd_remove_file">Remove staged file</string>
     <string name="cd_refresh_status">Refresh backend status</string>

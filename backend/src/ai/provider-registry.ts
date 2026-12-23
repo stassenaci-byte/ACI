@@ -10,6 +10,7 @@ import {
   OpenAiCompatibleProvider,
 } from "./openai-compatible.js";
 import { ProviderError, type InferenceProvider } from "./provider.js";
+import { inspectWorkersAiConfig, WorkersAiProvider } from "./workers-ai.js";
 
 export interface ProviderDescriptor {
   id: string;
@@ -27,6 +28,7 @@ export interface ProviderDescriptor {
 export function listProviderDescriptors(env: Env): ProviderDescriptor[] {
   const secrets = inspectSecretStatus(env);
   const oai = inspectOpenAiCompatibleConfig(env);
+  const workersAi = inspectWorkersAiConfig(env);
 
   return [
     {
@@ -42,6 +44,18 @@ export function listProviderDescriptors(env: Env): ProviderDescriptor[] {
       note: secrets.geminiConfigured
         ? "Configured via GEMINI_API_KEY Worker secret."
         : "Not configured: set GEMINI_API_KEY via wrangler secret put GEMINI_API_KEY.",
+    },
+    {
+      id: "workers_ai",
+      display_name: "Cloudflare Workers AI",
+      configured: workersAi.configured,
+      zero_cost_compatible: true,
+      default_model: workersAi.model,
+      allowed_models: [workersAi.model],
+      streaming_supported: false,
+      structured_output_supported: true,
+      multimodal_supported: false,
+      note: workersAi.note,
     },
     {
       id: "openai_compatible",
@@ -70,12 +84,15 @@ export function resolveInferenceProvider(
   if (normalized === "gemini") {
     return new GeminiProvider(env);
   }
+  if (normalized === "workers_ai") {
+    return new WorkersAiProvider(env);
+  }
   if (normalized === "openai_compatible") {
     return new OpenAiCompatibleProvider(env);
   }
   throw new ProviderError(
     503,
     "AI_NOT_CONFIGURED",
-    `AI provider "${normalized}" is not configured on this deployment. Available provider adapters: gemini, openai_compatible.`
+    `AI provider "${normalized}" is not configured on this deployment. Available provider adapters: gemini, workers_ai, openai_compatible.`
   );
 }
