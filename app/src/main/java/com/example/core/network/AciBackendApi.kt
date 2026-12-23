@@ -35,7 +35,8 @@ data class AiConfigResponse(
     @Json(name = "default_model") val defaultModel: String = "gemini-3.5-flash-lite",
     @Json(name = "allowed_models") val allowedModels: List<String> = emptyList(),
     @Json(name = "streaming_supported") val streamingSupported: Boolean = true,
-    @Json(name = "structured_output_supported") val structuredOutputSupported: Boolean = true
+    @Json(name = "structured_output_supported") val structuredOutputSupported: Boolean = true,
+    val providers: List<AiProviderDescriptorDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -998,4 +999,82 @@ interface AciBackendApi {
     suspend fun getImprovementAudit(
         @Query("limit") limit: Int = 60
     ): Response<ImprovementAuditResponse>
+
+    @POST("v1/ai/route")
+    suspend fun routeAiTask(
+        @Body request: AiRouteRequestDto
+    ): Response<AiRouteResponseDto>
+
+    @POST("v1/creations")
+    suspend fun createCreation(
+        @Body request: CreateCreationRequestDto
+    ): Response<CreateCreationResponseDto>
+
+    @GET("v1/tasks")
+    suspend fun listWorkspaceTasks(
+        @Query("status") status: String? = null,
+        @Query("limit") limit: Int = 50
+    ): Response<TasksListResponseDto>
+
+    @POST("v1/tasks")
+    suspend fun createWorkspaceTask(
+        @Body request: CreateTaskRequestDto
+    ): Response<TaskMutationResponseDto>
+
+    @POST("v1/tasks/{taskId}/approve")
+    suspend fun approveWorkspaceTask(
+        @Path("taskId") taskId: String,
+        @Body request: TaskActionNoteRequestDto = TaskActionNoteRequestDto()
+    ): Response<TaskMutationResponseDto>
+
+    @POST("v1/tasks/{taskId}/cancel")
+    suspend fun cancelWorkspaceTask(
+        @Path("taskId") taskId: String,
+        @Body request: TaskActionNoteRequestDto = TaskActionNoteRequestDto()
+    ): Response<TaskMutationResponseDto>
+
+    @POST("v1/tasks/{taskId}/retry")
+    suspend fun retryWorkspaceTask(
+        @Path("taskId") taskId: String
+    ): Response<TaskMutationResponseDto>
+
+    @GET("v1/tasks/{taskId}/history")
+    suspend fun getWorkspaceTaskHistory(
+        @Path("taskId") taskId: String
+    ): Response<TaskHistoryResponseDto>
+
+    @GET("v1/integrations")
+    suspend fun listIntegrations(): Response<IntegrationsListResponseDto>
+
+    @POST("v1/integrations/{providerKey}/approval")
+    suspend fun setIntegrationApproval(
+        @Path("providerKey") providerKey: String,
+        @Body request: SetIntegrationApprovalRequestDto
+    ): Response<IntegrationMutationResponseDto>
+
+    @GET("v1/income/opportunities")
+    suspend fun listIncomeOpportunities(
+        @Query("status") status: String? = null
+    ): Response<IncomeListResponseDto>
+
+    @POST("v1/income/opportunities")
+    suspend fun createIncomeOpportunity(
+        @Body request: CreateIncomeOpportunityRequestDto
+    ): Response<IncomeMutationResponseDto>
+
+    @PATCH("v1/income/opportunities/{opportunityId}")
+    suspend fun updateIncomeOpportunity(
+        @Path("opportunityId") opportunityId: String,
+        @Body request: UpdateIncomeOpportunityRequestDto
+    ): Response<IncomeMutationResponseDto>
+
+    @HTTP(method = "DELETE", path = "v1/income/opportunities/{opportunityId}")
+    suspend fun deleteIncomeOpportunity(
+        @Path("opportunityId") opportunityId: String
+    ): Response<DeleteIncomeResponseDto>
+
+    @POST("v1/income/assess")
+    suspend fun assessIncomeOpportunity(
+        @Body request: AssessIncomeRequestDto
+    ): Response<AssessIncomeResponseDto>
 }

@@ -165,7 +165,10 @@ fun HomeScreen(
     onConversationSearchChange: (String) -> Unit = {},
     onRenameConversation: (String, String) -> Unit = { _, _ -> },
     onDeleteConversation: (String) -> Unit = {},
-    onRetryTurn: (ConversationTurn) -> Unit = {}
+    onRetryTurn: (ConversationTurn) -> Unit = {},
+    onNavigateToTasks: () -> Unit = {},
+    onNavigateToIntegrations: () -> Unit = {},
+    onNavigateToIncome: () -> Unit = {}
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
     var showModelDialog by remember { mutableStateOf(false) }
@@ -366,7 +369,10 @@ fun HomeScreen(
                             linkedDriveCount = driveSlots.count { it.status == DriveSlotStatus.Linked },
                             onConfigureEndpoint = onNavigateToSettings,
                             onOpenFiles = onNavigateToFiles,
-                            onOpenStorage = onNavigateToStorage
+                            onOpenStorage = onNavigateToStorage,
+                            onOpenTasks = onNavigateToTasks,
+                            onOpenIntegrations = onNavigateToIntegrations,
+                            onOpenIncome = onNavigateToIncome
                         )
                     }
                 } else {
@@ -886,7 +892,10 @@ private fun HomeWelcomeSurface(
     linkedDriveCount: Int,
     onConfigureEndpoint: () -> Unit,
     onOpenFiles: () -> Unit,
-    onOpenStorage: () -> Unit
+    onOpenStorage: () -> Unit,
+    onOpenTasks: () -> Unit = {},
+    onOpenIntegrations: () -> Unit = {},
+    onOpenIncome: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AciCard(elevated = true) {
@@ -1013,6 +1022,84 @@ private fun HomeWelcomeSurface(
                             }
                         )
                     }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = CharcoalSurface,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, CharcoalHairlineSubtle),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onOpenTasks)
+                    .testTag("home_open_tasks")
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "TASKS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Approvals",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AciBlueBright
+                    )
+                }
+            }
+            Surface(
+                color = CharcoalSurface,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, CharcoalHairlineSubtle),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onOpenIntegrations)
+                    .testTag("home_open_integrations")
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "AI ROUTER",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Services",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AciBlueBright
+                    )
+                }
+            }
+            Surface(
+                color = CharcoalSurface,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, CharcoalHairlineSubtle),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onOpenIncome)
+                    .testTag("home_open_income")
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "NAMIBIA",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Income",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AciBlueBright
+                    )
                 }
             }
         }

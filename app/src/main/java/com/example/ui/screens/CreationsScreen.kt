@@ -18,26 +18,36 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.CharcoalElevated
 import com.example.R
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.CreationArtifact
@@ -63,9 +73,11 @@ fun CreationsScreen(
     onRefreshCreations: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    onDownloadCreation: (CreationArtifact) -> Unit = {}
+    onDownloadCreation: (CreationArtifact) -> Unit = {},
+    onCreateCreation: (title: String, category: String, summary: String) -> Unit = { _, _, _ -> }
 ) {
     val isBackendConfigured = connectionState !is BackendConnectionState.NotConfigured
+    var showCreateDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -93,7 +105,7 @@ fun CreationsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Structured projects, synthesized documents, and generated artifacts stored in Cloudflare D1 & R2.",
+                                text = "Structured documents, code/app briefs, storyboards, and scripts stored D1-first (works with or without R2). External image/video/audio rendering activates only once an authorized provider is configured.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -142,6 +154,21 @@ fun CreationsScreen(
                                 modifier = Modifier.testTag("creation_filter_${category.name.lowercase()}")
                             )
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Button(
+                        onClick = { showCreateDialog = true },
+                        enabled = isBackendConfigured,
+                        colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("creations_new_button")
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("New Creation Project")
                     }
                 }
             }
@@ -240,6 +267,76 @@ fun CreationsScreen(
                 }
             }
         }
+    }
+
+    if (showCreateDialog) {
+        var title by remember { mutableStateOf("") }
+        var category by remember { mutableStateOf("document") }
+        var summary by remember { mutableStateOf("") }
+        val options = listOf(
+            "document" to "Document / Book",
+            "code" to "Code / App",
+            "media" to "Storyboard / Script",
+            "system" to "System Spec"
+        )
+
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            containerColor = CharcoalElevated,
+            title = { Text("New Creation (D1-First)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Project title") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("creation_dialog_title")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(options, key = { it.first }) { (wire, label) ->
+                            FilterChip(
+                                selected = category == wire,
+                                onClick = { category = wire },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = summary,
+                        onValueChange = { summary = it },
+                        label = { Text("Outline / brief / notes") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (category == "media") {
+                        Text(
+                            text = "Note: Saves structured storyboard, prompt pack, or script in D1. Live image/video/audio rendering requires external provider credentials.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (title.isNotBlank()) {
+                            onCreateCreation(title, category, summary)
+                            showCreateDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("creation_dialog_save")
+                ) {
+                    Text("Save to D1", color = AciBlueBright)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

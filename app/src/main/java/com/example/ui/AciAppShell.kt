@@ -62,10 +62,13 @@ import com.example.ui.components.ActiveTaskBanner
 import com.example.ui.screens.CreationsScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.IncomeScreen
+import com.example.ui.screens.IntegrationsScreen
 import com.example.ui.screens.KnowledgeScreen
 import com.example.ui.screens.SelfImprovementScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageScreen
+import com.example.ui.screens.TasksScreen
 import com.example.ui.theme.AciBlueBright
 import com.example.ui.theme.AciBlueContainer
 import com.example.ui.theme.CharcoalBase
@@ -79,6 +82,9 @@ object AciRoutes {
     const val ROUTE_STORAGE = "storage"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_IMPROVEMENTS = "improvements"
+    const val ROUTE_TASKS = "tasks"
+    const val ROUTE_INTEGRATIONS = "integrations"
+    const val ROUTE_INCOME = "income"
 }
 
 private data class TopLevelDestination(
@@ -134,7 +140,11 @@ fun AciAppShell(viewModel: AciViewModel) {
     val currentDestination = backStackEntry?.destination
     val currentRoute = currentDestination?.route ?: AciRoutes.ROUTE_HOME
     val isSettingsRoute = currentRoute == AciRoutes.ROUTE_SETTINGS
-    val isSecondaryRoute = isSettingsRoute || currentRoute == AciRoutes.ROUTE_IMPROVEMENTS
+    val isSecondaryRoute = isSettingsRoute ||
+        currentRoute == AciRoutes.ROUTE_IMPROVEMENTS ||
+        currentRoute == AciRoutes.ROUTE_TASKS ||
+        currentRoute == AciRoutes.ROUTE_INTEGRATIONS ||
+        currentRoute == AciRoutes.ROUTE_INCOME
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -163,6 +173,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val storageManagerState by viewModel.storageManagerState.collectAsStateWithLifecycle()
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val selfImprovementState by viewModel.selfImprovementState.collectAsStateWithLifecycle()
+    val workspaceState by viewModel.workspaceState.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val conversationSearchQuery by viewModel.conversationSearchQuery.collectAsStateWithLifecycle()
     val isLoadingConversations by viewModel.isLoadingConversations.collectAsStateWithLifecycle()
@@ -216,6 +227,9 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_STORAGE -> stringResource(R.string.nav_storage)
         AciRoutes.ROUTE_SETTINGS -> stringResource(R.string.nav_settings)
         AciRoutes.ROUTE_IMPROVEMENTS -> stringResource(R.string.nav_improvements)
+        AciRoutes.ROUTE_TASKS -> stringResource(R.string.nav_tasks)
+        AciRoutes.ROUTE_INTEGRATIONS -> stringResource(R.string.nav_integrations)
+        AciRoutes.ROUTE_INCOME -> stringResource(R.string.nav_income)
         else -> "ACI"
     }
 
@@ -387,7 +401,19 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onConversationSearchChange = viewModel::updateConversationSearchQuery,
                                 onRenameConversation = viewModel::renameConversation,
                                 onDeleteConversation = viewModel::deleteConversation,
-                                onRetryTurn = viewModel::retryTurn
+                                onRetryTurn = viewModel::retryTurn,
+                                onNavigateToTasks = {
+                                    navController.navigate(AciRoutes.ROUTE_TASKS) { launchSingleTop = true }
+                                    viewModel.refreshWorkspaceTasks()
+                                },
+                                onNavigateToIntegrations = {
+                                    navController.navigate(AciRoutes.ROUTE_INTEGRATIONS) { launchSingleTop = true }
+                                    viewModel.refreshIntegrations()
+                                },
+                                onNavigateToIncome = {
+                                    navController.navigate(AciRoutes.ROUTE_INCOME) { launchSingleTop = true }
+                                    viewModel.refreshIncomeOpportunities()
+                                }
                             )
                         }
 
@@ -416,7 +442,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onSelectCategory = viewModel::selectCreationCategory,
                                 onRefreshCreations = viewModel::refreshCreations,
                                 onNavigateToSettings = { openSettings() },
-                                onDownloadCreation = viewModel::downloadCreationArtifact
+                                onDownloadCreation = viewModel::downloadCreationArtifact,
+                                onCreateCreation = viewModel::createNewCreation
                             )
                         }
 
@@ -532,6 +559,46 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onToggleDiagnosticLogs = viewModel::updateDiagnosticLogsEnabled,
                                 onClearCompletedTasks = viewModel::clearCompletedTasks,
                                 onClearStagedFiles = viewModel::clearAllStagedFiles
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_TASKS) {
+                            TasksScreen(
+                                connectionState = connectionState,
+                                state = workspaceState,
+                                onRefresh = viewModel::refreshWorkspaceTasks,
+                                onCreateTask = viewModel::createWorkspaceTask,
+                                onApproveTask = viewModel::approveWorkspaceTask,
+                                onCancelTask = viewModel::cancelWorkspaceTask,
+                                onRetryTask = viewModel::retryWorkspaceTask,
+                                onOpenHistory = viewModel::openWorkspaceTaskHistory,
+                                onDismissHistory = viewModel::dismissWorkspaceTaskHistory,
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_INTEGRATIONS) {
+                            IntegrationsScreen(
+                                connectionState = connectionState,
+                                state = workspaceState,
+                                onRefresh = viewModel::refreshIntegrations,
+                                onToggleApproval = viewModel::toggleIntegrationApproval,
+                                onTestRoute = viewModel::runAiRoutePreview,
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_INCOME) {
+                            IncomeScreen(
+                                connectionState = connectionState,
+                                state = workspaceState,
+                                onRefresh = viewModel::refreshIncomeOpportunities,
+                                onCreateOpportunity = viewModel::createIncomeOpportunity,
+                                onAssessRisk = viewModel::assessIncomeRisk,
+                                onClearRiskAssessment = viewModel::clearIncomeRiskAssessment,
+                                onApproveStatus = viewModel::approveAndMarkIncomeOpportunity,
+                                onDeleteOpportunity = viewModel::deleteIncomeOpportunity,
+                                onNavigateToSettings = { openSettings() }
                             )
                         }
                     }

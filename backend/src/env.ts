@@ -24,6 +24,11 @@ export interface Env {
   ACI_BOOTSTRAP_SECRET?: string;
   GEMINI_API_KEY?: string;
   GITHUB_TOKEN?: string;
+
+  // Optional secondary OpenAI-compatible endpoint (e.g., local Ollama/LM Studio or free-tier compatible API)
+  OPENAI_COMPATIBLE_BASE_URL?: string;
+  OPENAI_COMPATIBLE_MODEL?: string;
+  OPENAI_COMPATIBLE_API_KEY?: string;
 }
 
 export interface SecretStatus {

@@ -29,11 +29,13 @@ import com.example.core.model.StagedFile
 import com.example.core.model.TurnEvalSummary
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
+import com.example.core.model.AciTaskItem
 import com.example.core.network.BackendApiException
 import com.example.core.network.ChatDriveContextDto
 import com.example.core.network.ChatSaveAsCreationDto
 import com.example.core.network.ChatSaveToDriveDto
 import com.example.core.network.ChatTurnRequest
+import com.example.core.network.createWorkspaceCreation
 import com.example.core.network.sendGroundedChatTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -190,6 +192,20 @@ class AciViewModel(
         onNotice = { msg -> _uiNotice.value = msg }
     )
 
+    private val workspaceController = AciWorkspaceController(
+        container = container,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        taskTracker = taskTracker,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
     val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
     val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
@@ -201,6 +217,7 @@ class AciViewModel(
     val storageManagerState: StateFlow<AutonomousStorageUiState> = storageController.storageManagerState
     val saveReplyAsCreationTitle: StateFlow<String?> = storageController.saveReplyAsCreationTitle
     val selfImprovementState: StateFlow<SelfImprovementUiState> = selfImprovementController.state
+    val workspaceState: StateFlow<WorkspaceUiState> = workspaceController.state
     val conversations: StateFlow<List<ConversationSummary>> = memoryConversationController.conversations
     val conversationSearchQuery: StateFlow<String> = memoryConversationController.conversationSearchQuery
     val isLoadingConversations: StateFlow<Boolean> = memoryConversationController.isLoadingConversations
@@ -221,6 +238,7 @@ class AciViewModel(
                     connector.resetOnUrlClearedOrSignOut()
                     storageController.resetOnUrlClearedOrSignOut()
                     selfImprovementController.resetOnUrlClearedOrSignOut()
+                    workspaceController.resetOnUrlClearedOrSignOut()
                     _uiNotice.value = notice
                 }
             }
@@ -609,6 +627,7 @@ class AciViewModel(
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
                 selfImprovementController.resetOnUrlClearedOrSignOut()
+                workspaceController.resetOnUrlClearedOrSignOut()
                 memoryConversationController.resetOnSignOut()
                 _activeConversationId.value = null
                 _conversationTurns.value = emptyList()
@@ -1019,6 +1038,7 @@ class AciViewModel(
                 connector.resetOnUrlClearedOrSignOut()
                 storageController.resetOnUrlClearedOrSignOut()
                 selfImprovementController.resetOnUrlClearedOrSignOut()
+                workspaceController.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
             } else if (runProbeAfterSave) {
                 probeBackendHealth(overrideUrl = trimmed)
@@ -1273,6 +1293,91 @@ class AciViewModel(
     fun updateImprovementLearningQuery(query: String) = selfImprovementController.updateLearningQuery(query)
 
     fun searchImprovementLearning() = selfImprovementController.searchLearning()
+
+    fun createNewCreation(title: String, category: String, summary: String) {
+        viewModelScope.launch {
+            val currentSettings = effectiveSettings()
+            if (currentSettings.workerBaseUrl.isBlank()) {
+                _uiNotice.value = "Configure your Worker URL in Settings before creating projects."
+                return@launch
+            }
+            if (sessionStore.hydrateCacheIfNeeded() == null) {
+                if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                    _ownerAuthState.value = OwnerAuthState.SignedOut
+                }
+                _uiNotice.value = "Owner sign-in required before saving a creation."
+                return@launch
+            }
+            gateway.createWorkspaceCreation(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                title = title.trim(),
+                category = category,
+                summary = summary.trim()
+            ).onSuccess {
+                _uiNotice.value = "Saved creation '${it.title}' in D1."
+                refreshCreations()
+            }.onFailure { err ->
+                _uiNotice.value = err.localizedMessage ?: "Failed to create project."
+            }
+        }
+    }
+
+    fun refreshWorkspaceTasks() = workspaceController.refreshTasks()
+
+    fun createWorkspaceTask(
+        title: String,
+        description: String,
+        taskType: String,
+        requiresApproval: Boolean,
+        approvalReason: String?
+    ) = workspaceController.createTask(title, description, taskType, requiresApproval, approvalReason)
+
+    fun approveWorkspaceTask(taskId: String) = workspaceController.approveTask(taskId)
+
+    fun cancelWorkspaceTask(taskId: String) = workspaceController.cancelTask(taskId)
+
+    fun retryWorkspaceTask(taskId: String) = workspaceController.retryTask(taskId)
+
+    fun openWorkspaceTaskHistory(task: AciTaskItem) = workspaceController.loadTaskHistory(task)
+
+    fun dismissWorkspaceTaskHistory() = workspaceController.dismissTaskHistory()
+
+    fun refreshIntegrations() = workspaceController.refreshIntegrations()
+
+    fun toggleIntegrationApproval(providerKey: String, approved: Boolean) =
+        workspaceController.toggleIntegrationApproval(providerKey, approved)
+
+    fun runAiRoutePreview(prompt: String, requiresMultimodal: Boolean) =
+        workspaceController.runRoutePreview(prompt, requiresMultimodal)
+
+    fun refreshIncomeOpportunities() = workspaceController.refreshIncome()
+
+    fun createIncomeOpportunity(
+        title: String,
+        platform: String,
+        upfrontCostUsd: Double,
+        namibiaEligibility: String,
+        paymentMethodsText: String,
+        notes: String
+    ) = workspaceController.createOpportunity(
+        title, platform, upfrontCostUsd, namibiaEligibility, paymentMethodsText, notes
+    )
+
+    fun assessIncomeRisk(
+        title: String,
+        platform: String,
+        upfrontCostUsd: Double,
+        namibiaEligibility: String,
+        description: String
+    ) = workspaceController.assessRisk(title, platform, upfrontCostUsd, namibiaEligibility, description)
+
+    fun clearIncomeRiskAssessment() = workspaceController.clearRiskAssessment()
+
+    fun approveAndMarkIncomeOpportunity(id: String, targetStatus: String) =
+        workspaceController.approveAndMarkOpportunity(id, targetStatus)
+
+    fun deleteIncomeOpportunity(id: String) = workspaceController.deleteOpportunity(id)
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

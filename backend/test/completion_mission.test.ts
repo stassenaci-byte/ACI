@@ -192,7 +192,17 @@ test("provider-independent AI registry exposes honest status and rejects unconfi
   assert.equal(openAiSlot?.configured, false);
 
   assert.equal(resolveInferenceProvider(env, "gemini").name, "gemini");
-  assert.throws(() => resolveInferenceProvider(env, "openai_compatible"), /not configured/i);
+  assert.throws(() => resolveInferenceProvider(env, "unknown_provider"), /not configured/i);
+  const oaiProvider = resolveInferenceProvider(env, "openai_compatible");
+  assert.equal(oaiProvider.name, "openai_compatible");
+  await assert.rejects(
+    () =>
+      oaiProvider.generate({
+        model: "unset",
+        messages: [{ role: "user", parts: [{ type: "text", text: "ping" }] }],
+      }),
+    /not configured/i
+  );
 
   const token = await bootstrapOwner(env);
   const res = await handleWorkerRequest(

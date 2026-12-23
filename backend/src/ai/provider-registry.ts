@@ -5,6 +5,10 @@ import {
   type Env,
 } from "../env.js";
 import { GeminiProvider } from "./gemini.js";
+import {
+  inspectOpenAiCompatibleConfig,
+  OpenAiCompatibleProvider,
+} from "./openai-compatible.js";
 import { ProviderError, type InferenceProvider } from "./provider.js";
 
 export interface ProviderDescriptor {
@@ -22,6 +26,8 @@ export interface ProviderDescriptor {
 
 export function listProviderDescriptors(env: Env): ProviderDescriptor[] {
   const secrets = inspectSecretStatus(env);
+  const oai = inspectOpenAiCompatibleConfig(env);
+
   return [
     {
       id: "gemini",
@@ -39,15 +45,19 @@ export function listProviderDescriptors(env: Env): ProviderDescriptor[] {
     },
     {
       id: "openai_compatible",
-      display_name: "OpenAI-Compatible Endpoint (Plug-in Slot)",
-      configured: false,
+      display_name: "OpenAI-Compatible Endpoint",
+      configured: oai.configured,
       zero_cost_compatible: true,
-      default_model: null,
-      allowed_models: [],
+      default_model: oai.model,
+      allowed_models: oai.model ? [oai.model] : [],
       streaming_supported: false,
-      structured_output_supported: false,
+      structured_output_supported: true,
       multimodal_supported: false,
-      note: "Adapter interface ready via InferenceProvider; no external endpoint configured.",
+      note: oai.configured
+        ? `Configured for endpoint ${oai.baseUrl} (model: ${oai.model}).`
+        : oai.validationError
+          ? `Configuration error: ${oai.validationError}`
+          : "Ready for optional OPENAI_COMPATIBLE_BASE_URL + OPENAI_COMPATIBLE_MODEL (e.g., local Ollama/LM Studio or free-tier compatible API).",
     },
   ];
 }
@@ -60,9 +70,12 @@ export function resolveInferenceProvider(
   if (normalized === "gemini") {
     return new GeminiProvider(env);
   }
+  if (normalized === "openai_compatible") {
+    return new OpenAiCompatibleProvider(env);
+  }
   throw new ProviderError(
     503,
     "AI_NOT_CONFIGURED",
-    `AI provider "${normalized}" is not configured on this deployment. Currently available provider adapter: gemini.`
+    `AI provider "${normalized}" is not configured on this deployment. Available provider adapters: gemini, openai_compatible.`
   );
 }

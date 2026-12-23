@@ -27,6 +27,7 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
   const github = inspectGitHubConfig(ctx.env);
   const providers = listProviderDescriptors(ctx.env);
   const gemini = providers.find((p) => p.id === "gemini");
+  const openaiCompatible = providers.find((p) => p.id === "openai_compatible");
   const r2Bound =
     isR2BucketBound(ctx.env, "ORIGINAL_FILES") ||
     isR2BucketBound(ctx.env, "DERIVED_FILES") ||
@@ -48,8 +49,10 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
       category: "ai_provider",
       auth_mode: "api_key_secret",
       zero_cost_tier: true,
-      runtime_configured: false,
-      description: "Provider-independent InferenceProvider slot ready for future free-tier or local adapters.",
+      runtime_configured: Boolean(openaiCompatible?.configured),
+      description:
+        openaiCompatible?.note ??
+        "Provider-independent InferenceProvider slot ready for future free-tier or local adapters.",
     },
     {
       provider_key: "google_drive",

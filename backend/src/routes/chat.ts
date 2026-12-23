@@ -6,6 +6,14 @@ import {
 } from "../ai/grounding.js";
 import { listProviderDescriptors } from "../ai/provider-registry.js";
 import {
+  buildRouterSummary,
+  classifyPromptTaskType,
+  recordProviderFailure,
+  recordProviderSuccess,
+  selectRouteForTask,
+  type RoutingTaskType,
+} from "../ai/model-router.js";
+import {
   ProviderError,
   type InferenceMessage,
   type InferencePart,
@@ -131,7 +139,55 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
     streaming_supported: true,
     structured_output_supported: true,
     providers: listProviderDescriptors(ctx.env),
+    router: buildRouterSummary(ctx.env),
   });
+}
+
+const VALID_ROUTING_TASKS = new Set<RoutingTaskType>([
+  "fast_qa",
+  "reasoning",
+  "coding",
+  "creative",
+  "document",
+  "multimodal",
+]);
+
+export async function handleRouteAiTask(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{
+    prompt?: string;
+    task_type?: string;
+    requires_multimodal?: boolean;
+    requires_json?: boolean;
+    prefer_low_cost?: boolean;
+    preferred_provider?: string | null;
+  }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const rawTaskType = parsed.data.task_type?.trim().toLowerCase();
+  let taskType: RoutingTaskType;
+  if (rawTaskType && VALID_ROUTING_TASKS.has(rawTaskType as RoutingTaskType)) {
+    taskType = rawTaskType as RoutingTaskType;
+  } else if (rawTaskType) {
+    return jsonError(400, "INVALID_TASK_TYPE", "Unsupported task_type for model routing.");
+  } else {
+    taskType = classifyPromptTaskType(parsed.data.prompt?.trim() ?? "", {
+      hasBinaryMedia: Boolean(parsed.data.requires_multimodal),
+    });
+  }
+
+  const decision = selectRouteForTask({
+    taskType,
+    requiresMultimodal: parsed.data.requires_multimodal,
+    requiresJson: parsed.data.requires_json,
+    preferLowCost: parsed.data.prefer_low_cost,
+    preferredProviderId: parsed.data.preferred_provider,
+    availableProviders: listProviderDescriptors(ctx.env),
+  });
+
+  return jsonOk({ decision });
 }
 
 export async function handleListConversations(ctx: RouteContext): Promise<Response> {
@@ -607,6 +663,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       fetchImpl: ctx.fetchImpl,
       signal: ctx.request.signal,
     });
+    recordProviderSuccess(result.provider);
 
     const completedAt = Math.max(Date.now(), now + 1);
     const userTurnId = crypto.randomUUID();
@@ -847,6 +904,11 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       quarantined_memory_count: retrievedMemory.quarantinedCount,
     });
   } catch (err) {
+    if (err instanceof ProviderError) {
+      recordProviderFailure("gemini", err.code, {
+        retryAfterSeconds: err.options?.retryAfterSeconds,
+      });
+    }
     const mapped = mapChatError(err);
     if (mapped) return mapped;
     throw err;
