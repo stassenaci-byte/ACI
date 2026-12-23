@@ -2,6 +2,9 @@ name: ACI Android Release Signing & Provenance
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - aci/android-release-signing-verification-main-20261222
 
 permissions:
   contents: read
