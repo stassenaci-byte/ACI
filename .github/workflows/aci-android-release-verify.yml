@@ -73,8 +73,27 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          RAW_KEYSTORE_BASE64="$KEYSTORE_BASE64"
+          # Accept either the raw value or a copied KEY=value line from the
+          # generated secrets file. Normalize whitespace and URL-safe Base64.
+          for prefix in "ACI_UPLOAD_KEYSTORE_BASE64=" "KEYSTORE_BASE64=" "ACI_UPLOAD_KEYSTORE_BASE64:" "KEYSTORE_BASE64:"; do
+            RAW_KEYSTORE_BASE64="${RAW_KEYSTORE_BASE64#"$prefix"}"
+          done
+          RAW_KEYSTORE_BASE64="${RAW_KEYSTORE_BASE64#\"}"
+          RAW_KEYSTORE_BASE64="${RAW_KEYSTORE_BASE64%\"}"
+          ENCODED_KEYSTORE="$(printf '%s' "$RAW_KEYSTORE_BASE64" | tr -d '[:space:]' | tr '_-' '/+')"
+          if ! [[ "$ENCODED_KEYSTORE" =~ ^[A-Za-z0-9+/]*={0,2}$ ]]; then
+            echo "::error::ACI_UPLOAD_KEYSTORE_BASE64 contains characters that are not valid Base64. Replace it with only the Base64 value from github-actions-secrets.txt."
+            exit 1
+          fi
+          case $(("${#ENCODED_KEYSTORE}" % 4)) in
+            1) echo "::error::ACI_UPLOAD_KEYSTORE_BASE64 has an invalid encoded length."; exit 1 ;;
+            2) ENCODED_KEYSTORE+="==" ;;
+            3) ENCODED_KEYSTORE+="=" ;;
+          esac
+          printf '%s' "$ENCODED_KEYSTORE" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
+          echo "Decoded keystore bytes: $(wc -c < "$KEYSTORE_PATH" | tr -d ' ')"
           keytool -list -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASSWORD >/dev/null
 
       # Use the repository's Gradle Wrapper directly. This avoids requiring
