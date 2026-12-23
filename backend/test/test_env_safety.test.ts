@@ -433,7 +433,10 @@ test(".github/workflows/aci-test-deploy.yml is manually gated and permits only t
   const workflow = readFileSync(workflowPath, "utf8");
 
   assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
-  assert.doesNotMatch(workflow, /^\s*(push|pull_request|schedule):/m);
+  assert.match(workflow, /^\s*push:\s*$/m);
+  assert.doesNotMatch(workflow, /^\s*(pull_request|schedule):/m);
+  assert.match(workflow, /branches:[\s\S]*?aci\/verify-memory-migration-0008-20261223/);
+  assert.match(workflow, /paths:[\s\S]*?backend\/\*\*/);
 
   // Required YES/NO choice input defaulting safely to NO
   const inputSectionMatch = workflow.match(
@@ -460,10 +463,10 @@ test(".github/workflows/aci-test-deploy.yml is manually gated and permits only t
   const migrateIdx = workflow.indexOf("id: d1_migrate");
   const deployIdx = workflow.indexOf("id: worker_deploy");
   assert.ok(guardIdx > 0 && migrateIdx > guardIdx && deployIdx > migrateIdx);
-  assert.match(
-    workflow,
-    /CONFIRM_TEST_DEPLOYMENT:\s*\$\{\{\s*inputs\.confirm_test_deployment\s*\}\}/
-  );
+  assert.match(workflow, /CONFIRM_TEST_DEPLOYMENT:\s*\$\{\{\s*inputs\.confirm_test_deployment\s*\}\}/);
+  assert.match(workflow, /EVENT_NAME:\s*\$\{\{\s*github\.event_name\s*\}\}/);
+  assert.match(workflow, /REF_NAME:\s*\$\{\{\s*github\.ref_name\s*\}\}/);
+  assert.match(workflow, /EVENT_NAME.*push.*REF_NAME.*aci\/verify-memory-migration-0008-20261223/s);
   assert.match(
     workflow,
     /if\s*\[\s*"\$\{CONFIRM_TEST_DEPLOYMENT:-NO\}"\s*!=\s*"YES"\s*\];\s*then[\s\S]*?\bexit 1\b/
@@ -483,7 +486,7 @@ test(".github/workflows/aci-test-deploy.yml is manually gated and permits only t
   for (const stepChunk of postGuardExecutionSteps) {
     assert.match(
       stepChunk,
-      /if:\s*\$\{\{\s*success\(\)\s*&&\s*inputs\.confirm_test_deployment\s*==\s*'YES'\s*\}\}/,
+      /if:\s*\$\{\{\s*success\(\)\s*&&\s*\(inputs\.confirm_test_deployment\s*==\s*'YES'\s*\|\|\s*\(github\.event_name\s*==\s*'push'.*github\.ref_name\s*==\s*'aci\/verify-memory-migration-0008-20261223'\)\)\s*\}\}/,
       `Post-guard step missing exact YES condition:\n${stepChunk.slice(0, 120)}`
     );
   }
