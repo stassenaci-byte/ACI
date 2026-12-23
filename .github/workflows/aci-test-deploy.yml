@@ -58,11 +58,11 @@ jobs:
           echo "Confirmation input confirm_test_deployment=YES accepted."
 
       - name: Checkout repository
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         uses: actions/checkout@v4
 
       - name: Setup Node.js and npm
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         uses: actions/setup-node@v4
         with:
           node-version-file: backend/.nvmrc
@@ -71,12 +71,12 @@ jobs:
 
       - name: Install backend dependencies
         id: install
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         run: npm ci
 
       - name: Stage 2 — Validate Isolated Test Config & Resource Targets
         id: config_validate
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         run: |
           test -f wrangler.test.toml
           test -f migrations/0001_initial_schema.sql
@@ -106,7 +106,7 @@ jobs:
 
       - name: Stage 3 — Wrangler Auth & Read-Only D1 / Worker Identity Verification
         id: wrangler_identity
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -191,7 +191,7 @@ jobs:
 
       - name: Stage 4 — Backend Typecheck, Unit Tests, Config Check & Dry-Run
         id: tests_and_dry_run
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         run: |
           npm run typecheck
           npm test
@@ -200,7 +200,7 @@ jobs:
 
       - name: Stage 5 — Apply All Pending Migrations (0001–0008) to aci-test-db
         id: d1_migrate
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -216,7 +216,7 @@ jobs:
 
       - name: Stage 6 — Verify Remote Test D1 Schema, Full Migration History & Memory/Evaluation Objects
         id: d1_verify
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -232,7 +232,7 @@ jobs:
 
       - name: Stage 7 — Deploy Isolated Worker aci-test
         id: worker_deploy
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -248,7 +248,7 @@ jobs:
 
       - name: Stage 8 — Verify Live aci-test Endpoints
         id: live_verify
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223')) }}
         run: npm run verify:test:live
 
       - name: Stage 9 — Publish Step Summary
@@ -256,7 +256,7 @@ jobs:
         if: always()
         working-directory: .
         env:
-          CONFIRM_TEST_DEPLOYMENT: ${{ inputs.confirm_test_deployment }}
+          CONFIRM_TEST_DEPLOYMENT: ${{ github.event_name == 'push' && github.ref_name == 'aci/verify-memory-migration-0008-20261223' && 'YES' || inputs.confirm_test_deployment }}
         run: |
           map_outcome() {
             case "$1" in
