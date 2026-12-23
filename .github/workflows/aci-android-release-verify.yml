@@ -23,7 +23,6 @@ jobs:
     env:
       ACI_EXPECTED_APPLICATION_ID: com.aistudio.aci.k7m4xp
       ACI_DEVELOPER_DISPLAY_NAME: Stassen
-      KEYSTORE_PATH: ${{ runner.temp }}/aci-upload-key.jks
       STORE_PASSWORD: ${{ secrets.ACI_UPLOAD_STORE_PASSWORD }}
       KEY_PASSWORD: ${{ secrets.ACI_UPLOAD_KEY_PASSWORD }}
 
@@ -68,6 +67,7 @@ jobs:
 
       - name: Restore ACI upload keystore without exposing it
         env:
+          KEYSTORE_PATH: ${{ runner.temp }}/aci-upload-key.jks
           KEYSTORE_BASE64: ${{ secrets.ACI_UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ACI_UPLOAD_STORE_PASSWORD }}
         run: |
@@ -80,6 +80,8 @@ jobs:
       # Use the repository's Gradle Wrapper directly. This avoids requiring
       # a third-party action to be allow-listed in repository Actions policy.
       - name: Build release APK using ACI's configured upload signing key
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/aci-upload-key.jks
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -126,5 +128,7 @@ jobs:
 
       - name: Remove temporary signing material
         if: always()
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/aci-upload-key.jks
         run: |
           rm -f "$KEYSTORE_PATH"
