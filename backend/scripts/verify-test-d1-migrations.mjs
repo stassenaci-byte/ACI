@@ -80,7 +80,7 @@ function main() {
 
   const migrationDirectory = resolve("migrations");
   const localMigrationNames = readdirSync(migrationDirectory)
-    .filter((name) => /^\\d{4}_.+\\.sql$/.test(name))
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
     .sort();
   if (!localMigrationNames.includes(REQUIRED_MEMORY_EVAL_MIGRATION)) {
     throw new Error(`Required migration ${REQUIRED_MEMORY_EVAL_MIGRATION} is missing locally.`);
