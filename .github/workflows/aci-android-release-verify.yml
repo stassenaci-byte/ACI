@@ -77,9 +77,8 @@ jobs:
           test -s "$KEYSTORE_PATH"
           keytool -list -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASSWORD >/dev/null
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
+      # Use the repository's Gradle Wrapper directly. This avoids requiring
+      # a third-party action to be allow-listed in repository Actions policy.
       - name: Build release APK using ACI's configured upload signing key
         run: |
           set -euo pipefail
