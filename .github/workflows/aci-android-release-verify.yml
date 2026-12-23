@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - aci/android-release-signing-verification-main-20261222
 
 permissions:
