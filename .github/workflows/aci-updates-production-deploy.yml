@@ -63,9 +63,9 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'NODE'
           const base = process.env.ACI_WORKER_URL;
-          const health = await fetch(`${base}/health`);
+          const health = await fetch(`${base}/v1/health`);
           if (!health.ok) throw new Error(`Health endpoint returned ${health.status}`);
-          const probe = await fetch(`${base}/v1/updates/check`);
+          const probe = await fetch(`${base}/v1/updates/latest?current_version_code=2`);
           if (![401, 403].includes(probe.status)) {
             throw new Error(`Unauthenticated update check should be blocked, got HTTP ${probe.status}`);
           }
