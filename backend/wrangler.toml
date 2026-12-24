@@ -36,4 +36,4 @@ migrations_dir = "migrations"
 # - GOOGLE_OAUTH_CLIENT_ID    (Google Cloud OAuth 2.0 Web Client ID)
 # - GOOGLE_OAUTH_CLIENT_SECRET (Google Cloud OAuth 2.0 Web Client Secret)
 # - ACI_BOOTSTRAP_SECRET      (secret passphrase required for first-run owner claim)
-# - GITHUB_TOKEN              (fine-grained token restricted to this repository; Contents read/write)
+# - ACI_GH_TOKEN              (fine-grained token restricted to this repository; Contents read/write)
