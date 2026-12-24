@@ -83,6 +83,41 @@ test("dynamic UTC clock replaces any hardcoded March 2026 cutoff in /v1/ai/confi
   assert.ok(body.free_live_sources.every((s) => s.requires_key === false));
 });
 
+test("knowledge freshness remains non-fatal and reports migration 0011 as required on older D1 schemas", async () => {
+  const { env } = createTestEnv();
+  const { token } = await bootstrapOwner(env);
+  await env.DB.prepare("DROP TABLE knowledge_retrieval_logs").run();
+
+  const status = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/freshness/status", {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    env
+  );
+  assert.equal(status.status, 503);
+  const statusBody = (await status.json()) as { error?: { code?: string } };
+  assert.equal(statusBody.error?.code, "KNOWLEDGE_FRESHNESS_SCHEMA_NOT_READY");
+
+  const retrieve = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/freshness/retrieve", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: "latest public information", persist: false }),
+    }),
+    env,
+    async () => new Response("not found", { status: 404 })
+  );
+  assert.equal(retrieve.status, 200);
+  const retrieveBody = (await retrieve.json()) as {
+    audit_log_persisted: boolean;
+    persistence_available: boolean;
+    persistence_warning: string | null;
+  };
+  assert.equal(retrieveBody.audit_log_persisted, false);
+  assert.equal(retrieveBody.persistence_available, false);
+  assert.match(retrieveBody.persistence_warning ?? "", /migration 0011/i);
+});
+
 test("all knowledge freshness endpoints reject unauthenticated callers with 401", async () => {
   const { env } = createTestEnv();
   const requests = [
