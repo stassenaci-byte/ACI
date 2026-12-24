@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - "backend/src/ai/knowledge-freshness.ts"
+      - "backend/src/db/knowledge-freshness.ts"
       - "backend/src/routes/updates.ts"
       - "backend/src/index.ts"
       - "backend/src/http/router.ts"
