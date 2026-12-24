@@ -917,6 +917,7 @@ private fun KnowledgeVersionHistoryDialog(
     versions: List<KnowledgeVersionItem>?,
     onDismiss: () -> Unit
 ) {
+    val availableVersions = versions.orEmpty()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CharcoalElevated,
@@ -924,7 +925,7 @@ private fun KnowledgeVersionHistoryDialog(
         text = {
             when {
                 isLoading -> CircularProgressIndicator(color = AciBlueBright)
-                versions.isNullOrEmpty() -> Text(
+                availableVersions.isEmpty() -> Text(
                     "No preserved revisions are available for this memory item.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -933,7 +934,7 @@ private fun KnowledgeVersionHistoryDialog(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(versions, key = { it.id }) { version ->
+                    items(availableVersions, key = { it.id }) { version ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = "Revision \${version.revisionNumber} · \${version.freshnessStatus.label}",
