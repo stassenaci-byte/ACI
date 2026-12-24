@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: aci-android-release-verification
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   release:
