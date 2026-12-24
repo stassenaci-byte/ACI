@@ -14,6 +14,7 @@ export interface Env {
   GEMINI_ALLOWED_MODELS?: string;
   GITHUB_REPO?: string;
   GITHUB_BASE_BRANCH?: string;
+  GITHUB_KNOWLEDGE_BRANCH?: string;
   SELF_IMPROVEMENT_MAX_RETRIES?: string;
   SELF_IMPROVEMENT_MAX_CONCURRENCY?: string;
 
