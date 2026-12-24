@@ -352,7 +352,40 @@ export async function handleKnowledgeFreshnessStatus(ctx: RouteContext): Promise
     return knowledgeFreshnessSchemaUnavailable();
   }
 
+  let freshnessStorageReady = false;
+  try {
+    const [tables, columns] = await Promise.all([
+      ctx.env.DB.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('knowledge_versions', 'knowledge_retrieval_logs')"
+      ).all<{ name: string }>(),
+      ctx.env.DB.prepare("PRAGMA table_info(memory_items)").all<{ name: string }>(),
+    ]);
+    const tableNames = new Set(tables.results.map((row) => row.name));
+    const columnNames = new Set(columns.results.map((row) => row.name));
+    const requiredColumns = [
+      "source_url",
+      "freshness_status",
+      "published_at",
+      "retrieved_at",
+      "last_verified_at",
+      "expires_at",
+      "superseded_by_id",
+      "revision_number",
+      "last_refresh_error",
+    ];
+    freshnessStorageReady =
+      tableNames.has("knowledge_versions") &&
+      tableNames.has("knowledge_retrieval_logs") &&
+      requiredColumns.every((column) => columnNames.has(column));
+  } catch {
+    freshnessStorageReady = false;
+  }
+
   return jsonOk({
+    storage_ready: freshnessStorageReady,
+    storage_warning: freshnessStorageReady
+      ? null
+      : "Persistent freshness metadata, retrieval logs, and revision history require D1 migration 0011_knowledge_freshness_and_retrieval.sql.",
     current_utc_time: clock.isoUtc,
     current_date_utc: clock.dateUtc,
     current_epoch_ms: clock.epochMs,
