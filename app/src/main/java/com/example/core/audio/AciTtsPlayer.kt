@@ -1,6 +1,8 @@
 package com.example.core.audio
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.Composable
@@ -15,12 +17,16 @@ import java.util.UUID
 
 /**
  * Zero-cost, zero-permission on-device TextToSpeech reader for ACI replies and creations.
+ * Dispatches UtteranceProgressListener callbacks onto the main thread and guards against
+ * stale utterance callbacks overwriting a newer utterance's state.
  */
 class AciTtsPlayer(context: Context) {
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var isReady = false
     private var pendingText: String? = null
+    private var pendingTagId: String? = null
     var isSpeaking: Boolean by mutableStateOf(false)
         private set
     var activeUtteranceId: String? by mutableStateOf(null)
@@ -29,29 +35,44 @@ class AciTtsPlayer(context: Context) {
     init {
         runCatching {
             tts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale.getDefault()
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            isSpeaking = true
-                            activeUtteranceId = utteranceId
-                        }
+                mainHandler.post {
+                    if (status == TextToSpeech.SUCCESS) {
+                        tts?.language = Locale.getDefault()
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                mainHandler.post {
+                                    isSpeaking = true
+                                    activeUtteranceId = utteranceId
+                                }
+                            }
 
-                        override fun onDone(utteranceId: String?) {
-                            isSpeaking = false
-                            activeUtteranceId = null
-                        }
+                            override fun onDone(utteranceId: String?) {
+                                mainHandler.post {
+                                    if (activeUtteranceId == null || activeUtteranceId == utteranceId) {
+                                        isSpeaking = false
+                                        activeUtteranceId = null
+                                    }
+                                }
+                            }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            isSpeaking = false
-                            activeUtteranceId = null
-                        }
-                    })
-                    isReady = true
-                    pendingText?.let {
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                mainHandler.post {
+                                    if (activeUtteranceId == null || activeUtteranceId == utteranceId) {
+                                        isSpeaking = false
+                                        activeUtteranceId = null
+                                    }
+                                }
+                            }
+                        })
+                        isReady = true
+                        val queuedText = pendingText
+                        val queuedTag = pendingTagId
                         pendingText = null
-                        speak(it)
+                        pendingTagId = null
+                        if (queuedText != null) {
+                            speak(queuedText, queuedTag ?: UUID.randomUUID().toString())
+                        }
                     }
                 }
             }
@@ -63,6 +84,7 @@ class AciTtsPlayer(context: Context) {
         if (cleaned.isEmpty()) return
         if (!isReady) {
             pendingText = cleaned
+            pendingTagId = tagId
             return
         }
         val engine = tts ?: return
@@ -73,6 +95,7 @@ class AciTtsPlayer(context: Context) {
 
     fun stop() {
         pendingText = null
+        pendingTagId = null
         runCatching { tts?.stop() }
         isSpeaking = false
         activeUtteranceId = null
@@ -80,6 +103,7 @@ class AciTtsPlayer(context: Context) {
 
     fun shutdown() {
         stop()
+        mainHandler.removeCallbacksAndMessages(null)
         runCatching { tts?.shutdown() }
         tts = null
         isReady = false

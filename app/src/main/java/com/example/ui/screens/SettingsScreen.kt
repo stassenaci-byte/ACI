@@ -1,9 +1,13 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +28,11 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Visibility
@@ -64,12 +71,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.data.LocalBackupExporter
+import com.example.core.data.LocalStorageUsageReport
+import com.example.core.device.DeviceCapabilityInspector
 import com.example.core.model.AciSettings
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.BackgroundTask
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.OwnerAuthState
 import com.example.core.model.TaskStatus
+import kotlinx.coroutines.launch
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AciBlueBright
@@ -380,6 +395,10 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "settings_local_storage_resources") {
+                LocalStorageAndResourcesCard()
             }
 
             if (settings.diagnosticLogsEnabled) {
@@ -1191,3 +1210,164 @@ private fun TaskLogRow(task: BackgroundTask) {
         )
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LocalStorageAndResourcesCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var usage by remember { mutableStateOf<LocalStorageUsageReport?>(null) }
+    var isExporting by remember { mutableStateOf(false) }
+    var isRestoring by remember { mutableStateOf(false) }
+    val capability = remember(context) { DeviceCapabilityInspector.inspect(context) }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !isRestoring) {
+            isRestoring = true
+            scope.launch {
+                runCatching {
+                    val jsonText = context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)
+                        ?.use { it.readText() }
+                        ?: error("Could not read selected backup file.")
+                    val merged = LocalBackupExporter.mergeBackupJson(context, jsonText)
+                    usage = LocalBackupExporter.inspectStorageUsage(context)
+                    Toast.makeText(
+                        context,
+                        "Merged ${merged.conversationsMerged} chat(s), ${merged.turnsMerged} turn(s), ${merged.memoriesMerged} memory item(s).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }.onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        "Backup restore failed: ${err.message ?: "invalid backup file"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                isRestoring = false
+            }
+        }
+    }
+
+    LaunchedEffect(context) {
+        usage = runCatching { LocalBackupExporter.inspectStorageUsage(context) }.getOrNull()
+    }
+
+    AciCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Memory,
+                contentDescription = null,
+                tint = AciBlueBright
+            )
+            Text(
+                text = "Local Storage & Device Resources",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Device Compute: ${capability.cpuCores} CPU cores · ${capability.availableRamMb} MB free / ${capability.totalRamMb} MB RAM · Tier: ${capability.recommendedTier}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = capability.explanation,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        HorizontalDivider(color = CharcoalHairlineSubtle)
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val report = usage
+        if (report != null) {
+            Text(
+                text = "ACI Private Storage: ${LocalBackupExporter.formatBytes(report.totalAciPrivateBytes)} used · ${LocalBackupExporter.formatBytes(report.freeDeviceBytes)} free on device\n" +
+                    "Saved locally: ${report.conversationCount} conversation(s), ${report.turnCount} turn(s), ${report.memoryItemCount} memory item(s), ${report.stagedFileCount} staged file(s).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Text(
+                text = "Inspecting private app storage...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Retention policy: ACI never automatically deletes stored files, memories, or conversations before you export or explicitly delete them. Uninstalling the app or clearing app data removes local-only records unless backed up first.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    if (isExporting) return@OutlinedButton
+                    isExporting = true
+                    scope.launch {
+                        runCatching {
+                            val file = LocalBackupExporter.exportBackupToFile(context)
+                            val shareIntent = LocalBackupExporter.buildShareIntent(context, file)
+                            context.startActivity(Intent.createChooser(shareIntent, "Export ACI Local Backup"))
+                            usage = LocalBackupExporter.inspectStorageUsage(context)
+                        }.onFailure { err ->
+                            Toast.makeText(
+                                context,
+                                "Backup export failed: ${err.message ?: "unknown error"}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        isExporting = false
+                    }
+                },
+                enabled = !isExporting && !isRestoring,
+                border = BorderStroke(1.dp, CharcoalHairline),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_export_backup_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SaveAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(if (isExporting) "Exporting..." else "Export Backup (JSON)")
+            }
+
+            OutlinedButton(
+                onClick = { restoreLauncher.launch(arrayOf("application/json", "text/plain")) },
+                enabled = !isExporting && !isRestoring,
+                border = BorderStroke(1.dp, CharcoalHairline),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_restore_backup_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Restore,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(if (isRestoring) "Restoring..." else "Restore Backup")
+            }
+        }
+    }
+}
+

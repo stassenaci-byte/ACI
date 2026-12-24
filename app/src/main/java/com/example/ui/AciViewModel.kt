@@ -1249,7 +1249,12 @@ class AciViewModel(
 
     fun refreshGitHubKnowledge() = storageController.refreshGitHubKnowledge()
 
-    fun saveGitHubKnowledge(path: String, content: String) = storageController.saveGitHubKnowledge(path, content)
+    fun readGitHubKnowledge(path: String) = storageController.readGitHubKnowledge(path)
+
+    fun dismissOpenedGitHubDocument() = storageController.dismissOpenedGitHubDocument()
+
+    fun saveGitHubKnowledge(path: String, content: String, expectedSha: String? = null) =
+        storageController.saveGitHubKnowledge(path, content, expectedSha)
 
     fun uploadStagedFileToR2(file: StagedFile) = storageController.uploadStagedFileToR2(file)
 

@@ -110,7 +110,7 @@ fun CreationsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Structured documents, code/app briefs, storyboards, and scripts stored D1-first (works with or without R2). External image/video/audio rendering activates only once an authorized provider is configured.",
+                                text = "Generates real downloadable .DOCX, .XLSX, .CSV, .PPTX, .HTML, .SVG, .OBJ, .STL, .WAV, .MD, and .JSON files stored D1-first (with optional Drive publishing & on-device Drawing Studio). Photorealistic AI image/video rendering requires external GPU providers.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -334,7 +334,10 @@ fun CreationsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyRow(
+                        modifier = Modifier.testTag("creation_format_row"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         items(formats, key = { it }) { fmt ->
                             FilterChip(
                                 selected = artifactFormat == fmt,

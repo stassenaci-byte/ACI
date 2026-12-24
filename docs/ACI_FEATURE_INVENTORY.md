@@ -1,6 +1,6 @@
 # ACI — Feature Inventory (Verified Codebase Audit)
 
-Last updated after the Master Mission integration pass (Model Router, OpenAI-compatible plug-in adapter, Android Tasks/Integrations/Income/Device Capability UI, and D1-first Creation workflow).
+Last updated after the Full Intelligence & Capability Expansion pass (real routed inference & failover, Cloudflare Workers AI adapter, real downloadable multi-format Creation generators & Drive publishing, autonomous task executor with leases/retry backoff/cron, zero-cost resource discovery, on-device Drawing Studio, zero-permission voice input & offline TTS, and local-first JSON backup/restore + storage telemetry).
 
 Legend:
 - **Impl** = implemented in source code
@@ -14,18 +14,18 @@ Legend:
 |---|---|---|---|---|---|---|
 | Health & Root | `GET /`, `GET /v1/health` | Yes | Yes | Yes | Pending | Public probe; reports D1/R2/secret readiness flags only. |
 | Owner Auth | `POST /v1/owner/bootstrap`, `login`, `logout`, `GET /v1/owner/session` | Yes | Yes | Yes | Pending | PBKDF2 password hashing, hashed session tokens, `requireOwnerSession` on all protected routes. |
-| Google Drive (5-slot) | `/v1/drive/slots`, OAuth start/callback, refresh, disconnect, account, files CRUD, resumable upload, sync, index | Yes | Yes | Yes | Pending | Encrypted tokens (`TOKEN_ENCRYPTION_KEY`); requires live OAuth credentials. |
+| Google Drive (5-slot) | `/v1/drive/slots`, OAuth start/callback, refresh, disconnect, account, files CRUD, resumable upload, sync, index | Yes | Yes | Yes | Pending | Encrypted tokens (`TOKEN_ENCRYPTION_KEY`); `readwrite` mode requires full `drive` scope; needs live OAuth credentials. |
 | Document Ingestion | `POST /v1/drive/slots/:slotIndex/files/:fileId/ingest`, `office-zip-extract.ts` | Yes | Yes | Yes | Pending | Pure-JS ZIP/DOCX/XLSX/PPTX XML extraction with zip-bomb caps (`512 KiB/entry`, `1 MiB total`) and path-traversal rejection. |
-| AI Config & Provider Registry | `GET /v1/ai/config`, `POST /v1/ai/route`, `provider-registry.ts`, `model-router.ts`, `openai-compatible.ts` | Yes | Yes | Yes | Pending | Gemini primary (`gemini-3.5-flash-lite`), optional OpenAI-compatible HTTP adapter (SSRF-validated), capability-based routing + cooldown tracking + queue guidance. |
-| Grounded Chat & Streaming | `POST /v1/chat/turns`, conversation list/update/delete/turns | Yes | Yes | Yes | Pending | Idempotent `client_message_id`, SSE streaming, Drive grounding, memory fencing, response self-evaluation. |
+| AI Config, Providers & Routed Inference | `GET /v1/ai/config`, `POST /v1/ai/route`, `provider-registry.ts`, `model-router.ts`, `routed-inference.ts`, `workers-ai.ts`, `openai-compatible.ts` | Yes | Yes | Yes | Pending | 3 adapters (`gemini` primary `gemini-3.5-flash-lite`, `workers_ai` Cloudflare Workers AI binding, `openai_compatible` SSRF-safe HTTP); sequential failover, cooldown tracking, sole-provider recovery, and optional outage queueing into `aci_tasks`. |
+| Grounded Chat & Streaming | `POST /v1/chat/turns`, conversation list/update/delete/turns | Yes | Yes | Yes | Pending | Both non-streaming and streaming turns execute through `executeRoutedInference` / `prepareRoutedStream`; returns `routing_decision` (and `queued_task_id` on outage when requested); preserves flat `{ error, code, message }` error shape. |
 | Persistent Memory & Eval | `/v1/memory/summary`, `items` CRUD, `retrieve`, `evaluations` | Yes | Yes | Yes | Pending | `<untrusted_memory_context>` fencing, prompt-injection quarantine, Room v2 local cache. |
-| Creations Workspace | `GET /v1/creations`, `POST /v1/creations`, detail, download, delete | Yes | Yes | Yes | Pending | D1-first creation works without R2; optional R2 binary artifacts with explicit delete confirmation. |
+| Creations Workspace & Real Artifact Generators | `GET/POST /v1/creations`, `/:id`, `/download`, `/generate`, `/publish-drive`, `delete`, `creations/zip-writer.ts`, `creations/generators.ts`, `db/creation-artifacts.ts` | Yes | Yes | Yes | Pending | Real downloadable binary/text files stored in D1 (`creation_artifacts`) with `X-ACI-SHA256`: `.docx`, `.xlsx`, `.pptx`, `.csv`, `.html`, `.svg`, `.obj`, `.stl`, `.wav` (RIFF/WAVE), `.md`, `.json`, plus versioned regeneration and multipart Drive publishing. |
 | Files & Optional R2 Storage | `/v1/files/*`, `/v1/storage/status`, `maintain`, `audit`, `quarantine`, `restore` | Yes | Yes | Yes | Pending | Graceful degradation when R2 buckets are unbound. |
-| Autonomous Tasks & History | `GET/POST /v1/tasks`, `PATCH /v1/tasks/:id`, `approve`, `cancel`, `retry`, `history` | Yes | Yes | Yes | Pending | Enforces `OWNER_APPROVAL_REQUIRED` (403) before running/completing gated tasks; retry cap (409); immutable `aci_task_events`. |
-| Integrations Catalog | `GET /v1/integrations`, `POST /v1/integrations/:providerKey/approval` | Yes | Yes | Yes | Pending | Secret-free catalog reporting real runtime status + owner approval state. |
-| Income & Opportunity Tracker | `GET/POST /v1/income/opportunities`, `PATCH`, `DELETE`, `POST /v1/income/assess` | Yes | Yes | Yes | Pending | Deterministic scam/fee/Namibia-eligibility check, `OWNER_APPROVAL_REQUIRED` (403) before `applied`/`active`, net earned/expense summary. |
-| Self-Improvement Engine | `/v1/improvements/*` (status, analyze, capabilities, proposals CRUD/plan/generate/submit-pr/check-ci/verify/repair/decision, missions, metrics, benchmarks, learning, audit, github/check) | Yes | Yes | Yes | Pending | Strict CI conclusion checks, stale-base protection, owner approval gate for PRs; requires `GITHUB_TOKEN`/`GITHUB_REPO` for live GitHub actions. |
-| Cron Scheduler | `scheduled()` in `backend/src/index.ts` | Yes | Partial | N/A | Pending | Steps active self-improvement mission using lease ownership. |
+| Autonomous Tasks & Executor | `GET/POST /v1/tasks`, `PATCH`, `approve`, `cancel`, `retry`, `run`, `run-due`, `history`, `ai/task-executor.ts` | Yes | Yes | Yes | Pending | Enforces `OWNER_APPROVAL_REQUIRED` (403), retry cap (409), atomic lease recovery, retry backoff, AI artifact persistence, `income_research` scam/zero-cost check alignment, and immutable `aci_task_events`. |
+| Integrations & Resource Discovery | `GET /v1/integrations`, `POST /v1/integrations/:providerKey/approval`, `GET /v1/integrations/discover`, `ai/resource-discovery.ts` | Yes | Yes | Yes | Pending | Secret-free catalog reporting real runtime status + owner approval state + zero-cost resource directory. |
+| Income & Opportunity Tracker | `GET/POST /v1/income/opportunities`, `PATCH`, `DELETE`, `POST /v1/income/assess` | Yes | Yes | Yes | Pending | Deterministic scam/fee/Namibia-eligibility check (`scam_risk_level`, `zero_cost_compliant`, `recommended_action`, `scam_risk_flags`), `OWNER_APPROVAL_REQUIRED` (403) before `applied`/`active`, net totals. |
+| Self-Improvement Engine | `/v1/improvements/*` | Yes | Yes | Yes | Pending | Strict CI conclusion checks, stale-base protection, owner approval gate for PRs; requires `GITHUB_TOKEN`/`GITHUB_REPO` for live GitHub actions. |
+| Cron Scheduler | `scheduled()` in `backend/src/index.ts` | Yes | Partial | N/A | Pending | Steps active self-improvement mission using lease ownership; task queue exposes `POST /v1/tasks/run-due` and `POST /v1/tasks/:id/run`. |
 
 ## 2. D1 Migrations (`backend/migrations/`)
 
@@ -33,32 +33,35 @@ Legend:
 - `0005`–`0007`: storage resilience, self-improvement engine, audit chain, learning records.
 - `0008_persistent_memory_and_eval.sql`: persistent memory layers, response evaluations, `client_message_id` idempotency.
 - `0009_tasks_integrations_income.sql`: additive tables `aci_tasks`, `aci_task_events`, `integration_connections`, `income_opportunities`.
-- Schema verifier `backend/scripts/verify-d1-schema.mjs` validates `0001`–`0009` with `--include-extended`.
+- `0010_creation_artifacts_and_task_leases.sql`: additive tables/columns for generated `creation_artifacts` and autonomous task leases/backoff/execution metadata.
+- Schema verifier `backend/scripts/verify-d1-schema.mjs` validates `0001`–`0010` with `--include-extended`.
 
 ## 3. Android App (`com.aistudio.aci.k7m4xp`)
 
 | Screen / Component | Route | Status | Notes |
 |---|---|---|---|
-| Home Chat & Grounding | `home` | Impl + UI + Test | Model selector, Drive/local attachments, conversation library sheet, quick workspace links (Tasks, Integrations, Income). |
+| Home Chat, Voice Input & Read Aloud | `home` | Impl + UI + Test | Model selector, Drive/local attachments, conversation library sheet, zero-permission `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` mic input (`home_voice_input_button`), zero-permission offline `TextToSpeech` Read Aloud (`AciTtsPlayer` / `read_aloud_button`), quick workspace links. |
 | Files | `files` | Impl + UI + Test | Zero-permission Photo Picker & document staging, optional R2 upload/download/delete. |
-| Creations Studio | `creations` | Impl + UI + Test | D1-first creation dialog (Document, Code/App, Visual Brief/Storyboard, Audio/Video Script); honest notice that external media rendering requires credentials. |
+| Creations Studio | `creations` | Impl + UI + Test | D1-first multi-format generator dialog (`.docx`, `.xlsx`, `.csv`, `.pptx`, `.html`, `.svg`, `.obj`, `.stl`, `.wav`, `.md`, `.json`), Drive publish action for writable linked slots, and shortcut to Drawing Studio. |
+| Drawing Studio | `drawing` | Impl + UI + Test | Local Compose canvas studio with brush/color/size/eraser/undo/clear and real file export/share (`FileProvider`). |
 | Memory & Knowledge | `memory` | Impl + UI + Test | Summary metrics, persistent memory CRUD, verification tags, entry to Self-Improve. |
 | Storage & Drive | `storage` | Impl + UI + Test | 5-slot Google Drive connector, folder browser, Office/ZIP ingestion report, autonomous storage maintenance. |
-| Tasks & Approvals | `tasks` | Impl + UI + Test | Persistent autonomous task list, create dialog, approve/cancel/retry actions, event history dialog. |
-| Integrations, AI Router & Device | `integrations` | Impl + UI + Test | Live secret-free integration catalog with approval toggle, interactive AI Model Router tester, and real `DeviceCapabilityInspector` hardware readout. |
+| Tasks & Autonomous Execution | `tasks` | Impl + UI + Test | Persistent autonomous task list, create dialog, approve/cancel/retry actions, **Run Now** (`onRunTask`), **Run Due Queue** (`onRunDueTasks`), event history dialog. |
+| Integrations, AI Router & Resources | `integrations` | Impl + UI + Test | Secret-free integration catalog with approval toggle, zero-cost resource discovery directory, interactive AI Model Router tester, and real `DeviceCapabilityInspector` hardware readout. |
 | Income & Opportunities | `income` | Impl + UI + Test | Namibia eligibility & zero-cost tracker, deterministic scam-risk checker, owner approval gate before `applied`/`active`, net total summary. |
 | Self-Improvement | `improvements` | Impl + UI + Test | Analysis, proposals, plan/code/PR/CI/repair controls, missions, learning search, audit chain. |
-| Settings & Owner Auth | `settings` | Impl + UI + Test | Worker HTTPS URL, health probe, owner bootstrap/login/verify/logout, timeout/diagnostics, shortcuts to Tasks/Integrations/Income. |
+| Settings, Local Backup & Telemetry | `settings` | Impl + UI + Test | Worker HTTPS URL, health probe, owner bootstrap/login/verify/logout, `LocalStorageAndResourcesCard` (live CPU/RAM/tier, ACI private storage usage, retention & uninstall/clear-data notice, JSON Export Backup via `FileProvider`, non-destructive JSON Merge Restore via `OpenDocument`). |
 
 ## 4. CI/CD Workflows (`.github/workflows/`)
 
-- `aci-android-release-verify.yml`: single canonical APK release workflow (JDK 21, runs `:app:testDebugUnitTest` + `:app:assembleRelease`, verifies v2/v3 signatures, package ID, version, SDK bounds, writes `ACI-release-identity.txt`).
+- `aci-android-release-verify.yml`: canonical APK release workflow (JDK 21, runs `:app:testDebugUnitTest` + `:app:assembleRelease`, verifies v2/v3 signatures, package ID, version, SDK bounds).
 - `aci-self-improve-check.yml`: backend + Android verification (JDK 21, `platforms;android-36`, `build-tools;36.0.0`).
-- `aci-test-deploy.yml`: isolated test deployment to `aci-test` / `aci-test-db` with migration checks `0001`–`0009` and production-isolation assertions.
-- Removed insecure/duplicate workflows: `android-apk.yml` (random keystore per run), `aci-android-preview.yml` (duplicate Preview app + evicting cache keystore).
+- `aci-test-deploy.yml`: isolated test deployment to `aci-test` / `aci-test-db` with migration checks and production-isolation assertions.
 
 ## 5. Honest Capability Gaps (Not Yet Live / Blocked Externally)
 
-- Live image, video, music, and voice rendering adapters (no free external API credentials configured; studio supports structured briefs, storyboards, prompts, and scripts instead).
-- OpenAI-compatible secondary model endpoint works in code (`openai-compatible.ts`) when configured, but no secondary URL/key is set in this container.
-- Live Cloudflare test/prod deployment, D1 migration execution, live OAuth Google Drive callback, GitHub PR automation, and physical Android device installation verification are blocked by missing external credentials, `.git`, and ADB/device access.
+- Live Cloudflare test/prod deployment, remote migration `0010` execution on `aci-test`, live Gemini/Workers AI/OAuth/GitHub secrets, and GitHub PR automation are not executed in this environment (`aci-test` dry-run only; production untouched).
+- Photorealistic diffusion image generation, video generation, and neural music rendering require external GPU providers (incompatible with $0 budget; real procedural `.svg`/`.obj`/`.stl`/`.wav` and Compose `DrawingStudioScreen` are implemented instead).
+- No Android `WorkManager` dependency is added (background task execution runs on the backend via `POST /v1/tasks/run-due`, `POST /v1/tasks/:id/run`, and Cloudflare `scheduled()`).
+- No upload keystore (`my-upload-key.jks`) for Play Store signed release AAB.
+- No physical Android device or ADB available: microphone speech recognition, offline TTS playback, Photo Picker, `FileProvider` share sheet, SAF backup export/restore, and live network sync remain untested on real hardware.

@@ -57,9 +57,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.core.model.DriveSlotStatus
+import com.example.core.model.OwnerAuthState
 import com.example.ui.components.AciTopBar
 import com.example.ui.components.ActiveTaskBanner
 import com.example.ui.screens.CreationsScreen
+import com.example.ui.screens.DrawingStudioScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncomeScreen
@@ -85,6 +88,7 @@ object AciRoutes {
     const val ROUTE_TASKS = "tasks"
     const val ROUTE_INTEGRATIONS = "integrations"
     const val ROUTE_INCOME = "income"
+    const val ROUTE_DRAWING = "drawing"
 }
 
 private data class TopLevelDestination(
@@ -144,7 +148,8 @@ fun AciAppShell(viewModel: AciViewModel) {
         currentRoute == AciRoutes.ROUTE_IMPROVEMENTS ||
         currentRoute == AciRoutes.ROUTE_TASKS ||
         currentRoute == AciRoutes.ROUTE_INTEGRATIONS ||
-        currentRoute == AciRoutes.ROUTE_INCOME
+        currentRoute == AciRoutes.ROUTE_INCOME ||
+        currentRoute == AciRoutes.ROUTE_DRAWING
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -231,6 +236,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_TASKS -> stringResource(R.string.nav_tasks)
         AciRoutes.ROUTE_INTEGRATIONS -> stringResource(R.string.nav_integrations)
         AciRoutes.ROUTE_INCOME -> stringResource(R.string.nav_income)
+        AciRoutes.ROUTE_DRAWING -> stringResource(R.string.nav_drawing)
         else -> "ACI"
     }
 
@@ -436,6 +442,9 @@ fun AciAppShell(viewModel: AciViewModel) {
                         }
 
                         composable(AciRoutes.ROUTE_CREATIONS) {
+                            val writableSlots = remember(driveSlots) {
+                                driveSlots.filter { it.status == DriveSlotStatus.Linked && it.canWrite }.map { it.slotIndex }
+                            }
                             CreationsScreen(
                                 creationsState = creationsState,
                                 selectedCategory = selectedCategory,
@@ -444,8 +453,17 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onRefreshCreations = viewModel::refreshCreations,
                                 onNavigateToSettings = { openSettings() },
                                 onDownloadCreation = viewModel::downloadCreationArtifact,
-                                onCreateCreation = viewModel::createNewCreation
+                                onCreateCreation = viewModel::createNewCreation,
+                                onPublishToDrive = viewModel::publishCreationToDrive,
+                                onOpenDrawingStudio = {
+                                    navController.navigate(AciRoutes.ROUTE_DRAWING) { launchSingleTop = true }
+                                },
+                                writableDriveSlotIndexes = writableSlots
                             )
+                        }
+
+                        composable(AciRoutes.ROUTE_DRAWING) {
+                            DrawingStudioScreen()
                         }
 
                         composable(AciRoutes.ROUTE_MEMORY) {
@@ -504,6 +522,15 @@ fun AciAppShell(viewModel: AciViewModel) {
                         }
 
                         composable(AciRoutes.ROUTE_STORAGE) {
+                            LaunchedEffect(ownerAuthState, settings.workerBaseUrl) {
+                                if (ownerAuthState is OwnerAuthState.Authenticated &&
+                                    settings.workerBaseUrl.isNotBlank() &&
+                                    !githubKnowledgeState.hasLoadedOnce &&
+                                    !githubKnowledgeState.isLoading
+                                ) {
+                                    viewModel.refreshGitHubKnowledge()
+                                }
+                            }
                             StorageScreen(
                                 driveSlots = driveSlots,
                                 connectionState = connectionState,
@@ -535,7 +562,10 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onLoadStorageAudit = viewModel::refreshStorageAudit,
                                 githubKnowledgeState = githubKnowledgeState,
                                 onRefreshGitHubKnowledge = viewModel::refreshGitHubKnowledge,
-                                onSaveGitHubKnowledge = viewModel::saveGitHubKnowledge
+                                onReadGitHubKnowledge = viewModel::readGitHubKnowledge,
+                                onDismissOpenedGitHubDocument = viewModel::dismissOpenedGitHubDocument,
+                                onSaveGitHubKnowledge = viewModel::saveGitHubKnowledge,
+                                isOwnerAuthenticated = ownerAuthState is OwnerAuthState.Authenticated
                             )
                         }
 
@@ -575,6 +605,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onApproveTask = viewModel::approveWorkspaceTask,
                                 onCancelTask = viewModel::cancelWorkspaceTask,
                                 onRetryTask = viewModel::retryWorkspaceTask,
+                                onRunTask = viewModel::runWorkspaceTask,
+                                onRunDueTasks = viewModel::runDueWorkspaceTasks,
                                 onOpenHistory = viewModel::openWorkspaceTaskHistory,
                                 onDismissHistory = viewModel::dismissWorkspaceTaskHistory,
                                 onNavigateToSettings = { openSettings() }

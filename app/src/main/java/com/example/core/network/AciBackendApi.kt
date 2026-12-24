@@ -1132,7 +1132,9 @@ data class GitHubKnowledgeReadResponse(
     val path: String,
     val content: String,
     val sha: String,
-    @Json(name = "size_bytes") val sizeBytes: Long = 0L
+    @Json(name = "size_bytes") val sizeBytes: Long = 0L,
+    val branch: String? = null,
+    val repository: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -1149,5 +1151,7 @@ data class GitHubKnowledgeWriteResponse(
     val path: String,
     val sha: String? = null,
     @Json(name = "commit_sha") val commitSha: String? = null,
-    @Json(name = "size_bytes") val sizeBytes: Long = 0L
+    @Json(name = "size_bytes") val sizeBytes: Long = 0L,
+    val branch: String? = null,
+    val repository: String? = null
 )

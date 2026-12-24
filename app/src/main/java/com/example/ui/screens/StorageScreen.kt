@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,22 +13,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +54,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.DriveAccessMode
@@ -105,7 +116,10 @@ fun StorageScreen(
     onLoadStorageAudit: () -> Unit = {},
     githubKnowledgeState: GitHubKnowledgeUiState = GitHubKnowledgeUiState(),
     onRefreshGitHubKnowledge: () -> Unit = {},
-    onSaveGitHubKnowledge: (String, String) -> Unit = { _, _ -> }
+    onReadGitHubKnowledge: (String) -> Unit = {},
+    onDismissOpenedGitHubDocument: () -> Unit = {},
+    onSaveGitHubKnowledge: (String, String, String?) -> Unit = { _, _, _ -> },
+    isOwnerAuthenticated: Boolean = true
 ) {
     val linkedCount = remember(driveSlots) {
         driveSlots.count { it.status == DriveSlotStatus.Linked }
@@ -114,6 +128,8 @@ fun StorageScreen(
     var scopePickerSlot by remember { mutableStateOf<Int?>(null) }
     var githubKnowledgePath by remember { mutableStateOf("notes/aci-knowledge.md") }
     var githubKnowledgeContent by remember { mutableStateOf("") }
+    var editingSha by remember { mutableStateOf<String?>(null) }
+    var editingPath by remember { mutableStateOf<String?>(null) }
 
     val activeSlot = remember(driveSlots, browserState.activeSlotIndex) {
         driveSlots.firstOrNull { it.slotIndex == browserState.activeSlotIndex }
@@ -130,6 +146,360 @@ fun StorageScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
         ) {
+            item(key = "github_knowledge_storage") {
+                val isWorkerConfigured = connectionState !is BackendConnectionState.NotConfigured
+                val pillStyle = when {
+                    !isWorkerConfigured -> listOf("NOT CONFIGURED", StatusWarning, StatusWarningContainer, StatusWarning)
+                    !isOwnerAuthenticated -> listOf("SIGN IN REQ", StatusWarning, StatusWarningContainer, StatusWarning)
+                    githubKnowledgeState.isLoading || githubKnowledgeState.isSaving || githubKnowledgeState.isReading ->
+                        listOf("SYNCING", AciBlueBright, AciBlueContainer, AciBlueBright)
+                    githubKnowledgeState.errorMessage != null ->
+                        listOf("ERROR", StatusError, StatusErrorContainer, StatusError)
+                    githubKnowledgeState.hasLoadedOnce ->
+                        listOf("CONNECTED", StatusVerified, StatusVerifiedContainer, StatusVerified)
+                    else ->
+                        listOf("READY", StatusIdle, StatusIdleContainer, MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                AciCard(elevated = true, modifier = Modifier.testTag("github_knowledge_card")) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "GitHub Knowledge Storage",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Private, SHA-protected markdown storage for notes and conversation backups. Local phone archive remains authoritative.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StatusPill(
+                            label = pillStyle[0] as String,
+                            dotColor = pillStyle[1] as Color,
+                            containerColor = pillStyle[2] as Color,
+                            contentColor = pillStyle[3] as Color
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val repoText = githubKnowledgeState.repository ?: "Configured on Worker"
+                    val branchText = githubKnowledgeState.branch ?: "aci-knowledge"
+                    Surface(
+                        color = CharcoalSurface,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, CharcoalHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Repo: $repoText · Branch: $branchText",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AciBlueBright
+                            )
+                            Text(
+                                text = "${githubKnowledgeState.items.size} stored item(s) · 256 KiB max per document",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (githubKnowledgeState.truncated) {
+                                Text(
+                                    text = "Listing truncated by repository tree limit; open specific documents by path.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StatusWarning
+                                )
+                            }
+                        }
+                    }
+
+                    if (githubKnowledgeState.isLoading || githubKnowledgeState.isReading || githubKnowledgeState.isSaving) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = AciBlueBright,
+                            trackColor = CharcoalHairline
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onRefreshGitHubKnowledge,
+                            enabled = !githubKnowledgeState.isLoading,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("github_knowledge_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(if (githubKnowledgeState.isLoading) "Refreshing…" else "Refresh")
+                        }
+                        if (!isWorkerConfigured || !isOwnerAuthenticated) {
+                            OutlinedButton(
+                                onClick = onNavigateToSettings,
+                                border = BorderStroke(1.dp, AciBluePrimary.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("github_knowledge_settings_button")
+                            ) {
+                                Text("Open Settings", color = AciBlueBright)
+                            }
+                        } else if (editingSha != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingSha = null
+                                    editingPath = null
+                                    githubKnowledgePath = "notes/aci-knowledge.md"
+                                    githubKnowledgeContent = ""
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("github_knowledge_new_button")
+                            ) {
+                                Text("New File")
+                            }
+                        }
+                    }
+
+                    githubKnowledgeState.errorMessage?.let { err ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = StatusErrorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("github_knowledge_error_banner")
+                        ) {
+                            Text(
+                                text = err,
+                                color = StatusError,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    githubKnowledgeState.lastSavedPath?.let { savedPath ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val shaSuffix = githubKnowledgeState.lastSavedSha?.take(7)?.let { " (SHA $it)" } ?: ""
+                        Text(
+                            text = "Last saved: $savedPath$shaSuffix",
+                            color = StatusVerified,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("github_knowledge_last_saved")
+                        )
+                    }
+
+                    if (githubKnowledgeState.isBackingUp ||
+                        githubKnowledgeState.backupErrorMessage != null ||
+                        githubKnowledgeState.backupStatusMessage != null
+                    ) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val backupText = when {
+                            githubKnowledgeState.isBackingUp -> githubKnowledgeState.backupStatusMessage ?: "Backing up conversation…"
+                            githubKnowledgeState.backupErrorMessage != null -> githubKnowledgeState.backupErrorMessage
+                            else -> githubKnowledgeState.backupStatusMessage ?: ""
+                        }
+                        Text(
+                            text = "Auto-backup: $backupText",
+                            color = if (githubKnowledgeState.backupErrorMessage != null) StatusWarning else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.testTag("github_knowledge_backup_status")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = CharcoalHairline)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val isUpdateMode = editingSha != null && editingPath == githubKnowledgePath.trim()
+                    Text(
+                        text = if (isUpdateMode) {
+                            "Updating ${editingPath} (expected SHA ${editingSha?.take(7)})"
+                        } else {
+                            "Create new document (.md, .txt, .json, .csv)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isUpdateMode) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("github_knowledge_mode_label")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = githubKnowledgePath,
+                        onValueChange = { updated ->
+                            githubKnowledgePath = updated
+                            if (editingPath != null && updated.trim() != editingPath) {
+                                editingSha = null
+                                editingPath = null
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("github_knowledge_path_input"),
+                        singleLine = true,
+                        label = { Text("Relative file path") },
+                        placeholder = { Text("notes/project-summary.md") }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = githubKnowledgeContent,
+                        onValueChange = { githubKnowledgeContent = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("github_knowledge_content_input"),
+                        minLines = 3,
+                        maxLines = 8,
+                        label = { Text("Knowledge content") },
+                        placeholder = { Text("Write markdown, JSON, CSV, or plain text notes…") }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            val expectedShaForWrite = if (editingPath == githubKnowledgePath.trim()) editingSha else null
+                            onSaveGitHubKnowledge(githubKnowledgePath, githubKnowledgeContent, expectedShaForWrite)
+                        },
+                        enabled = !githubKnowledgeState.isSaving &&
+                            githubKnowledgePath.isNotBlank() &&
+                            githubKnowledgeContent.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AciBluePrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("github_knowledge_save_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            when {
+                                githubKnowledgeState.isSaving -> "Saving…"
+                                isUpdateMode -> "Update document (SHA-checked)"
+                                else -> "Save new document to GitHub"
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = CharcoalHairline)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Saved documents (${githubKnowledgeState.items.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    when {
+                        githubKnowledgeState.isLoading && githubKnowledgeState.items.isEmpty() -> {
+                            Text(
+                                text = "Loading documents from GitHub…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        githubKnowledgeState.hasLoadedOnce &&
+                            githubKnowledgeState.items.isEmpty() &&
+                            githubKnowledgeState.errorMessage == null -> {
+                            Text(
+                                text = "No documents stored yet. Create a note above to verify end-to-end saving.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("github_knowledge_empty_state")
+                            )
+                        }
+                        !githubKnowledgeState.hasLoadedOnce && githubKnowledgeState.items.isEmpty() -> {
+                            Text(
+                                text = "Tap Refresh to load documents from your private GitHub knowledge branch.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        else -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                githubKnowledgeState.items.forEach { item ->
+                                    Surface(
+                                        color = CharcoalSurface,
+                                        shape = MaterialTheme.shapes.small,
+                                        border = BorderStroke(1.dp, CharcoalHairline),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .clip(MaterialTheme.shapes.small)
+                                            .clickable(enabled = !githubKnowledgeState.isReading) {
+                                                onReadGitHubKnowledge(item.path)
+                                            }
+                                            .testTag("github_knowledge_item_${item.path}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Description,
+                                                contentDescription = null,
+                                                tint = AciBlueBright,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = item.path,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onBackground,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val shaLabel = item.sha?.take(7)?.let { " · SHA $it" } ?: ""
+                                                Text(
+                                                    text = "${formatKnowledgeBytes(item.sizeBytes)}$shaLabel",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = "Open",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = AciBlueBright
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             item(key = "storage_overview") {
                 AciCard(elevated = true) {
                     Row(
@@ -222,73 +592,6 @@ fun StorageScreen(
             }
 
 
-            item(key = "github_knowledge_storage") {
-                AciCard(elevated = true) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("GitHub Knowledge Storage", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "Private, versioned storage for compact notes, summaries and project knowledge.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onRefreshGitHubKnowledge,
-                            enabled = !githubKnowledgeState.isLoading
-                        ) {
-                            Text(if (githubKnowledgeState.isLoading) "Loading…" else "Refresh")
-                        }
-                    }
-                    Text(
-                        "${githubKnowledgeState.items.size} stored item(s) · 256 KiB maximum per text document",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = githubKnowledgePath,
-                        onValueChange = { githubKnowledgePath = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("File path") }
-                    )
-                    OutlinedTextField(
-                        value = githubKnowledgeContent,
-                        onValueChange = { githubKnowledgeContent = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3,
-                        label = { Text("Knowledge to save") }
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            onSaveGitHubKnowledge(githubKnowledgePath, githubKnowledgeContent)
-                        },
-                        enabled = !githubKnowledgeState.isSaving && githubKnowledgePath.isNotBlank() && githubKnowledgeContent.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (githubKnowledgeState.isSaving) "Saving…" else "Save to private GitHub repository")
-                    }
-                    githubKnowledgeState.errorMessage?.let {
-                        Text(it, color = StatusError, style = MaterialTheme.typography.bodySmall)
-                    }
-                    githubKnowledgeState.lastSavedPath?.let {
-                        Text("Last saved: $it", color = StatusVerified, style = MaterialTheme.typography.bodySmall)
-                    }
-                    githubKnowledgeState.items.take(8).forEach { item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(item.path, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            Text("${item.sizeBytes} B", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
 
             items(driveSlots, key = { it.slotIndex }) { slot ->
                 DriveSlotCard(
@@ -386,6 +689,83 @@ fun StorageScreen(
             }
         )
     }
+
+    githubKnowledgeState.openedDocument?.let { doc ->
+        AlertDialog(
+            onDismissRequest = onDismissOpenedGitHubDocument,
+            containerColor = CharcoalElevated,
+            modifier = Modifier.testTag("github_knowledge_reader_dialog"),
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = doc.path,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${formatKnowledgeBytes(doc.sizeBytes)} · SHA ${doc.sha.take(7)}" +
+                            (doc.branch?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            text = {
+                Surface(
+                    color = CharcoalSurface,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, CharcoalHairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 380.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = doc.content,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.testTag("github_knowledge_reader_content")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        githubKnowledgePath = doc.path
+                        githubKnowledgeContent = doc.content
+                        editingSha = doc.sha
+                        editingPath = doc.path
+                        onDismissOpenedGitHubDocument()
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("github_knowledge_edit_button")
+                ) {
+                    Text("Edit & Update", color = AciBlueBright)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissOpenedGitHubDocument,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("github_knowledge_close_reader_button")
+                ) {
+                    Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+}
+
+private fun formatKnowledgeBytes(bytes: Long): String = when {
+    bytes >= 1024L -> String.format("%.1f KiB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 private data class DriveSlotBadgeStyle(

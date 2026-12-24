@@ -1,33 +1,54 @@
 # ACI — Test & Verification Report
 
-*Updated on each verification batch. Only commands actually executed in this container are recorded here.*
+*Only commands actually executed and verified in this container are recorded here.*
 
 ## Environment Constraints
 - **No `.git` directory** in workspace container (cannot inspect commits, create branches, or push PRs).
-- **No live Cloudflare API token, Gemini API key, Google OAuth secret, GitHub token, or release upload keystore**.
-- **No physical Android device or ADB** (cannot perform live device install, TalkBack, or on-device network tests).
+- **No live Cloudflare API token, Gemini API key, Workers AI deployment, Google OAuth secret, GitHub token, or release upload keystore**.
+- **No physical Android device or ADB** (cannot run live device install, microphone `RecognizerIntent`, `TextToSpeech` speaker output, `PickVisualMedia`, `FileProvider` share sheet, SAF backup picker, or TalkBack audit).
 - **Robolectric pinned to `@Config(sdk = [36])`** for JVM UI/unit test compatibility.
+- **Production isolated and untouched**: `backend/wrangler.toml`, `backend/wrangler.storage.toml`, `aci`, `aci-core-db`, production secrets, `backend/src/ai/improvement-safety.ts`, migrations `0001`–`0009`, `debug.keystore`, and signing configs were not modified.
 
-## Latest Verified Baseline (Prior Batch — Before Current Code Edits)
-- `npm --prefix backend ci --no-audit --no-fund` → **PASS**
-- `npm --prefix backend run typecheck` → **PASS**
-- `npm --prefix backend test` (run twice) → **100 / 100 passed** both runs
-- `npm --prefix backend run test:env:validate` → **PASS** (`aci-test` / `aci-test-db`)
-- `npm --prefix backend run test:env:dry-run` → **PASS** (`617.96 KiB / gzip: 131.81 KiB`)
-- `npm --prefix backend audit --audit-level=moderate` → **0 vulnerabilities**
-- Secret scan across `backend/src`, `backend/migrations`, `app/src/main`, `.github` → **CLEAN_NO_REAL_SECRETS**
-- `compile_applet` → **Build succeeded**
-- `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` → **9 suites, 47 tests, 0 failures, 0 errors, 0 skipped**
-- Debug APK identity (`aapt2` + `apksigner`): `com.aistudio.aci.k7m4xp`, `v1.0` (`versionCode = 1`), `minSdk = 24`, `targetSdk = 36`, v2 signer SHA-256 `3e604edf3111f0bf493072029c0e4c33b872bf9a1dfe951674483ebcc7d17810`.
+## Latest Verified Pass — Full Intelligence & Capability Expansion
 
-## Current Batch Verification (Executed & Passed)
-- `npm --prefix backend run typecheck` → **PASS**
-- `npm --prefix backend test` (executed twice deterministically) → **104 / 104 passed, 0 failed, 0 skipped** both runs
-- `npm --prefix backend run test:env:validate` → **PASS** (`aci-test` / `aci-test-db`)
-- `npm --prefix backend run test:env:dry-run` → **PASS** (`629.61 KiB / gzip: 134.92 KiB`, `GEMINI_MODEL = "gemini-3.5-flash-lite"`, `backend/dist-test` cleaned)
-- `npm --prefix backend audit --audit-level=moderate` → **0 vulnerabilities**
-- Secret scan across `backend/src`, `backend/migrations`, `app/src/main`, `.github` → **`CLEAN_NO_REAL_SECRETS`**
-- `compile_applet` → **Build succeeded**
-- `./gradlew :app:testDebugUnitTest --no-daemon` → **51 / 52 passed on initial run** (only scroll-position assertion in new `WorkspaceMasterMissionTest.integrationsAndIncomeScreens_renderSecretFreeAndRiskFlags`)
-- After adding `performScrollToNode`, `./gradlew :app:testDebugUnitTest --tests com.example.WorkspaceMasterMissionTest --no-daemon` → **BUILD SUCCESSFUL** (5 / 5 passed in `WorkspaceMasterMissionTest`; total **52 / 52** Android tests passing across 10 test classes)
-- Production configuration untouched (`backend/wrangler.toml`, `backend/wrangler.storage.toml`, `aci`, `aci-core-db` unchanged).
+### Backend (`backend/`)
+- `npm --prefix backend ci --no-audit --no-fund` → **PASS** (90 packages)
+- `npm --prefix backend run typecheck` → **PASS** (exit 0)
+- `npm --prefix backend test` (**run twice back-to-back**) → **110 / 110 passed, 0 failed** both runs (~6.4s second run)
+  - Includes new `/backend/test/full_execution_engine.test.ts` (5 tests):
+    1. `WorkersAiProvider` adapter & routed failover / outage queueing (`executeRoutedInference`)
+    2. Real `.docx`/`.xlsx`/`.pptx` generation round-tripped via `extractOfficeOpenXmlText`, plus `.svg`/`.html`/`.obj`/`.stl`/`.wav` (RIFF/WAVE) validation
+    3. End-to-end `POST /v1/creations` → `/download` (with `X-ACI-SHA256`) → `/generate` v2 `.wav` → `/publish-drive` (`201`, multipart upload) → `GET /v1/integrations/discover`
+    4. Autonomous task executor lease recovery, approval gate, retry backoff, and AI artifact persistence
+    5. `verifyExtendedSchemaRows` for migration `0010` (`creation_artifacts` and task leases)
+  - Updated expected provider count from `2` to `3` (`gemini`, `workers_ai`, `openai_compatible`) in `completion_mission.test.ts` and `model_router_and_adapters.test.ts`.
+- `npm --prefix backend run test:env:validate` → **PASS** (`worker=aci-test`, `db_name=aci-test-db`)
+- `npm --prefix backend run test:env:dry-run` → **PASS** (`Total Upload: 723.89 KiB / gzip: 157.30 KiB`)
+- Audit fixes re-verified: atomic `claimTaskLease` (`INSERT OR IGNORE` + conditional `UPDATE`), streaming `prepareRoutedStream` ordered before user-turn D1 insert (no orphan turns on outage), `AciTtsPlayer` main-thread listener updates + `pendingTagId` + stale-utterance guard, and updated `CreationsScreen` subtitle.
+- `rm -rf backend/dist-test` → **cleaned** (verified absent)
+- `npm --prefix backend audit --audit-level=moderate` → **`found 0 vulnerabilities`**
+- Secret scan across `backend/src`, `backend/migrations`, `app/src/main`, `.github` → **0 matches**
+
+### Android (`com.aistudio.aci.k7m4xp`)
+- `compile_applet` → **Build succeeded** (re-verified after adding `testTag("creation_format_row")` to `CreationsScreen.kt`)
+- `./gradlew :app:assembleDebug` → **PASS**
+- `./gradlew :app:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL — 11 suites, 58 tests, 0 failures, 0 errors, 0 skipped**
+  - `com.example.AciFoundationTest`: 4 tests, 0 failures
+  - `com.example.ExampleRobolectricTest`: 1 test, 0 failures
+  - `com.example.ExampleUnitTest`: 1 test, 0 failures
+  - `com.example.FullCapabilitiesAndroidTest`: 6 tests, 0 failures (`DrawingStudioScreen`, `TasksScreen` Run Now/Run Due Queue, `IntegrationsScreen` resource directory, `LocalBackupExporter` non-destructive merge, DTO deserialization, `CreationsScreen` format generator/drawing/publish controls)
+  - `com.example.GoogleConnectorTest`: 3 tests, 0 failures (fixed ordering dependence with `@Before Dispatchers.setMain`)
+  - `com.example.OwnerAuthTest`: 21 tests, 0 failures
+  - `com.example.PersistentMemoryAndroidTest`: 4 tests, 0 failures
+  - `com.example.SelfImprovementAndroidTest`: 6 tests, 0 failures
+  - `com.example.SettingsAuthComposeTest`: 2 tests, 0 failures
+  - `com.example.StorageR2AndroidTest`: 5 tests, 0 failures
+  - `com.example.WorkspaceMasterMissionTest`: 5 tests, 0 failures
+
+## Not Verified Here (External / Hardware Requirements)
+- Remote D1 migration `0010` on `aci-test-db` and Worker deployment to `aci-test.stassenaci.workers.dev` (not executed — no live Cloudflare credentials and awaiting owner approval).
+- Production deployment or migration (`aci` / `aci-core-db` — intentionally untouched).
+- Live Gemini, Workers AI, OpenAI-compatible HTTP, Google OAuth Drive (`drive` scope required for `readwrite`), and GitHub PR automation.
+- Signed release AAB/APK (`my-upload-key.jks` absent).
+- Physical Android device verification (speech-to-text mic input, offline TTS audio, canvas touch drawing feel, Photo Picker, `FileProvider` share sheet, SAF JSON backup export/restore, TalkBack, 200% font scale, battery/network profiling).
+- Photorealistic diffusion image, video, and neural music generation (no $0 external GPU provider configured).

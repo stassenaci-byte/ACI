@@ -99,7 +99,7 @@ test("unconfigured GitHub integration returns honest 503 GITHUB_NOT_CONFIGURED",
   assert.equal(res.status, 503);
   const body = (await res.json()) as { code: string; message: string };
   assert.equal(body.code, "GITHUB_NOT_CONFIGURED");
-  assert.ok(body.message.includes("GITHUB_TOKEN"));
+  assert.ok(body.message.includes("ACI_GH_TOKEN"));
 });
 
 test("safety policy blocks protected branches, prod configs, secrets, auth removal, SQL drops, and test skips", () => {

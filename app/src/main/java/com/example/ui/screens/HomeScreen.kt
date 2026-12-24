@@ -37,9 +37,13 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudQueue
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.speech.RecognizerIntent
 import android.widget.Toast
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
@@ -47,9 +51,11 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +95,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.audio.AciTtsPlayer
+import com.example.core.audio.rememberAciTtsPlayer
 import com.example.core.model.AiConfigInfo
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.ConversationSummary
@@ -190,6 +198,23 @@ fun HomeScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onStageUris(uris)
+        }
+    }
+
+    val context = LocalContext.current
+    val ttsPlayer = rememberAciTtsPlayer()
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                val updated = if (promptDraft.isBlank()) spoken else "${promptDraft.trimEnd()} $spoken"
+                onPromptChange(updated)
+            }
         }
     }
 
@@ -421,7 +446,8 @@ fun HomeScreen(
                     items(turns, key = { it.id }) { turn ->
                         ConversationTurnCard(
                             turn = turn,
-                            onRetryTurn = onRetryTurn
+                            onRetryTurn = onRetryTurn,
+                            ttsPlayer = ttsPlayer
                         )
                     }
                 }
@@ -571,6 +597,36 @@ fun HomeScreen(
                             .weight(1f)
                             .testTag("home_prompt_input")
                     )
+
+                    IconButton(
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                )
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt for ACI")
+                            }
+                            runCatching { voiceLauncher.launch(intent) }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "Speech recognition is not available on this device.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CharcoalSurface)
+                            .testTag("home_voice_input_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = stringResource(R.string.cd_voice_input),
+                            tint = AciBlueBright
+                        )
+                    }
 
                     val canSend = promptDraft.isNotBlank() && !isSendingTurn
                     Surface(
@@ -1115,7 +1171,8 @@ private fun HomeWelcomeSurface(
 @Composable
 private fun ConversationTurnCard(
     turn: ConversationTurn,
-    onRetryTurn: (ConversationTurn) -> Unit
+    onRetryTurn: (ConversationTurn) -> Unit,
+    ttsPlayer: AciTtsPlayer
 ) {
     val context = LocalContext.current
     val timeText = remember(turn.timestampMillis) {
@@ -1245,6 +1302,32 @@ private fun ConversationTurnCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        val isSpeakingThisTurn = ttsPlayer.activeUtteranceId == turn.id && ttsPlayer.isSpeaking
+                        IconButton(
+                            onClick = {
+                                if (isSpeakingThisTurn) {
+                                    ttsPlayer.stop()
+                                } else {
+                                    ttsPlayer.speak(turn.content, turn.id)
+                                }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("read_aloud_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isSpeakingThisTurn) {
+                                    Icons.Outlined.Stop
+                                } else {
+                                    Icons.AutoMirrored.Outlined.VolumeUp
+                                },
+                                contentDescription = stringResource(
+                                    if (isSpeakingThisTurn) R.string.cd_stop_aloud else R.string.cd_read_aloud
+                                ),
+                                tint = if (isSpeakingThisTurn) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 val clipboard = context.getSystemService(ClipboardManager::class.java)

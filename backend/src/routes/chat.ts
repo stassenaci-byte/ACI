@@ -1,5 +1,3 @@
-import { GeminiProvider } from "../ai/gemini.js";
-import { getGitHubToken } from "../env.js";
 import {
   prepareDriveGroundingContext,
   saveInferenceOutputToDrive,
@@ -14,6 +12,11 @@ import {
   selectRouteForTask,
   type RoutingTaskType,
 } from "../ai/model-router.js";
+import {
+  executeRoutedInference,
+  prepareRoutedStream,
+  RoutedOutageError,
+} from "../ai/routed-inference.js";
 import {
   ProviderError,
   type InferenceMessage,
@@ -45,6 +48,7 @@ import { DriveAuthExpiredError, OAuthValidationError } from "../drive/oauth.js";
 import {
   getAllowedGeminiModels,
   getConfiguredGeminiModel,
+  getGitHubToken,
   inspectSecretStatus,
 } from "../env.js";
 import { jsonError, jsonOk } from "../http/response.js";
@@ -94,9 +98,38 @@ interface ChatTurnBody extends Record<string, unknown> {
     parent_id?: string | null;
   } | null;
   stream?: boolean;
+  auto_route?: boolean;
+  task_type?: string | null;
+  preferred_provider?: string | null;
+  queue_on_outage?: boolean;
 }
 
 function mapChatError(err: unknown): Response | null {
+  if (err instanceof RoutedOutageError) {
+    const headers: Record<string, string> | undefined =
+      err.retryAfterSeconds !== undefined
+        ? { "Retry-After": String(err.retryAfterSeconds) }
+        : undefined;
+    return new Response(
+      JSON.stringify({
+        error: err.code,
+        code: err.code,
+        message: err.message,
+        queued_task_id: err.queuedTaskId,
+        routing_decision: err.decision,
+        attempted_providers: err.attempted,
+      }),
+      {
+        status: err.httpStatus,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          ...(headers ?? {}),
+        },
+      }
+    );
+  }
   if (err instanceof ProviderError) {
     const headers: Record<string, string> | undefined =
       err.options?.retryAfterSeconds !== undefined
@@ -380,14 +413,19 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
 
   const requestedModel = body.model?.trim() || getConfiguredGeminiModel(ctx.env);
   const allowedModels = getAllowedGeminiModels(ctx.env);
-  if (!allowedModels.includes(requestedModel)) {
+  const preferredProvider = body.preferred_provider?.trim().toLowerCase() || null;
+  const shouldValidateGeminiModel = !preferredProvider || preferredProvider === "gemini";
+  if (shouldValidateGeminiModel && !allowedModels.includes(requestedModel)) {
     return jsonError(
       400,
       "AI_MODEL_NOT_ALLOWED",
       `Model "${requestedModel}" is not allowed. Allowed models: ${allowedModels.join(", ")}.`
     );
   }
-  const provider = new GeminiProvider(ctx.env);
+  const rawTaskType = body.task_type?.trim().toLowerCase() ?? "";
+  const validatedTaskType = VALID_ROUTING_TASKS.has(rawTaskType as RoutingTaskType)
+    ? (rawTaskType as RoutingTaskType)
+    : undefined;
 
   try {
     const clientMessageId = body.client_message_id?.trim().slice(0, 128) || null;
@@ -529,6 +567,16 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
 
     // 4a. Streaming SSE response mode
     if (body.stream === true) {
+      const prepared = prepareRoutedStream(ctx.env, inferenceReq, {
+        ownerId: auth.owner.ownerId,
+        promptText: prompt,
+        taskType: validatedTaskType,
+        preferredProviderId: preferredProvider,
+        queueOnOutage: Boolean(body.queue_on_outage),
+        fetchImpl: ctx.fetchImpl,
+        signal: ctx.request.signal,
+      });
+
       const userTurnId = crypto.randomUUID();
       await insertChatTurn(ctx.env.DB, {
         id: userTurnId,
@@ -550,10 +598,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
 
       const encoder = new TextEncoder();
       const conversationId = conversation.id;
-      const streamGenerator = provider.stream(inferenceReq, {
-        fetchImpl: ctx.fetchImpl,
-        signal: ctx.request.signal,
-      });
+      const streamGenerator = prepared.stream;
 
       const sseBody = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -565,8 +610,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
 
           sendEvent("meta", {
             conversation_id: conversationId,
-            provider: "gemini",
-            model: requestedModel,
+            provider: prepared.providerId,
+            model: prepared.model,
+            routing_decision: prepared.routing,
             sources: grounding.sources.map((s) => ({
               source_type: s.sourceType,
               drive_slot_index: s.driveSlotIndex ?? null,
@@ -584,6 +630,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
               if (evt.type === "delta") {
                 sendEvent("delta", { text: evt.text });
               } else if (evt.type === "done") {
+                recordProviderSuccess(evt.response.provider);
                 const assistantTurnId = crypto.randomUUID();
                 const doneAt = Math.max(Date.now(), now + 1);
                 await insertChatTurn(ctx.env.DB, {
@@ -636,10 +683,16 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                   latency_ms: evt.response.latencyMs,
                   self_evaluation: evaluation,
                   retrieved_memory_count: retrievedMemory.items.length,
+                  routing_decision: prepared.routing,
                 });
               }
             }
           } catch (err) {
+            if (err instanceof ProviderError) {
+              recordProviderFailure(prepared.providerId, err.code, {
+                retryAfterSeconds: err.options?.retryAfterSeconds,
+              });
+            }
             const message = err instanceof Error ? err.message : "Streaming error";
             const code = err instanceof ProviderError ? err.code : "AI_STREAM_ERROR";
             sendEvent("error", { code, message });
@@ -659,12 +712,17 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       });
     }
 
-    // 4b. Standard non-streaming request-response mode
-    const result = await provider.generate(inferenceReq, {
+    // 4b. Standard non-streaming request-response mode (routed with automatic failover)
+    const routed = await executeRoutedInference(ctx.env, inferenceReq, {
+      ownerId: auth.owner.ownerId,
+      promptText: prompt,
+      taskType: validatedTaskType,
+      preferredProviderId: preferredProvider,
+      queueOnOutage: Boolean(body.queue_on_outage),
       fetchImpl: ctx.fetchImpl,
       signal: ctx.request.signal,
     });
-    recordProviderSuccess(result.provider);
+    const result = routed.response;
 
     const completedAt = Math.max(Date.now(), now + 1);
     const userTurnId = crypto.randomUUID();
@@ -903,13 +961,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       retrieved_memory_count: retrievedMemory.items.length,
       retrieved_memory_ids: retrievedMemory.items.map((m) => m.id),
       quarantined_memory_count: retrievedMemory.quarantinedCount,
+      routing_decision: routed.routing,
     });
   } catch (err) {
-    if (err instanceof ProviderError) {
-      recordProviderFailure("gemini", err.code, {
-        retryAfterSeconds: err.options?.retryAfterSeconds,
-      });
-    }
     const mapped = mapChatError(err);
     if (mapped) return mapped;
     throw err;

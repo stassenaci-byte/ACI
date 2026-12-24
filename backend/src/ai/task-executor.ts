@@ -115,35 +115,27 @@ async function claimTaskLease(
   now: number,
   leaseDurationMs = DEFAULT_LEASE_MS
 ): Promise<boolean> {
-  const existing = await db
-    .prepare("SELECT lease_owner, leased_until, attempt FROM aci_task_leases WHERE task_id = ? LIMIT 1")
-    .bind(taskId)
-    .first<{ lease_owner: string; leased_until: number; attempt: number }>();
-
-  if (existing && existing.leased_until > now && existing.lease_owner !== leaseOwner) {
-    return false;
-  }
-
   const leasedUntil = now + leaseDurationMs;
-  if (existing) {
-    await db
-      .prepare(
-        `UPDATE aci_task_leases
-         SET lease_owner = ?, leased_until = ?, attempt = ?, updated_at = ?
-         WHERE task_id = ? AND owner_id = ?`
-      )
-      .bind(leaseOwner, leasedUntil, existing.attempt + 1, now, taskId, ownerId)
-      .run();
-  } else {
-    await db
-      .prepare(
-        `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
-         VALUES (?, ?, ?, ?, 1, ?)`
-      )
-      .bind(taskId, ownerId, leaseOwner, leasedUntil, now)
-      .run();
+  const inserted = await db
+    .prepare(
+      `INSERT OR IGNORE INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?)`
+    )
+    .bind(taskId, ownerId, leaseOwner, leasedUntil, now)
+    .run();
+  if ((inserted.meta?.changes ?? 0) > 0) {
+    return true;
   }
-  return true;
+
+  const updated = await db
+    .prepare(
+      `UPDATE aci_task_leases
+       SET lease_owner = ?, leased_until = ?, attempt = attempt + 1, updated_at = ?
+       WHERE task_id = ? AND owner_id = ? AND (leased_until <= ? OR lease_owner = ?)`
+    )
+    .bind(leaseOwner, leasedUntil, now, taskId, ownerId, now, leaseOwner)
+    .run();
+  return (updated.meta?.changes ?? 0) > 0;
 }
 
 async function releaseTaskLease(db: D1Database, ownerId: string, taskId: string): Promise<void> {
@@ -261,11 +253,13 @@ export async function executeTaskById(
           : [],
         feesNotes: typeof metadata.fees_notes === "string" ? metadata.fees_notes : undefined,
       });
-      summary = `Deterministic Namibia/scam assessment completed: risk=${assessment.scam_risk_level}, flags=${assessment.scam_risk_flags.length}.`;
+      summary = `Deterministic Namibia/scam assessment completed: risk=${assessment.scam_risk_level}, action=${assessment.recommended_action}, flags=${assessment.scam_risk_flags.length}.`;
       evidence = JSON.stringify({
         kind: "income_risk_assessment",
-        risk_level: assessment.scam_risk_level,
-        flags: assessment.scam_risk_flags,
+        scam_risk_level: assessment.scam_risk_level,
+        zero_cost_compliant: assessment.zero_cost_compliant,
+        recommended_action: assessment.recommended_action,
+        scam_risk_flags: assessment.scam_risk_flags,
       }).slice(0, 1000);
     } else if (task.task_type === "drive_ingestion") {
       const slotIndex = Number(metadata.slot_index);

@@ -24,16 +24,19 @@ import com.example.core.network.fetchStorageStatus
 import com.example.core.network.runStorageMaintenance
 import com.example.core.network.uploadFileToR2
 import com.example.core.network.GitHubKnowledgeItemDto
+import com.example.core.network.GitHubKnowledgeReadResponse
 import com.example.core.network.listGitHubKnowledge
 import com.example.core.network.readGitHubKnowledge
 import com.example.core.network.writeGitHubKnowledge
 import com.example.core.security.OwnerSessionStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 data class RemoteFilesUiState(
     val items: List<RemoteFileItem> = emptyList(),
@@ -44,10 +47,21 @@ data class RemoteFilesUiState(
 
 data class GitHubKnowledgeUiState(
     val items: List<GitHubKnowledgeItemDto> = emptyList(),
+    val repository: String? = null,
+    val branch: String? = null,
+    val truncated: Boolean = false,
+    val hasLoadedOnce: Boolean = false,
     val isLoading: Boolean = false,
+    val isReading: Boolean = false,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
-    val lastSavedPath: String? = null
+    val lastSavedPath: String? = null,
+    val lastSavedSha: String? = null,
+    val openedDocument: GitHubKnowledgeReadResponse? = null,
+    val isBackingUp: Boolean = false,
+    val lastBackedUpPath: String? = null,
+    val backupStatusMessage: String? = null,
+    val backupErrorMessage: String? = null
 )
 
 data class AutonomousStorageUiState(
@@ -67,9 +81,11 @@ class StorageController(
     private val taskTracker: TaskTracker,
     private val effectiveSettings: suspend () -> AciSettings,
     private val onNotice: (String) -> Unit,
-    private val onRequireSignedOutState: () -> Unit
+    private val onRequireSignedOutState: () -> Unit,
+    private val backupRetryDelayMs: Long = 1_500L
 ) {
     private val gateway = container.backendGateway
+    private val lastKnownDocumentShas = mutableMapOf<String, String>()
 
     private val _remoteFilesState = MutableStateFlow(RemoteFilesUiState())
     val remoteFilesState: StateFlow<RemoteFilesUiState> = _remoteFilesState.asStateFlow()
@@ -91,6 +107,7 @@ class StorageController(
         _remoteFilesState.value = RemoteFilesUiState()
         _storageManagerState.value = AutonomousStorageUiState()
         _githubKnowledgeState.value = GitHubKnowledgeUiState()
+        lastKnownDocumentShas.clear()
         _saveReplyAsCreationTitle.value = null
     }
 
@@ -294,35 +311,134 @@ class StorageController(
             val taskId = taskTracker.startTask("Syncing GitHub knowledge", "GET /v1/knowledge")
             gateway.listGitHubKnowledge(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
                 .onSuccess { response ->
+                    response.items.forEach { item ->
+                        item.sha?.takeIf { it.isNotBlank() }?.let { sha ->
+                            lastKnownDocumentShas[item.path] = sha
+                        }
+                    }
                     taskTracker.completeTask(taskId, "Loaded ${response.items.size} GitHub knowledge item(s)")
                     _githubKnowledgeState.update {
-                        it.copy(items = response.items, isLoading = false, errorMessage = null)
+                        it.copy(
+                            items = response.items,
+                            repository = response.repository ?: it.repository,
+                            branch = response.branch ?: it.branch,
+                            truncated = response.truncated,
+                            hasLoadedOnce = true,
+                            isLoading = false,
+                            errorMessage = null
+                        )
                     }
                 }.onFailure { error ->
-                    val message = (error as? BackendApiException)?.message
-                        ?: error.localizedMessage ?: "GitHub knowledge listing failed."
+                    handleGitHubAuthFailure(error)
+                    val message = formatGitHubError(error, "GitHub knowledge listing failed.")
                     taskTracker.failTask(taskId, message)
-                    _githubKnowledgeState.update { it.copy(isLoading = false, errorMessage = message) }
+                    _githubKnowledgeState.update {
+                        it.copy(hasLoadedOnce = true, isLoading = false, errorMessage = message)
+                    }
                     onNotice(message)
                 }
         }
     }
 
-    fun saveGitHubKnowledge(path: String, content: String) {
+    fun readGitHubKnowledge(path: String) {
+        val cleanPath = path.trim()
+        if (cleanPath.isBlank()) {
+            val msg = "Please specify a document path to open."
+            _githubKnowledgeState.update { it.copy(errorMessage = msg) }
+            onNotice(msg)
+            return
+        }
+        scope.launch {
+            val currentSettings = requireConfiguredAndSignedIn("reading GitHub knowledge")
+                ?: return@launch
+            _githubKnowledgeState.update { it.copy(isReading = true, errorMessage = null) }
+            val taskId = taskTracker.startTask("Reading GitHub document", cleanPath)
+            gateway.readGitHubKnowledge(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                path = cleanPath
+            ).onSuccess { document ->
+                if (document.sha.isNotBlank()) {
+                    lastKnownDocumentShas[document.path] = document.sha
+                }
+                taskTracker.completeTask(taskId, "Opened ${document.path}")
+                _githubKnowledgeState.update {
+                    it.copy(
+                        isReading = false,
+                        openedDocument = document,
+                        repository = document.repository ?: it.repository,
+                        branch = document.branch ?: it.branch,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { error ->
+                handleGitHubAuthFailure(error)
+                val message = formatGitHubError(error, "Unable to read \"$cleanPath\" from GitHub.")
+                taskTracker.failTask(taskId, message)
+                _githubKnowledgeState.update { it.copy(isReading = false, errorMessage = message) }
+                onNotice(message)
+            }
+        }
+    }
+
+    fun dismissOpenedGitHubDocument() {
+        _githubKnowledgeState.update { it.copy(openedDocument = null) }
+    }
+
+    fun saveGitHubKnowledge(path: String, content: String, expectedSha: String? = null) {
+        val cleanPath = path.trim()
+        val validationError = validateKnowledgeInput(cleanPath, content)
+        if (validationError != null) {
+            _githubKnowledgeState.update { it.copy(errorMessage = validationError) }
+            onNotice(validationError)
+            return
+        }
+        val cleanExpectedSha = expectedSha?.trim()?.takeIf { it.isNotEmpty() }
         scope.launch {
             val currentSettings = requireConfiguredAndSignedIn("saving GitHub knowledge")
                 ?: return@launch
-            val taskId = taskTracker.startTask("Saving GitHub knowledge", path.trim())
+            val taskId = taskTracker.startTask("Saving GitHub knowledge", cleanPath)
             _githubKnowledgeState.update { it.copy(isSaving = true, errorMessage = null) }
-            val result = upsertGitHubKnowledge(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, path, content)
-            result.onSuccess { savedPath ->
-                taskTracker.completeTask(taskId, "Saved $savedPath to GitHub")
-                _githubKnowledgeState.update { it.copy(isSaving = false, lastSavedPath = savedPath, errorMessage = null) }
+            gateway.writeGitHubKnowledge(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                path = cleanPath,
+                content = content,
+                expectedSha = cleanExpectedSha
+            ).onSuccess { response ->
+                val savedSha = response.sha?.takeIf { it.isNotBlank() }
+                if (savedSha != null) {
+                    lastKnownDocumentShas[response.path] = savedSha
+                }
+                taskTracker.completeTask(taskId, "Saved ${response.path} to GitHub")
+                _githubKnowledgeState.update { state ->
+                    val updatedDoc = if (state.openedDocument?.path == response.path && savedSha != null) {
+                        state.openedDocument.copy(
+                            content = content,
+                            sha = savedSha,
+                            sizeBytes = response.sizeBytes.takeIf { it > 0L }
+                                ?: content.toByteArray(Charsets.UTF_8).size.toLong(),
+                            branch = response.branch ?: state.openedDocument.branch,
+                            repository = response.repository ?: state.openedDocument.repository
+                        )
+                    } else {
+                        state.openedDocument
+                    }
+                    state.copy(
+                        isSaving = false,
+                        lastSavedPath = response.path,
+                        lastSavedSha = savedSha,
+                        repository = response.repository ?: state.repository,
+                        branch = response.branch ?: state.branch,
+                        openedDocument = updatedDoc,
+                        errorMessage = null
+                    )
+                }
                 refreshGitHubKnowledge()
-                onNotice("Saved \"$savedPath\" to your private GitHub knowledge storage.")
+                onNotice("Saved \"${response.path}\" to your private GitHub knowledge storage.")
             }.onFailure { error ->
-                val message = (error as? BackendApiException)?.message
-                    ?: error.localizedMessage ?: "GitHub knowledge save failed."
+                handleGitHubAuthFailure(error)
+                val message = formatGitHubError(error, "GitHub knowledge save failed.")
                 taskTracker.failTask(taskId, message)
                 _githubKnowledgeState.update { it.copy(isSaving = false, errorMessage = message) }
                 onNotice(message)
@@ -355,45 +471,147 @@ class StorageController(
                 if (raw.toByteArray(Charsets.UTF_8).size <= 240 * 1024) raw else raw.take(60_000)
             }
             if (transcript.isBlank()) return@launch
-            val result = upsertGitHubKnowledge(
-                settings.workerBaseUrl,
-                settings.timeoutSeconds,
-                "conversations/$safeId.md",
-                transcript
+
+            val targetPath = "conversations/$safeId.md"
+            _githubKnowledgeState.update {
+                it.copy(isBackingUp = true, backupStatusMessage = "Backing up $targetPath…", backupErrorMessage = null)
+            }
+
+            val result = backupWithTransientRetry(
+                workerUrl = settings.workerBaseUrl,
+                timeoutSeconds = settings.timeoutSeconds,
+                path = targetPath,
+                content = transcript
             )
-            result.onSuccess { path ->
-                _githubKnowledgeState.update { it.copy(lastSavedPath = path, errorMessage = null) }
-            }.onFailure { error ->
+            result.onSuccess { response ->
+                val savedSha = response.sha?.takeIf { it.isNotBlank() }
+                if (savedSha != null) {
+                    lastKnownDocumentShas[response.path] = savedSha
+                }
                 _githubKnowledgeState.update {
-                    it.copy(errorMessage = (error as? BackendApiException)?.message
-                        ?: error.localizedMessage ?: "Automatic GitHub conversation backup failed.")
+                    it.copy(
+                        isBackingUp = false,
+                        lastBackedUpPath = response.path,
+                        repository = response.repository ?: it.repository,
+                        branch = response.branch ?: it.branch,
+                        backupStatusMessage = "Backed up ${response.path}",
+                        backupErrorMessage = null
+                    )
+                }
+            }.onFailure { error ->
+                handleGitHubAuthFailure(error)
+                val apiErr = error as? BackendApiException
+                val message = when (apiErr?.code) {
+                    "STALE_DOCUMENT_VERSION", "GITHUB_CONFLICT", "EXPECTED_SHA_REQUIRED" ->
+                        "Auto-backup skipped for $targetPath: a newer remote version exists. Local Room archive preserved."
+                    else -> formatGitHubError(error, "Automatic GitHub conversation backup failed. Local Room archive preserved.")
+                }
+                _githubKnowledgeState.update {
+                    it.copy(
+                        isBackingUp = false,
+                        backupStatusMessage = null,
+                        backupErrorMessage = message
+                    )
                 }
             }
         }
     }
 
-    private suspend fun upsertGitHubKnowledge(
+    private suspend fun backupWithTransientRetry(
         workerUrl: String,
         timeoutSeconds: Int,
         path: String,
-        content: String
-    ): Result<String> {
+        content: String,
+        maxRetries: Int = 2
+    ): Result<com.example.core.network.GitHubKnowledgeWriteResponse> {
+        var cachedSha = lastKnownDocumentShas[path]
+        var attempt = 0
+        while (true) {
+            if (cachedSha == null) {
+                val readResult = gateway.readGitHubKnowledge(workerUrl, timeoutSeconds, path)
+                if (readResult.isSuccess) {
+                    cachedSha = readResult.getOrNull()?.sha?.takeIf { it.isNotBlank() }
+                    if (cachedSha != null) {
+                        lastKnownDocumentShas[path] = cachedSha
+                    }
+                } else {
+                    val readError = readResult.exceptionOrNull()
+                    val apiCode = (readError as? BackendApiException)?.code
+                    if (apiCode != "GITHUB_NOT_FOUND") {
+                        if (attempt < maxRetries && isTransientGitHubError(readError)) {
+                            attempt++
+                            delay(backupDelayFor(readError, attempt))
+                            continue
+                        }
+                        return Result.failure(readError ?: IllegalStateException("Unable to read current GitHub document."))
+                    }
+                }
+            }
+
+            val writeResult = gateway.writeGitHubKnowledge(
+                rawUrl = workerUrl,
+                timeoutSeconds = timeoutSeconds,
+                path = path,
+                content = content,
+                expectedSha = cachedSha
+            )
+            if (writeResult.isSuccess) {
+                return writeResult
+            }
+            val writeError = writeResult.exceptionOrNull()
+            // Never auto-overwrite remote version conflicts (409 STALE_DOCUMENT_VERSION / EXPECTED_SHA_REQUIRED)
+            if (attempt < maxRetries && isTransientGitHubError(writeError)) {
+                attempt++
+                delay(backupDelayFor(writeError, attempt))
+                continue
+            }
+            return Result.failure(writeError ?: IllegalStateException("GitHub backup write failed."))
+        }
+    }
+
+    private fun backupDelayFor(error: Throwable?, attempt: Int): Long {
+        if (backupRetryDelayMs <= 0L) return 0L
+        val retryAfterSec = (error as? BackendApiException)?.retryAfterSeconds
+        if (retryAfterSec != null && retryAfterSec in 1L..10L) {
+            return retryAfterSec * 1_000L
+        }
+        return backupRetryDelayMs * attempt
+    }
+
+    private fun isTransientGitHubError(error: Throwable?): Boolean {
+        if (error is IOException) return true
+        val apiErr = error as? BackendApiException ?: return false
+        return apiErr.httpCode in setOf(429, 502, 503, 504) ||
+            apiErr.code in setOf("GITHUB_RATE_LIMITED", "GITHUB_TIMEOUT", "GITHUB_NETWORK_ERROR", "GITHUB_UPSTREAM_ERROR")
+    }
+
+    private fun handleGitHubAuthFailure(error: Throwable?) {
+        val apiErr = error as? BackendApiException ?: return
+        if (apiErr.httpCode == 401 && apiErr.code != "GITHUB_UNAUTHORIZED") {
+            onRequireSignedOutState()
+        }
+    }
+
+    private fun formatGitHubError(error: Throwable?, fallback: String): String =
+        (error as? BackendApiException)?.message
+            ?: error?.localizedMessage
+            ?: fallback
+
+    private fun validateKnowledgeInput(path: String, content: String): String? {
         if (path.isBlank() || content.isBlank()) {
-            return Result.failure(IllegalArgumentException("A file path and non-empty content are required."))
+            return "A file path and non-empty content are required."
         }
-        val existing = gateway.readGitHubKnowledge(workerUrl, timeoutSeconds, path)
-        val expectedSha = when {
-            existing.isSuccess -> existing.getOrNull()?.sha
-            (existing.exceptionOrNull() as? BackendApiException)?.code == "GITHUB_NOT_FOUND" -> null
-            else -> return Result.failure(existing.exceptionOrNull() ?: IllegalStateException("Unable to read current GitHub document."))
+        if (path.startsWith("/") || path.contains("..") || path.contains("\\")) {
+            return "File path must be a clean relative path without '..' or leading slash."
         }
-        return gateway.writeGitHubKnowledge(
-            rawUrl = workerUrl,
-            timeoutSeconds = timeoutSeconds,
-            path = path,
-            content = content,
-            expectedSha = expectedSha
-        ).map { it.path }
+        val allowed = listOf(".md", ".txt", ".json", ".csv")
+        if (allowed.none { path.endsWith(it, ignoreCase = true) }) {
+            return "Supported document formats: .md, .txt, .json, or .csv."
+        }
+        if (content.toByteArray(Charsets.UTF_8).size > 256 * 1024) {
+            return "Document exceeds the 256 KiB GitHub knowledge limit."
+        }
+        return null
     }
 
     fun refreshStorageHealth() {

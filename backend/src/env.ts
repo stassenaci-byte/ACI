@@ -107,7 +107,7 @@ export function inspectGitHubConfig(env: Env): GitHubConfigStatus {
   const repo = env.GITHUB_REPO?.trim() ?? "";
   const baseBranch = env.GITHUB_BASE_BRANCH?.trim() || "main";
   const missing: string[] = [];
-  if (!token) missing.push("GITHUB_TOKEN");
+  if (!token) missing.push("ACI_GH_TOKEN");
   if (!repo || !GITHUB_REPO_PATTERN.test(repo)) missing.push("GITHUB_REPO");
 
   return {

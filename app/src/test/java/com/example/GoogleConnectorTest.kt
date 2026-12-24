@@ -49,6 +49,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -67,6 +68,11 @@ class GoogleConnectorTest {
     private val jvmBase64 = object : Base64Codec {
         override fun encode(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
         override fun decode(value: String): ByteArray = Base64.getDecoder().decode(value)
+    }
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
     }
 
     @After

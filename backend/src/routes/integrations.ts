@@ -94,7 +94,7 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
       runtime_configured: github.configured,
       description: github.configured
         ? `Configured for ${github.repo} (base: ${github.baseBranch}). Owner approval required for PR submission.`
-        : "Not configured: requires GITHUB_TOKEN secret and GITHUB_REPO variable.",
+        : "Not configured: requires ACI_GH_TOKEN (or legacy GITHUB_TOKEN) secret and GITHUB_REPO variable.",
     },
     {
       provider_key: "income_tracker",

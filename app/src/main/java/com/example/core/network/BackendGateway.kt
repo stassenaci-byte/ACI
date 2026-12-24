@@ -191,6 +191,33 @@ class BackendGateway(
                 ?: "Object SHA-256 verification failed; file remains quarantined safely."
             "CONFIRMATION_REQUIRED", "DELETE_CONFIRMATION_REQUIRED" -> backendMessage
                 ?: "Explicit deletion confirmation is required."
+            "GITHUB_NOT_CONFIGURED" -> backendMessage
+                ?: "GitHub knowledge storage is not configured on the Worker (missing ACI_GH_TOKEN)."
+            "GITHUB_UNAUTHORIZED" -> backendMessage
+                ?: "GitHub rejected the Worker's ACI_GH_TOKEN (401). Check or rotate the secret in Cloudflare."
+            "GITHUB_FORBIDDEN" -> backendMessage
+                ?: "GitHub denied access (403). Verify ACI_GH_TOKEN has repository contents permission."
+            "GITHUB_RATE_LIMITED" -> if (retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                "GitHub API rate limit reached. Try again in ${retryAfterSeconds}s."
+            } else {
+                backendMessage ?: "GitHub API rate limit reached. Please wait and retry."
+            }
+            "GITHUB_NOT_FOUND" -> backendMessage
+                ?: "Requested GitHub document, branch, or repository was not found."
+            "GITHUB_CONFLICT" -> backendMessage
+                ?: "GitHub reported a version conflict. Refresh the document and try again."
+            "GITHUB_VALIDATION_FAILED" -> backendMessage
+                ?: "GitHub rejected the request (422). Verify the branch and file path."
+            "GITHUB_TIMEOUT", "GITHUB_NETWORK_ERROR", "GITHUB_UPSTREAM_ERROR" -> backendMessage
+                ?: "GitHub storage is temporarily unreachable. Your local archive is safe."
+            "EXPECTED_SHA_REQUIRED" -> backendMessage
+                ?: "This document already exists. Open it to load its latest SHA before updating."
+            "STALE_DOCUMENT_VERSION" -> backendMessage
+                ?: "A newer version exists in GitHub. Refresh and reopen the document before saving."
+            "DOCUMENT_NOT_FOUND" -> backendMessage
+                ?: "Document no longer exists on GitHub. Save it as a new file instead."
+            "POSSIBLE_SECRET_BLOCKED", "SECRET_DETECTED" -> backendMessage
+                ?: "Save blocked: potential secret or credential detected in document content."
             "INTERNAL_ERROR" -> backendMessage ?: "Worker encountered an internal error. Please try again."
             else -> backendMessage ?: "HTTP $httpCode: ${responseFallbackMessage(httpCode)}"
         }
@@ -217,7 +244,7 @@ class BackendGateway(
     internal suspend fun handleProtectedFailure(response: Response<*>): BackendApiException {
         val parsed = parseBackendApiException(response)
         if (response.code() == 401) {
-            if (parsed.code == "DRIVE_AUTH_EXPIRED") {
+            if (parsed.code == "DRIVE_AUTH_EXPIRED" || parsed.code == "GITHUB_UNAUTHORIZED") {
                 return parsed
             }
             val sentToken = extractSentBearerToken(response)
