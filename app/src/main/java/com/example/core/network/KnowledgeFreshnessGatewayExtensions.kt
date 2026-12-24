@@ -67,6 +67,8 @@ data class OutdatedMemoryItemDto(
 
 @JsonClass(generateAdapter = true)
 data class KnowledgeFreshnessStatusResponse(
+    @Json(name = "storage_ready") val storageReady: Boolean = true,
+    @Json(name = "storage_warning") val storageWarning: String? = null,
     @Json(name = "current_utc_time") val currentUtcTime: String = "",
     @Json(name = "current_date_utc") val currentDateUtc: String = "",
     @Json(name = "current_epoch_ms") val currentEpochMs: Long = 0L,
@@ -214,6 +216,8 @@ suspend fun BackendGateway.fetchKnowledgeFreshnessStatus(
     api.getKnowledgeFreshnessStatus()
 }.map { res ->
     KnowledgeFreshnessStatus(
+        storageReady = res.storageReady,
+        storageWarning = res.storageWarning,
         currentUtcTime = res.currentUtcTime,
         currentDateUtc = res.currentDateUtc,
         currentEpochMs = res.currentEpochMs,
