@@ -447,6 +447,7 @@ export async function updateMemoryItem(
     verification_status: nextStatus,
     tags: nextTags,
     archived_at: nextArchivedAt,
+    revision_number: (existing.revision_number ?? 1) + (changed ? 1 : 0),
     updated_at: now,
   };
 }
