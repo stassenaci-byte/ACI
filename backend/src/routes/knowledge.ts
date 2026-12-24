@@ -1,4 +1,4 @@
-import { inspectGitHubConfig, type Env } from "../env.js";
+import { getGitHubToken, inspectGitHubConfig, type Env } from "../env.js";
 import { jsonError, jsonOk } from "../http/response.js";
 import type { RouteContext } from "../http/router.js";
 import { readJsonBody } from "../http/validation.js";
@@ -20,7 +20,7 @@ async function ensureKnowledgeBranch(env: Env, fetchImpl: typeof fetch, config: 
   const branch = knowledgeBranch(env);
   const [owner, repo] = config.repo!.split("/");
   const base = `${API}/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}`;
-  const headers = { Authorization: `Bearer ${env.GITHUB_TOKEN!.trim()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ACI-Knowledge-Storage/1.0" };
+  const headers = { Authorization: `Bearer ${getGitHubToken(env)}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ACI-Knowledge-Storage/1.0" };
   const refUrl = `${base}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`;
   const existing = await fetchImpl(refUrl, { headers });
   if (existing.ok) return branch;
@@ -64,7 +64,7 @@ function secretDetected(value: string): boolean {
 
 async function githubRequest<T>(env: Env, path: string, method = "GET", body?: Record<string, unknown>): Promise<T> {
   const config = inspectGitHubConfig(env);
-  if (!config.configured || !config.repo || !env.GITHUB_TOKEN) throw new Error("GITHUB_NOT_CONFIGURED");
+  if (!config.configured || !config.repo || !getGitHubToken(env)) throw new Error("GITHUB_NOT_CONFIGURED");
   const [owner, repo] = config.repo.split("/");
   const response = await fetch(`${API}/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}${path}`, {
     method,
@@ -110,7 +110,7 @@ export async function handleListKnowledge(ctx: RouteContext): Promise<Response> 
     const branch = await ensureKnowledgeBranch(ctx.env, ctx.fetchImpl, config);
     const ref = encodeURIComponent(branch);
     const response = await fetch(`${API}/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}/git/trees/${ref}?recursive=1`, {
-      headers: { Authorization: `Bearer ${ctx.env.GITHUB_TOKEN!.trim()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ACI-Knowledge-Storage/1.0" },
+      headers: { Authorization: `Bearer ${getGitHubToken(ctx.env)}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ACI-Knowledge-Storage/1.0" },
     });
     if (!response.ok) throw new Error(response.status === 404 ? "GITHUB_NOT_FOUND" : `GITHUB_UPSTREAM_${response.status}`);
     const tree = await response.json() as { tree?: Array<{ path?: string; type?: string; size?: number; sha?: string }>; truncated?: boolean };
