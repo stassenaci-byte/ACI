@@ -98,7 +98,9 @@ data class LiveRetrievalOutcome(
     val quarantinedCount: Int,
     val succeededCount: Int,
     val failedCount: Int,
-    val items: List<LiveRetrievedKnowledgeItem> = emptyList()
+    val items: List<LiveRetrievedKnowledgeItem> = emptyList(),
+    val persistenceAvailable: Boolean = true,
+    val persistenceWarning: String? = null
 )
 
 data class KnowledgeRefreshSummary(
