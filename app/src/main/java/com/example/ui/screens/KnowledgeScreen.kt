@@ -824,7 +824,7 @@ private fun KnowledgeIntelligenceCard(
                     )
                     status.sources.take(6).forEach { source ->
                         Text(
-                            text = "\${source.name} · \${source.host} · reliability \${source.reliabilityScore}% · \${if (source.requiresKey) "key required" else "no key"}",
+                            text = "${source.name} · ${source.host} · reliability ${source.reliabilityScore}% · ${if (source.requiresKey) "key required" else "no key"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
