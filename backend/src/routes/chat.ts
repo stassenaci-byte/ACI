@@ -191,6 +191,7 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
       id: s.id,
       name: s.name,
       categories: s.categories,
+      requires_key: s.requiresKey,
     })),
     providers: listProviderDescriptors(ctx.env),
     router: buildRouterSummary(ctx.env),
