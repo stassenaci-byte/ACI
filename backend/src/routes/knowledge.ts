@@ -160,7 +160,7 @@ export async function handleWriteKnowledge(ctx: RouteContext): Promise<Response>
     const repoPath = ownerPath(auth.owner.ownerId, path);
     const existing = await (async () => {
       try {
-        return await githubRequest<{ sha: string }>(ctx.env, `/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(config.baseBranch)}`);
+        return await githubRequest<{ sha: string }>(ctx.env, `/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`);
       } catch (error) {
         if (error instanceof Error && error.message === "GITHUB_NOT_FOUND") return null;
         throw error;
