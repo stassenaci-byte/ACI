@@ -8,6 +8,32 @@ const API = "https://api.github.com";
 const MAX_DOCUMENT_BYTES = 256 * 1024;
 const MAX_LIST_ITEMS = 100;
 
+function knowledgeBranch(env: Env): string {
+  const branch = env.GITHUB_KNOWLEDGE_BRANCH?.trim() || "aci-knowledge";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(branch) || branch.includes("..") || branch.startsWith("/") || branch.endsWith("/")) {
+    throw new Error("GITHUB_KNOWLEDGE_BRANCH_INVALID");
+  }
+  return branch;
+}
+
+async function ensureKnowledgeBranch(env: Env, fetchImpl: typeof fetch, config: ReturnType<typeof inspectGitHubConfig>): Promise<string> {
+  const branch = knowledgeBranch(env);
+  const [owner, repo] = config.repo!.split("/");
+  const base = `${API}/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}`;
+  const headers = { Authorization: `Bearer ${env.GITHUB_TOKEN!.trim()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ACI-Knowledge-Storage/1.0" };
+  const refUrl = `${base}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`;
+  const existing = await fetchImpl(refUrl, { headers });
+  if (existing.ok) return branch;
+  if (existing.status !== 404) throw new Error(`GITHUB_UPSTREAM_${existing.status}`);
+  const baseResponse = await fetchImpl(`${base}/git/ref/heads/${config.baseBranch.split("/").map(encodeURIComponent).join("/")}`, { headers });
+  if (!baseResponse.ok) throw new Error(`GITHUB_UPSTREAM_${baseResponse.status}`);
+  const baseRef = await baseResponse.json() as { object?: { sha?: string } };
+  if (!baseRef.object?.sha) throw new Error("GITHUB_BASE_REF_INVALID");
+  const created = await fetchImpl(`${base}/git/refs`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: baseRef.object.sha }) });
+  if (!created.ok && created.status !== 422) throw new Error(`GITHUB_UPSTREAM_${created.status}`);
+  return branch;
+}
+
 function normalizeKnowledgePath(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   let value = raw.trim();
@@ -81,7 +107,7 @@ export async function handleListKnowledge(ctx: RouteContext): Promise<Response> 
   if (!config.configured) return jsonError(503, "GITHUB_NOT_CONFIGURED", "GitHub storage is not configured.");
   try {
     const [owner, repo] = config.repo!.split("/");
-    const ref = encodeURIComponent(config.baseBranch);
+    const branch = await ensureKnowledgeBranch(ctx.env, ctx.fetchImpl, config);\n    const ref = encodeURIComponent(branch);
     const response = await fetch(`${API}/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}/git/trees/${ref}?recursive=1`, {
       headers: { Authorization: `Bearer ${ctx.env.GITHUB_TOKEN!.trim()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ACI-Knowledge-Storage/1.0" },
     });
@@ -91,7 +117,7 @@ export async function handleListKnowledge(ctx: RouteContext): Promise<Response> 
     const items = (tree.tree ?? []).filter((entry) => entry.type === "blob" && entry.path?.startsWith(prefix))
       .slice(0, MAX_LIST_ITEMS)
       .map((entry) => ({ path: entry.path!.slice(prefix.length), size_bytes: Number(entry.size ?? 0), sha: entry.sha ?? null }));
-    return jsonOk({ provider: "github", repository: config.repo, branch: config.baseBranch, items, truncated: Boolean(tree.truncated) });
+    return jsonOk({ provider: "github", repository: config.repo, branch, items, truncated: Boolean(tree.truncated) });
   } catch (error) { return errorResponse(error); }
 }
 
@@ -104,7 +130,7 @@ export async function handleReadKnowledge(ctx: RouteContext): Promise<Response> 
   if (!config.configured) return jsonError(503, "GITHUB_NOT_CONFIGURED", "GitHub storage is not configured.");
   try {
     const data = await githubRequest<{ path: string; sha: string; content: string; encoding: string }>(
-      ctx.env, `/contents/${ownerPath(auth.owner.ownerId, path).split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(config.baseBranch)}`
+      ctx.env, `/contents/${ownerPath(auth.owner.ownerId, path).split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`
     );
     if (data.encoding !== "base64" || typeof data.content !== "string") return jsonError(422, "UNSUPPORTED_CONTENT", "Only UTF-8 text knowledge files are supported.");
     const binary = atob(data.content.replace(/\s+/g, ""));
@@ -148,7 +174,7 @@ export async function handleWriteKnowledge(ctx: RouteContext): Promise<Response>
       ctx.env,
       `/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`,
       "PUT",
-      { message: `ACI knowledge: ${existing ? "update" : "save"} ${path}`, content, branch: config.baseBranch, ...(existing ? { sha: existing.sha } : {}) }
+      { message: `ACI knowledge: ${existing ? "update" : "save"} ${path}`, content, branch, ...(existing ? { sha: existing.sha } : {}) }
     );
     return jsonOk({ saved: true, provider: "github", path, sha: result.content?.sha ?? null, commit_sha: result.commit?.sha ?? null, size_bytes: bytes.byteLength }, 201);
   } catch (error) { return errorResponse(error); }
