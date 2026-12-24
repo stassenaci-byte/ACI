@@ -130,6 +130,7 @@ export async function handleReadKnowledge(ctx: RouteContext): Promise<Response> 
   const config = inspectGitHubConfig(ctx.env);
   if (!config.configured) return jsonError(503, "GITHUB_NOT_CONFIGURED", "GitHub storage is not configured.");
   try {
+    const branch = await ensureKnowledgeBranch(ctx.env, ctx.fetchImpl, config);
     const data = await githubRequest<{ path: string; sha: string; content: string; encoding: string }>(
       ctx.env, `/contents/${ownerPath(auth.owner.ownerId, path).split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`
     );
@@ -158,6 +159,7 @@ export async function handleWriteKnowledge(ctx: RouteContext): Promise<Response>
   const config = inspectGitHubConfig(ctx.env);
   if (!config.configured) return jsonError(503, "GITHUB_NOT_CONFIGURED", "GitHub storage is not configured.");
   try {
+    const branch = await ensureKnowledgeBranch(ctx.env, ctx.fetchImpl, config);
     const repoPath = ownerPath(auth.owner.ownerId, path);
     const existing = await (async () => {
       try {
