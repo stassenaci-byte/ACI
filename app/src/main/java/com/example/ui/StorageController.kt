@@ -21,6 +21,9 @@ import com.example.core.network.fetchStorageAudit
 import com.example.core.network.fetchStorageStatus
 import com.example.core.network.runStorageMaintenance
 import com.example.core.network.uploadFileToR2
+import com.example.core.network.GitHubKnowledgeItemDto
+import com.example.core.network.listGitHubKnowledge
+import com.example.core.network.writeGitHubKnowledge
 import com.example.core.security.OwnerSessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +37,14 @@ data class RemoteFilesUiState(
     val isLoading: Boolean = false,
     val uploadingStagedIds: Set<String> = emptySet(),
     val errorMessage: String? = null
+)
+
+data class GitHubKnowledgeUiState(
+    val items: List<GitHubKnowledgeItemDto> = emptyList(),
+    val isLoading: Boolean = false,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+    val lastSavedPath: String? = null
 )
 
 data class AutonomousStorageUiState(
@@ -61,6 +72,9 @@ class StorageController(
     val remoteFilesState: StateFlow<RemoteFilesUiState> = _remoteFilesState.asStateFlow()
 
     private val _storageManagerState = MutableStateFlow(AutonomousStorageUiState())
+
+    private val _githubKnowledgeState = MutableStateFlow(GitHubKnowledgeUiState())
+    val githubKnowledgeState: StateFlow<GitHubKnowledgeUiState> = _githubKnowledgeState.asStateFlow()
     val storageManagerState: StateFlow<AutonomousStorageUiState> = _storageManagerState.asStateFlow()
 
     private val _saveReplyAsCreationTitle = MutableStateFlow<String?>(null)
@@ -73,6 +87,7 @@ class StorageController(
     fun resetOnUrlClearedOrSignOut() {
         _remoteFilesState.value = RemoteFilesUiState()
         _storageManagerState.value = AutonomousStorageUiState()
+        _githubKnowledgeState.value = GitHubKnowledgeUiState()
         _saveReplyAsCreationTitle.value = null
     }
 
@@ -263,6 +278,62 @@ class StorageController(
                 val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "Creation download failed."
                 taskTracker.failTask(taskId, msg)
                 onNotice(msg)
+            }
+        }
+    }
+
+
+    fun refreshGitHubKnowledge() {
+        scope.launch {
+            val currentSettings = requireConfiguredAndSignedIn("listing GitHub knowledge")
+                ?: return@launch
+            _githubKnowledgeState.update { it.copy(isLoading = true, errorMessage = null) }
+            val taskId = taskTracker.startTask("Syncing GitHub knowledge", "GET /v1/knowledge")
+            gateway.listGitHubKnowledge(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
+                .onSuccess { response ->
+                    taskTracker.completeTask(taskId, "Loaded ${response.items.size} GitHub knowledge item(s)")
+                    _githubKnowledgeState.update {
+                        it.copy(items = response.items, isLoading = false, errorMessage = null)
+                    }
+                }.onFailure { error ->
+                    val message = (error as? BackendApiException)?.message
+                        ?: error.localizedMessage ?: "GitHub knowledge listing failed."
+                    taskTracker.failTask(taskId, message)
+                    _githubKnowledgeState.update { it.copy(isLoading = false, errorMessage = message) }
+                    onNotice(message)
+                }
+        }
+    }
+
+    fun saveGitHubKnowledge(path: String, content: String) {
+        scope.launch {
+            val currentSettings = requireConfiguredAndSignedIn("saving GitHub knowledge")
+                ?: return@launch
+            val safePath = path.trim()
+            if (safePath.isBlank() || content.isBlank()) {
+                onNotice("Enter a file path and some knowledge to save.")
+                return@launch
+            }
+            _githubKnowledgeState.update { it.copy(isSaving = true, errorMessage = null) }
+            val taskId = taskTracker.startTask("Saving GitHub knowledge", safePath)
+            gateway.writeGitHubKnowledge(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                path = safePath,
+                content = content
+            ).onSuccess { result ->
+                taskTracker.completeTask(taskId, "Saved ${result.path} to GitHub")
+                _githubKnowledgeState.update {
+                    it.copy(isSaving = false, lastSavedPath = result.path, errorMessage = null)
+                }
+                refreshGitHubKnowledge()
+                onNotice("Saved \"${result.path}\" to your private GitHub knowledge storage.")
+            }.onFailure { error ->
+                val message = (error as? BackendApiException)?.message
+                    ?: error.localizedMessage ?: "GitHub knowledge save failed."
+                taskTracker.failTask(taskId, message)
+                _githubKnowledgeState.update { it.copy(isSaving = false, errorMessage = message) }
+                onNotice(message)
             }
         }
     }
