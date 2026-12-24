@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.di.AciDependencies
 import com.example.core.model.AciSettings
 import com.example.core.model.AiConfigInfo
+import com.example.core.model.KnowledgeFreshnessUiState
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.BackgroundTask
 import com.example.core.model.ChatSourceCitation
@@ -197,6 +198,20 @@ class AciViewModel(
         onNotice = { msg -> _uiNotice.value = msg }
     )
 
+    private val knowledgeFreshnessController = KnowledgeFreshnessController(
+        gateway = gateway,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        },
+        onMemoryItemsChanged = { memoryConversationController.refreshMemoryItems() }
+    )
+
     private val workspaceController = AciWorkspaceController(
         container = container,
         scope = viewModelScope,
@@ -245,6 +260,7 @@ class AciViewModel(
     val conversationSearchQuery: StateFlow<String> = memoryConversationController.conversationSearchQuery
     val isLoadingConversations: StateFlow<Boolean> = memoryConversationController.isLoadingConversations
     val persistentMemoryState: StateFlow<PersistentMemoryUiState> = memoryConversationController.memoryUiState
+    val knowledgeFreshnessState: StateFlow<KnowledgeFreshnessUiState> = knowledgeFreshnessController.state
     val isRestoredFromCache: StateFlow<Boolean> = memoryConversationController.isRestoredFromCache
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
@@ -652,6 +668,7 @@ class AciViewModel(
                 selfImprovementController.resetOnUrlClearedOrSignOut()
                 workspaceController.resetOnUrlClearedOrSignOut()
                 memoryConversationController.resetOnSignOut()
+                knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
                 selfUpdateController.resetOnSignOut()
                 _activeConversationId.value = null
                 _conversationTurns.value = emptyList()
@@ -1054,6 +1071,22 @@ class AciViewModel(
 
     fun archiveMemoryItem(item: PersistentMemoryItem) =
         memoryConversationController.archiveMemoryItem(item)
+
+    fun refreshKnowledgeFreshness() = knowledgeFreshnessController.refreshStatus()
+
+    fun updateKnowledgeLiveQuery(query: String) = knowledgeFreshnessController.updateLiveQuery(query)
+
+    fun runKnowledgeLiveRetrieval() = knowledgeFreshnessController.runLiveRetrieval()
+
+    fun refreshOutdatedKnowledge() = knowledgeFreshnessController.refreshOutdated()
+
+    fun loadKnowledgeItemVersions(itemId: String, title: String) =
+        knowledgeFreshnessController.loadVersions(itemId, title)
+
+    fun dismissKnowledgeItemVersions() = knowledgeFreshnessController.dismissVersions()
+
+    fun cancelImprovementMission(missionId: String, reason: String? = null) =
+        selfImprovementController.cancelMission(missionId, reason)
 
     fun saveWorkerUrl(rawUrl: String, runProbeAfterSave: Boolean = true) {
         viewModelScope.launch {
