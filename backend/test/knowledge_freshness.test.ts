@@ -95,8 +95,8 @@ test("knowledge freshness remains non-fatal and reports migration 0011 as requir
     env
   );
   assert.equal(status.status, 503);
-  const statusBody = (await status.json()) as { error?: { code?: string } };
-  assert.equal(statusBody.error?.code, "KNOWLEDGE_FRESHNESS_SCHEMA_NOT_READY");
+  const statusBody = (await status.json()) as { code?: string };
+  assert.equal(statusBody.code, "KNOWLEDGE_FRESHNESS_SCHEMA_NOT_READY");
 
   const retrieve = await handleWorkerRequest(
     new Request("https://aci.example.workers.dev/v1/memory/freshness/retrieve", {
