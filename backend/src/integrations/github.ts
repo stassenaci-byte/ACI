@@ -1,4 +1,4 @@
-import { inspectGitHubConfig, type Env } from "../env.js";
+import { getGitHubToken, inspectGitHubConfig, type Env } from "../env.js";
 import {
   evaluateCodeChangesSafety,
   isProtectedBranch,
@@ -164,7 +164,7 @@ export class GitHubClient {
         `GitHub integration is not configured. Missing: ${status.missing.join(", ")}.`
       );
     }
-    this.token = env.GITHUB_TOKEN!.trim();
+    this.token = getGitHubToken(env);
     this.repo = status.repo;
     const [owner, repoName] = assertSafeRepo(status.repo);
     this.owner = owner;
