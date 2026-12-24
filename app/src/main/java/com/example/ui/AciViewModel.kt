@@ -924,6 +924,10 @@ class AciViewModel(
 
                     localChatRepo?.saveLocalTurn(resolvedConvId, deliveredUserTurn)
                     localChatRepo?.saveLocalTurn(resolvedConvId, assistantTurn)
+                    storageController.backupConversationToGitHub(
+                        resolvedConvId,
+                        localChatRepo?.getTurnsForConversation(resolvedConvId) ?: _conversationTurns.value
+                    )
 
                     connector.clearAttachedDriveFiles()
                     if (targetSaveSlot != null) {
