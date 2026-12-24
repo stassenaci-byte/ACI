@@ -51,7 +51,7 @@ Legend:
 | Integrations, AI Router & Resources | `integrations` | Impl + UI + Test | Secret-free integration catalog with approval toggle, zero-cost resource discovery directory, interactive AI Model Router tester, and real `DeviceCapabilityInspector` hardware readout. |
 | Income & Opportunities | `income` | Impl + UI + Test | Namibia eligibility & zero-cost tracker, deterministic scam-risk checker, owner approval gate before `applied`/`active`, net total summary. |
 | Self-Improvement | `improvements` | Impl + UI + Test | Analysis, proposals, plan/code/PR/CI/repair controls, missions, learning search, audit chain. |
-| Settings, Local Backup & Telemetry | `settings` | Impl + UI + Test | Worker HTTPS URL, health probe, owner bootstrap/login/verify/logout, `LocalStorageAndResourcesCard` (live CPU/RAM/tier, ACI private storage usage, retention & uninstall/clear-data notice, JSON Export Backup via `FileProvider`, non-destructive JSON Merge Restore via `OpenDocument`). |
+| Settings, Updates, Local Backup & Telemetry | `settings` | Impl + UI + Test | Worker HTTPS URL, health probe, owner bootstrap/login/verify/logout, `SelfUpdateController` (private release check/download, SHA-256 and signing-certificate verification, Android installer handoff), `LocalStorageAndResourcesCard` (live CPU/RAM/tier, ACI private storage usage, retention & uninstall/clear-data notice, JSON Export Backup via `FileProvider`, non-destructive JSON Merge Restore via `OpenDocument`). |
 
 ## 4. CI/CD Workflows (`.github/workflows/`)
 
@@ -62,7 +62,7 @@ Legend:
 
 ## 5. Honest Capability Gaps (Not Yet Live / Blocked Externally)
 
-- Live Cloudflare test/prod deployment, remote migrations through `0011`, authenticated in-app update flow, live Gemini/Workers AI/OAuth/GitHub operations, and GitHub PR automation still require live service verification. The updater APK release exists, but the production update API deployment must pass CI and be verified.
+- Production updater Worker deployment, health probe, and unauthenticated update-route auth gate are verified by GitHub Actions. The authenticated update check/download and Android installer handoff still require owner-session + physical-phone verification. Migration `0011` is committed and covered by SQLite tests, but is not applied to production D1; persistent knowledge freshness/history remains blocked until explicitly approved and applied. Live Gemini/Workers AI/OAuth/GitHub operations and autonomous GitHub PR automation still need live service verification.
 - Photorealistic diffusion image generation, video generation, and neural music rendering require external GPU providers (incompatible with $0 budget; real procedural `.svg`/`.obj`/`.stl`/`.wav` and Compose `DrawingStudioScreen` are implemented instead).
 - No Android `WorkManager` dependency is added (background task execution runs on the backend via `POST /v1/tasks/run-due`, `POST /v1/tasks/:id/run`, and Cloudflare `scheduled()`).
 - No upload keystore (`my-upload-key.jks`) for Play Store signed release AAB.
