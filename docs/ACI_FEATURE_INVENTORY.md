@@ -41,7 +41,7 @@ Legend:
 
 | Screen / Component | Route | Status | Notes |
 |---|---|---|---|
-| Home Chat, Voice Input & Read Aloud | `home` | Impl + UI + Test | Model selector, Drive/local attachments, conversation library sheet, zero-permission `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` mic input (`home_voice_input_button`), zero-permission offline `TextToSpeech` Read Aloud (`AciTtsPlayer` / `read_aloud_button`), quick workspace links. |
+| Home Chat, Voice Input & Read Aloud | `home` | Impl + UI + Test | Model selector, Drive/local attachments, conversation library sheet, zero-permission `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` mic input (`home_voice_input_button`), zero-permission offline `TextToSpeech` Read Aloud (`AciTtsPlayer` / `read_aloud_button`), explicit copy button and long-press full-response copy, quick workspace links. |
 | Files | `files` | Impl + UI + Test | Zero-permission Photo Picker & document staging, optional R2 upload/download/delete. |
 | Creations Studio | `creations` | Impl + UI + Test | D1-first multi-format generator dialog (`.docx`, `.xlsx`, `.csv`, `.pptx`, `.html`, `.svg`, `.obj`, `.stl`, `.wav`, `.md`, `.json`), Drive publish action for writable linked slots, and shortcut to Drawing Studio. |
 | Drawing Studio | `drawing` | Impl + UI + Test | Local Compose canvas studio with brush/color/size/eraser/undo/clear and real file export/share (`FileProvider`). |
