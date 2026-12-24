@@ -6,6 +6,8 @@ import com.example.core.data.TaskTracker
 import com.example.core.di.AciDependencies
 import com.example.core.model.AciSettings
 import com.example.core.model.CreationArtifact
+import com.example.core.model.ConversationTurn
+import com.example.core.model.TurnRole
 import com.example.core.model.FileSyncState
 import com.example.core.model.RemoteFileItem
 import com.example.core.model.StagedFile
@@ -309,25 +311,14 @@ class StorageController(
         scope.launch {
             val currentSettings = requireConfiguredAndSignedIn("saving GitHub knowledge")
                 ?: return@launch
-            val safePath = path.trim()
-            if (safePath.isBlank() || content.isBlank()) {
-                onNotice("Enter a file path and some knowledge to save.")
-                return@launch
-            }
+            val taskId = taskTracker.startTask("Saving GitHub knowledge", path.trim())
             _githubKnowledgeState.update { it.copy(isSaving = true, errorMessage = null) }
-            val taskId = taskTracker.startTask("Saving GitHub knowledge", safePath)
-            gateway.writeGitHubKnowledge(
-                rawUrl = currentSettings.workerBaseUrl,
-                timeoutSeconds = currentSettings.timeoutSeconds,
-                path = safePath,
-                content = content
-            ).onSuccess { result ->
-                taskTracker.completeTask(taskId, "Saved ${result.path} to GitHub")
-                _githubKnowledgeState.update {
-                    it.copy(isSaving = false, lastSavedPath = result.path, errorMessage = null)
-                }
+            val result = upsertGitHubKnowledge(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, path, content)
+            result.onSuccess { savedPath ->
+                taskTracker.completeTask(taskId, "Saved $savedPath to GitHub")
+                _githubKnowledgeState.update { it.copy(isSaving = false, lastSavedPath = savedPath, errorMessage = null) }
                 refreshGitHubKnowledge()
-                onNotice("Saved \"${result.path}\" to your private GitHub knowledge storage.")
+                onNotice("Saved \"$savedPath\" to your private GitHub knowledge storage.")
             }.onFailure { error ->
                 val message = (error as? BackendApiException)?.message
                     ?: error.localizedMessage ?: "GitHub knowledge save failed."
@@ -336,6 +327,72 @@ class StorageController(
                 onNotice(message)
             }
         }
+    }
+
+    /**
+     * Quiet background snapshot of a completed conversation. The full authoritative
+     * conversation remains in the local Room archive; GitHub receives a bounded text
+     * backup so a provider outage never blocks chat or removes the phone copy.
+     */
+    fun backupConversationToGitHub(conversationId: String, turns: List<ConversationTurn>) {
+        if (turns.isEmpty()) return
+        scope.launch {
+            val settings = effectiveSettings()
+            if (settings.workerBaseUrl.isBlank() || sessionStore.hydrateCacheIfNeeded() == null) return@launch
+            val safeId = conversationId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80)
+            if (safeId.isBlank()) return@launch
+            val transcript = buildString {
+                append("# ACI conversation backup\n\n")
+                turns.filter { it.role == TurnRole.User || it.role == TurnRole.Assistant }
+                    .takeLast(80)
+                    .forEach { turn ->
+                        append(if (turn.role == TurnRole.User) "## User\n\n" else "## ACI\n\n")
+                        append(turn.content.trim())
+                        append("\n\n")
+                    }
+            }.let { raw ->
+                if (raw.toByteArray(Charsets.UTF_8).size <= 240 * 1024) raw else raw.take(60_000)
+            }
+            if (transcript.isBlank()) return@launch
+            val result = upsertGitHubKnowledge(
+                settings.workerBaseUrl,
+                settings.timeoutSeconds,
+                "conversations/$safeId.md",
+                transcript
+            )
+            result.onSuccess { path ->
+                _githubKnowledgeState.update { it.copy(lastSavedPath = path, errorMessage = null) }
+            }.onFailure { error ->
+                _githubKnowledgeState.update {
+                    it.copy(errorMessage = (error as? BackendApiException)?.message
+                        ?: error.localizedMessage ?: "Automatic GitHub conversation backup failed.")
+                }
+            }
+        }
+    }
+
+    private suspend fun upsertGitHubKnowledge(
+        workerUrl: String,
+        timeoutSeconds: Int,
+        path: String,
+        content: String
+    ): Result<String> {
+        if (path.isBlank() || content.isBlank()) {
+            return Result.failure(IllegalArgumentException("A file path and non-empty content are required."))
+        }
+        val existing = gateway.readGitHubKnowledge(workerUrl, timeoutSeconds, path)
+        val expectedSha = when {
+            existing.isSuccess -> existing.getOrNull()?.sha
+            (existing.exceptionOrNull() as? BackendApiException)?.code == "GITHUB_NOT_FOUND" -> null
+            else -> return Result.failure(existing.exceptionOrNull() ?: IllegalStateException("Unable to read current GitHub document."))
+        }
+        return gateway.writeGitHubKnowledge(
+            rawUrl = workerUrl,
+            timeoutSeconds = timeoutSeconds,
+            path = path,
+            content = content,
+            expectedSha = expectedSha
+        ).map { it.path }
     }
 
     fun refreshStorageHealth() {
