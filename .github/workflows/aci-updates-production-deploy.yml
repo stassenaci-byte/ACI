@@ -1,0 +1,71 @@
+name: ACI Update Service Production Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/src/routes/updates.ts"
+      - "backend/src/index.ts"
+      - "backend/src/http/router.ts"
+      - "backend/src/env.ts"
+      - "backend/wrangler.toml"
+      - ".github/workflows/aci-updates-production-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aci-updates-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify-and-deploy:
+    name: Verify and deploy ACI update API
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Verify production Worker configuration
+        run: npx wrangler deploy --config wrangler.toml --dry-run
+      - name: Deploy production Worker (no D1 migrations)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACI_GH_TOKEN: ${{ secrets.ACI_GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Cloudflare deployment credentials are missing."
+            exit 1
+          fi
+          if [ -z "$ACI_GH_TOKEN" ]; then
+            echo "::error::ACI_GH_TOKEN is missing from GitHub Actions secrets."
+            exit 1
+          fi
+          npx wrangler deploy --config wrangler.toml
+      - name: Verify deployed update API auth gate and health
+        env:
+          ACI_WORKER_URL: https://aci.stassenaci.workers.dev
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const base = process.env.ACI_WORKER_URL;
+          const health = await fetch(`${base}/health`);
+          if (!health.ok) throw new Error(`Health endpoint returned ${health.status}`);
+          const probe = await fetch(`${base}/v1/updates/check`);
+          if (![401, 403].includes(probe.status)) {
+            throw new Error(`Unauthenticated update check should be blocked, got HTTP ${probe.status}`);
+          }
+          console.log("Production health passed; unauthenticated update API correctly blocked.");
+          NODE
