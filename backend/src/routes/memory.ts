@@ -1,4 +1,5 @@
-import { getGitHubToken, retrieveRelevantMemoryContext } from "../ai/memory-retrieval.js";
+import { retrieveRelevantMemoryContext } from "../ai/memory-retrieval.js";
+import { getGitHubToken } from "../env.js";
 import { getMemorySummaryForOwner } from "../db/knowledge.js";
 import {
   archiveMemoryItem,
