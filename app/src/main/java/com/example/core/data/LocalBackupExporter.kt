@@ -16,6 +16,7 @@ import java.util.Locale
 data class LocalStorageUsageReport(
     val databaseBytes: Long,
     val creationsBytes: Long,
+    val stagedFilesBytes: Long,
     val exportsBytes: Long,
     val freeDeviceBytes: Long,
     val conversationCount: Int,
@@ -23,7 +24,7 @@ data class LocalStorageUsageReport(
     val memoryItemCount: Int,
     val stagedFileCount: Int
 ) {
-    val totalAciPrivateBytes: Long get() = databaseBytes + creationsBytes + exportsBytes
+    val totalAciPrivateBytes: Long get() = databaseBytes + creationsBytes + stagedFilesBytes + exportsBytes
 }
 
 data class LocalBackupImportResult(
@@ -53,6 +54,8 @@ object LocalBackupExporter {
                 .sumOf { if (it.exists()) it.length() else 0L }
 
             val creationsBytes = directorySizeBytes(File(appContext.filesDir, "creations"))
+            val stagedFilesBytes = directorySizeBytes(File(appContext.filesDir, "staged_files")) +
+                directorySizeBytes(File(appContext.filesDir, "staged_downloads"))
             val exportsBytes = directorySizeBytes(File(appContext.cacheDir, "exports"))
             val freeBytes = runCatching {
                 StatFs(appContext.filesDir.absolutePath).availableBytes.coerceAtLeast(0L)
@@ -68,6 +71,7 @@ object LocalBackupExporter {
             LocalStorageUsageReport(
                 databaseBytes = dbBytes,
                 creationsBytes = creationsBytes,
+                stagedFilesBytes = stagedFilesBytes,
                 exportsBytes = exportsBytes,
                 freeDeviceBytes = freeBytes,
                 conversationCount = convCount,
