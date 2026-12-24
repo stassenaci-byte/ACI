@@ -328,7 +328,7 @@ test("POST /v1/memory/freshness/refresh records refresh errors honestly when liv
        id, owner_id, memory_type, title, content, source_type, confidence,
        verification_status, freshness_status, last_verified_at, expires_at,
        revision_number, tags_json, created_at, updated_at
-     ) VALUES (?, ?, 'project_knowledge', 'Outdated API spec', 'Old info', 'external', 70,
+     ) VALUES (?, ?, 'project_knowledge', 'Outdated API spec', 'Old info', 'conversation', 70,
                'verified', 'potentially_outdated', ?, ?, 1, '[]', ?, ?)`
   )
     .bind("mem-outdated-1", ownerId, oldMs, oldMs + 1000, oldMs, oldMs)
@@ -407,7 +407,7 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        message: "What is the current EUR to USD exchange rate today?",
+        prompt: "What is the current EUR to USD exchange rate today?",
         stream: false,
       }),
     }),
