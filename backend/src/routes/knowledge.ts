@@ -70,7 +70,7 @@ async function githubRequest<T>(env: Env, path: string, method = "GET", body?: R
     method,
     headers: {
       Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${env.GITHUB_TOKEN.trim()}`,
+      Authorization: `Bearer ${getGitHubToken(env)}`,
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "ACI-Knowledge-Storage/1.0",
       ...(body ? { "Content-Type": "application/json" } : {}),
