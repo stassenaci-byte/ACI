@@ -324,17 +324,33 @@ export async function handleListResponseEvaluations(ctx: RouteContext): Promise<
   });
 }
 
+function knowledgeFreshnessSchemaUnavailable(): Response {
+  return jsonError(
+    503,
+    "KNOWLEDGE_FRESHNESS_SCHEMA_NOT_READY",
+    "Knowledge freshness storage is not ready on this Worker. Apply the additive D1 migration 0011_knowledge_freshness_and_retrieval.sql before using freshness status, refresh, or revision history."
+  );
+}
+
 export async function handleKnowledgeFreshnessStatus(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
   const clock = getTrustedSystemTime();
-  const [counts, lastSuccess, recentLogs, outdatedItems] = await Promise.all([
-    getFreshnessStatusCounts(ctx.env.DB, auth.owner.ownerId, clock.epochMs),
-    getLastSuccessfulRetrieval(ctx.env.DB, auth.owner.ownerId),
-    listRecentRetrievalLogs(ctx.env.DB, auth.owner.ownerId, 15),
-    listOutdatedMemoryItems(ctx.env.DB, auth.owner.ownerId, 10, clock.epochMs),
-  ]);
+  let counts;
+  let lastSuccess;
+  let recentLogs;
+  let outdatedItems;
+  try {
+    [counts, lastSuccess, recentLogs, outdatedItems] = await Promise.all([
+      getFreshnessStatusCounts(ctx.env.DB, auth.owner.ownerId, clock.epochMs),
+      getLastSuccessfulRetrieval(ctx.env.DB, auth.owner.ownerId),
+      listRecentRetrievalLogs(ctx.env.DB, auth.owner.ownerId, 15),
+      listOutdatedMemoryItems(ctx.env.DB, auth.owner.ownerId, 10, clock.epochMs),
+    ]);
+  } catch {
+    return knowledgeFreshnessSchemaUnavailable();
+  }
 
   return jsonOk({
     current_utc_time: clock.isoUtc,
@@ -395,8 +411,14 @@ export async function handleLiveRetrieveKnowledge(ctx: RouteContext): Promise<Re
     extraSecrets: secrets,
   });
 
-  await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, query, result.attempts, secrets);
+  let auditLogPersisted = true;
+  try {
+    await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, query, result.attempts, secrets);
+  } catch {
+    auditLogPersisted = false;
+  }
 
+  let persistenceErrorCount = 0;
   const persistenceResults: Array<{
     title: string;
     action: string;
@@ -420,7 +442,7 @@ export async function handleLiveRetrieveKnowledge(ctx: RouteContext): Promise<Re
           reason: saved.reason,
         });
       } catch {
-        // Non-fatal on older DB without migration 0011 columns
+        persistenceErrorCount += 1;
       }
     }
   }
@@ -450,6 +472,11 @@ export async function handleLiveRetrieveKnowledge(ctx: RouteContext): Promise<Re
     })),
     attempts: result.attempts,
     persisted: persistenceResults,
+    audit_log_persisted: auditLogPersisted,
+    persistence_available: auditLogPersisted && persistenceErrorCount === 0,
+    persistence_warning: auditLogPersisted && persistenceErrorCount === 0
+      ? null
+      : "Live retrieval completed, but saving its audit/history requires D1 migration 0011.",
   });
 }
 
@@ -464,7 +491,12 @@ export async function handleRefreshOutdatedKnowledge(ctx: RouteContext): Promise
 
   const clock = getTrustedSystemTime();
   const secrets = extraSecrets(ctx.env);
-  const candidates = await listOutdatedMemoryItems(ctx.env.DB, auth.owner.ownerId, limit, clock.epochMs);
+  let candidates;
+  try {
+    candidates = await listOutdatedMemoryItems(ctx.env.DB, auth.owner.ownerId, limit, clock.epochMs);
+  } catch {
+    return knowledgeFreshnessSchemaUnavailable();
+  }
 
   const outcomes: Array<{
     memory_item_id: string;
@@ -480,12 +512,20 @@ export async function handleRefreshOutdatedKnowledge(ctx: RouteContext): Promise
       maxItems: 2,
       extraSecrets: secrets,
     });
-    await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, item.title, result.attempts, secrets);
+    try {
+      await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, item.title, result.attempts, secrets);
+    } catch {
+      return knowledgeFreshnessSchemaUnavailable();
+    }
 
     const best = result.items[0];
     if (!best) {
       const reason = result.disclosure || "No authoritative live source returned matching data.";
-      await recordKnowledgeRefreshError(ctx.env.DB, auth.owner.ownerId, item.id, reason, clock.epochMs);
+      try {
+        await recordKnowledgeRefreshError(ctx.env.DB, auth.owner.ownerId, item.id, reason, clock.epochMs);
+      } catch {
+        return knowledgeFreshnessSchemaUnavailable();
+      }
       outcomes.push({
         memory_item_id: item.id,
         title: item.title,
@@ -495,10 +535,15 @@ export async function handleRefreshOutdatedKnowledge(ctx: RouteContext): Promise
       continue;
     }
 
-    const updated = await upsertFreshKnowledgeRecord(ctx.env.DB, auth.owner.ownerId, best, {
-      extraSecrets: secrets,
-      nowMs: clock.epochMs,
-    });
+    let updated;
+    try {
+      updated = await upsertFreshKnowledgeRecord(ctx.env.DB, auth.owner.ownerId, best, {
+        extraSecrets: secrets,
+        nowMs: clock.epochMs,
+      });
+    } catch {
+      return knowledgeFreshnessSchemaUnavailable();
+    }
     outcomes.push({
       memory_item_id: item.id,
       title: item.title,
@@ -528,7 +573,12 @@ export async function handleGetMemoryItemVersions(ctx: RouteContext): Promise<Re
   const existing = await getMemoryItemById(ctx.env.DB, auth.owner.ownerId, itemId);
   if (!existing) return jsonError(404, "MEMORY_NOT_FOUND", "Memory item not found.");
 
-  const versions = await listKnowledgeVersions(ctx.env.DB, auth.owner.ownerId, itemId, 30);
+  let versions;
+  try {
+    versions = await listKnowledgeVersions(ctx.env.DB, auth.owner.ownerId, itemId, 30);
+  } catch {
+    return knowledgeFreshnessSchemaUnavailable();
+  }
   return jsonOk({
     item_id: itemId,
     title: existing.title,
