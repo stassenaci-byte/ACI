@@ -60,6 +60,8 @@ data class KnowledgeOutdatedItem(
 )
 
 data class KnowledgeFreshnessStatus(
+    val storageReady: Boolean = true,
+    val storageWarning: String? = null,
     val currentUtcTime: String,
     val currentDateUtc: String,
     val currentEpochMs: Long,
