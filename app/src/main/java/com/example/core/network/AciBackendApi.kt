@@ -757,6 +757,15 @@ interface AciBackendApi {
         @Path("itemId") itemId: String
     ): Response<ArchiveMemoryItemResponse>
 
+    @GET("v1/knowledge")
+    suspend fun listGitHubKnowledge(): Response<GitHubKnowledgeListResponse>
+
+    @GET("v1/knowledge/read")
+    suspend fun readGitHubKnowledge(@Query("path") path: String): Response<GitHubKnowledgeReadResponse>
+
+    @PUT("v1/knowledge")
+    suspend fun writeGitHubKnowledge(@Body request: GitHubKnowledgeWriteRequest): Response<GitHubKnowledgeWriteResponse>
+
     @GET("v1/drive/slots")
     suspend fun getDriveSlots(): Response<DriveSlotsResponse>
 
@@ -1100,3 +1109,45 @@ interface AciBackendApi {
         @Body request: AssessIncomeRequestDto
     ): Response<AssessIncomeResponseDto>
 }
+
+
+@JsonClass(generateAdapter = true)
+data class GitHubKnowledgeItemDto(
+    val path: String,
+    @Json(name = "size_bytes") val sizeBytes: Long = 0L,
+    val sha: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubKnowledgeListResponse(
+    val provider: String = "github",
+    val repository: String? = null,
+    val branch: String? = null,
+    val items: List<GitHubKnowledgeItemDto> = emptyList(),
+    val truncated: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubKnowledgeReadResponse(
+    val path: String,
+    val content: String,
+    val sha: String,
+    @Json(name = "size_bytes") val sizeBytes: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubKnowledgeWriteRequest(
+    val path: String,
+    val content: String,
+    @Json(name = "expected_sha") val expectedSha: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubKnowledgeWriteResponse(
+    val saved: Boolean = false,
+    val provider: String = "github",
+    val path: String,
+    val sha: String? = null,
+    @Json(name = "commit_sha") val commitSha: String? = null,
+    @Json(name = "size_bytes") val sizeBytes: Long = 0L
+)
