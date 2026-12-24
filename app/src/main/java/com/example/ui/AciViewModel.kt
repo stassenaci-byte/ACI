@@ -278,6 +278,7 @@ class AciViewModel(
                     storageController.resetOnUrlClearedOrSignOut()
                     selfImprovementController.resetOnUrlClearedOrSignOut()
                     workspaceController.resetOnUrlClearedOrSignOut()
+                    knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
                     _uiNotice.value = notice
                 }
             }
@@ -668,6 +669,7 @@ class AciViewModel(
                 selfImprovementController.resetOnUrlClearedOrSignOut()
                 workspaceController.resetOnUrlClearedOrSignOut()
                 memoryConversationController.resetOnSignOut()
+                knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
                 knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
                 selfUpdateController.resetOnSignOut()
                 _activeConversationId.value = null
