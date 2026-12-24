@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -33,23 +34,56 @@ class LocalFileRepository(private val context: Context) {
         if (uris.isEmpty()) return@withContext Result.success(emptyList())
         val entities = mutableListOf<StagedFileEntity>()
         val now = System.currentTimeMillis()
-        for (uri in uris) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+        for (sourceUri in uris) {
+            val metadata = queryFileMetadata(sourceUri)
+            val stableKey = MessageDigest.getInstance("SHA-256")
+                .digest(sourceUri.toString().toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(Locale.US, it) }
+            val safeName = metadata.displayName
+                .replace(Regex("[/\\\\:*?\"<>|\\r\\n]"), "_")
+                .take(120)
+                .ifBlank { "stored_file" }
+            val archiveDir = File(context.filesDir, "staged_files").apply { mkdirs() }
+            val target = File(archiveDir, "${stableKey}_${safeName}")
+            val localUri = Uri.fromFile(target).toString()
+            val duplicateInBatch = entities.firstOrNull { it.uriString == localUri }
+            if (duplicateInBatch != null) continue
+
+            val existing = dao.findByUri(localUri)
+            if (!target.exists()) {
+                try {
+                    val input = context.contentResolver.openInputStream(sourceUri)
+                        ?: throw IllegalStateException("Unable to open selected file for private archiving.")
+                    input.use { source ->
+                        target.outputStream().buffered().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val count = source.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                if (total > MAX_LOCAL_ARCHIVE_BYTES) {
+                                    throw IllegalArgumentException(
+                                        "File exceeds the ACI local archive limit of ${formatBytes(MAX_LOCAL_ARCHIVE_BYTES)}."
+                                    )
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                } catch (error: Throwable) {
+                    target.delete()
+                    throw error
+                }
             }
-            val metadata = queryFileMetadata(uri)
-            val existing = dao.findByUri(uri.toString())
             entities.add(
                 StagedFileEntity(
                     id = existing?.id ?: UUID.randomUUID().toString(),
-                    uriString = uri.toString(),
-                    displayName = metadata.displayName,
+                    uriString = localUri,
+                    displayName = safeName,
                     mimeType = metadata.mimeType,
-                    sizeBytes = metadata.sizeBytes,
-                    addedAtMillis = now,
+                    sizeBytes = target.length(),
+                    addedAtMillis = existing?.addedAtMillis ?: now,
                     syncState = existing?.syncState ?: FileSyncState.StagedLocally.name
                 )
             )
@@ -171,6 +205,7 @@ class LocalFileRepository(private val context: Context) {
 
     companion object {
         private const val MAX_CLIENT_UPLOAD_READ_BYTES = 24 * 1024 * 1024
+        private const val MAX_LOCAL_ARCHIVE_BYTES = 512L * 1024 * 1024
 
         fun formatBytes(bytes: Long): String {
             if (bytes < 0) return "Unknown size"
