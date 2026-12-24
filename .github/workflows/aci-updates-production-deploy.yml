@@ -65,9 +65,22 @@ jobs:
           const base = process.env.ACI_WORKER_URL;
           const health = await fetch(`${base}/v1/health`);
           if (!health.ok) throw new Error(`Health endpoint returned ${health.status}`);
-          const probe = await fetch(`${base}/v1/updates/latest?current_version_code=2`);
-          if (![401, 403].includes(probe.status)) {
-            throw new Error(`Unauthenticated update check should be blocked, got HTTP ${probe.status}`);
+          let probeStatus = 0;
+          for (let attempt = 1; attempt <= 8; attempt++) {
+            const probe = await fetch(`${base}/v1/updates/latest?current_version_code=2`, {
+              headers: { "Cache-Control": "no-cache" },
+            });
+            probeStatus = probe.status;
+            if ([401, 403].includes(probeStatus)) break;
+            // Cloudflare may briefly serve the previous Worker version immediately after deploy.
+            if (probeStatus === 404 && attempt < 8) {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              continue;
+            }
+            throw new Error(`Unauthenticated update check should be blocked, got HTTP ${probeStatus}`);
+          }
+          if (![401, 403].includes(probeStatus)) {
+            throw new Error(`Update API route did not become available after deployment (HTTP ${probeStatus})`);
           }
           console.log("Production health passed; unauthenticated update API correctly blocked.");
           NODE
