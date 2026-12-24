@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -58,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -65,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.KnowledgeFreshnessUiState
+import com.example.core.model.KnowledgeFreshnessState
+import com.example.core.model.KnowledgeVersionItem
 import com.example.core.model.MemoryLayer
 import com.example.core.model.MemoryVerificationState
 import com.example.core.model.PersistentMemoryItem
@@ -92,6 +96,7 @@ import com.example.ui.theme.StatusWarningContainer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @Composable
 fun KnowledgeScreen(
@@ -722,4 +727,265 @@ private fun AddPersistentMemoryDialog(
             }
         }
     )
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KnowledgeIntelligenceCard(
+    state: KnowledgeFreshnessUiState,
+    onRefreshStatus: () -> Unit,
+    onLiveQueryChange: (String) -> Unit,
+    onRunLiveRetrieval: () -> Unit,
+    onRefreshOutdated: () -> Unit
+) {
+    val status = state.status
+    AciCard(elevated = true) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Knowledge freshness",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Live public-source checks, revision history and UTC verification.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (state.isLoadingStatus || state.isRetrieving || state.isRefreshingOutdated) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = AciBlueBright
+                    )
+                } else {
+                    IconButton(
+                        onClick = onRefreshStatus,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh freshness status", tint = AciBlueBright)
+                    }
+                }
+            }
+
+            if (status == null) {
+                Text(
+                    text = "Freshness status has not been loaded yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    text = "UTC \${status.currentUtcTime} · \${status.currentDateUtc}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AciBlueBright
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val counts = status.counts
+                    val chips = listOf(
+                        Triple("Current \${counts.currentVerified}", StatusVerified, StatusVerifiedContainer),
+                        Triple("Older \${counts.validOlder}", AciBlueBright, AciBlueContainer),
+                        Triple("Review \${counts.potentiallyOutdated}", StatusWarning, StatusWarningContainer),
+                        Triple("Unverified \${counts.unverified}", StatusIdle, StatusIdleContainer),
+                        Triple("Conflicts \${counts.contradicted}", StatusError, StatusErrorContainer)
+                    )
+                    chips.forEach { (label, dot, background) ->
+                        StatusPill(
+                            label = label,
+                            dotColor = dot,
+                            containerColor = background,
+                            contentColor = dot
+                        )
+                    }
+                }
+                if (status.fixedCutoffDate != null || status.march2026Hardcoded) {
+                    Text(
+                        text = "Warning: a fixed historical knowledge cutoff is still reported by the backend.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusWarning
+                    )
+                }
+                if (status.sources.isNotEmpty()) {
+                    Text(
+                        text = "Available zero-cost sources",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    status.sources.take(6).forEach { source ->
+                        Text(
+                            text = "\${source.name} · \${source.host} · reliability \${source.reliabilityScore}% · \${if (source.requiresKey) "key required" else "no key"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (status.needsReviewItems.isNotEmpty()) {
+                    Text(
+                        text = "Knowledge needing review",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StatusWarning
+                    )
+                    status.needsReviewItems.take(5).forEach { item ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(item.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+                            Text(
+                                text = "Revision \${item.revisionNumber} · \${item.freshnessStatus.label}" +
+                                    (item.lastRefreshError?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusWarning
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = state.liveQuery,
+                onValueChange = onLiveQueryChange,
+                label = { Text("Ask for current information") },
+                placeholder = { Text("e.g. latest Android release or EUR to USD rate") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onRunLiveRetrieval() }),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onRunLiveRetrieval,
+                    enabled = !state.isRetrieving && state.liveQuery.isNotBlank(),
+                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                ) {
+                    Text(if (state.isRetrieving) "Retrieving…" else "Retrieve live")
+                }
+                TextButton(
+                    onClick = onRefreshOutdated,
+                    enabled = !state.isRefreshingOutdated,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text(if (state.isRefreshingOutdated) "Refreshing…" else "Refresh outdated")
+                }
+            }
+
+            state.errorMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = StatusWarning)
+            }
+            state.lastRetrieval?.let { result ->
+                Text(
+                    text = result.disclosure,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                result.items.forEach { item ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(item.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+                        Text(
+                            text = "\${item.sourceName} · \${item.freshnessStatus.label} · confidence \${item.confidence}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AciBlueBright
+                        )
+                        Text(item.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(item.sourceUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            state.lastRefreshSummary?.let { summary ->
+                Text(
+                    text = "Last refresh: \${summary.checkedCount} checked · \${summary.updatedCount} updated · \${summary.conflictCount} conflicts · \${summary.failedCount} failed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeVersionHistoryDialog(
+    title: String,
+    isLoading: Boolean,
+    versions: List<KnowledgeVersionItem>?,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CharcoalElevated,
+        title = { Text("Revision history · $title") },
+        text = {
+            when {
+                isLoading -> CircularProgressIndicator(color = AciBlueBright)
+                versions.isNullOrEmpty() -> Text(
+                    "No preserved revisions are available for this memory item.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(versions, key = { it.id }) { version ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Revision \${version.revisionNumber} · \${version.freshnessStatus.label}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = AciBlueBright
+                            )
+                            Text(
+                                text = version.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = version.content,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Reason: \${version.changeReason} · \${formatUtcTimestamp(version.createdAtMillis)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            version.sourceUrl?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = AciBlueBright)
+                            }
+                        }
+                        HorizontalDivider(color = CharcoalHairlineSubtle)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
+                Text("Close", color = AciBlueBright)
+            }
+        }
+    )
+}
+
+private fun freshnessBadgeColors(
+    status: KnowledgeFreshnessState
+): Triple<Color, Color, Color> = when (status) {
+    KnowledgeFreshnessState.CurrentVerified -> Triple(StatusVerified, StatusVerifiedContainer, StatusVerified)
+    KnowledgeFreshnessState.ValidOlder -> Triple(AciBlueBright, AciBlueContainer, AciBlueBright)
+    KnowledgeFreshnessState.PotentiallyOutdated -> Triple(StatusWarning, StatusWarningContainer, StatusWarning)
+    KnowledgeFreshnessState.Unverified -> Triple(StatusIdle, StatusIdleContainer, StatusIdle)
+    KnowledgeFreshnessState.Superseded -> Triple(StatusIdle, StatusIdleContainer, StatusIdle)
+    KnowledgeFreshnessState.Contradicted -> Triple(StatusError, StatusErrorContainer, StatusError)
+}
+
+private fun formatUtcTimestamp(timestampMillis: Long): String {
+    if (timestampMillis <= 0L) return "Unknown time"
+    return SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(Date(timestampMillis))
 }
