@@ -166,6 +166,21 @@ export const EXPECTED_ACI_0010_INDEXES = [
   "idx_creation_publications_creation",
 ];
 
+export const EXPECTED_ACI_0011_TABLES = [
+  "knowledge_versions",
+  "knowledge_retrieval_logs",
+];
+
+export const EXPECTED_ACI_0011_INDEXES = [
+  "idx_memory_items_owner_source_url",
+  "idx_memory_items_owner_freshness",
+  "idx_memory_items_superseded_by",
+  "idx_knowledge_versions_owner_item_revision",
+  "idx_knowledge_versions_owner_created",
+  "idx_knowledge_retrieval_logs_owner_time",
+  "idx_knowledge_retrieval_logs_owner_status",
+];
+
 export const EXPECTED_EXTENDED_MIGRATIONS = [
   "0004_self_improvement_proposals.sql",
   "0005_self_improvement_repair_ops.sql",
@@ -174,6 +189,7 @@ export const EXPECTED_EXTENDED_MIGRATIONS = [
   "0008_persistent_memory_and_eval.sql",
   "0009_tasks_integrations_income.sql",
   "0010_creation_artifacts_and_task_leases.sql",
+  "0011_knowledge_freshness_and_retrieval.sql",
 ];
 
 export const EXPECTED_EXTENDED_TABLES = [
@@ -183,6 +199,7 @@ export const EXPECTED_EXTENDED_TABLES = [
   ...EXPECTED_ACI_0008_TABLES,
   ...EXPECTED_ACI_0009_TABLES,
   ...EXPECTED_ACI_0010_TABLES,
+  ...EXPECTED_ACI_0011_TABLES,
 ];
 
 export const EXPECTED_EXTENDED_INDEXES = [
@@ -192,6 +209,7 @@ export const EXPECTED_EXTENDED_INDEXES = [
   ...EXPECTED_ACI_0008_INDEXES,
   ...EXPECTED_ACI_0009_INDEXES,
   ...EXPECTED_ACI_0010_INDEXES,
+  ...EXPECTED_ACI_0011_INDEXES,
 ];
 
 /**
@@ -228,7 +246,7 @@ export function verifySelfImprovementSchemaRows(rows, migrationRows = []) {
 }
 
 /**
- * Verifies extended migrations 0004–0010 tables, indexes, and applied migration history.
+ * Verifies extended migrations 0004–0011 tables, indexes, and applied migration history.
  *
  * @param {SqliteMasterRow[]} rows
  * @param {MigrationHistoryRow[]} migrationRows
@@ -519,7 +537,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if ("extended" in report && report.extended) {
         const ext = report.extended;
         console.log(
-          `Extended summary (0004–0010): tables=${ext.presentTables.length}/${EXPECTED_EXTENDED_TABLES.length}, indexes=${ext.presentIndexes.length}/${EXPECTED_EXTENDED_INDEXES.length}, migrations=${ext.presentMigrations.length}/${EXPECTED_EXTENDED_MIGRATIONS.length}`
+          `Extended summary (0004–0011): tables=${ext.presentTables.length}/${EXPECTED_EXTENDED_TABLES.length}, indexes=${ext.presentIndexes.length}/${EXPECTED_EXTENDED_INDEXES.length}, migrations=${ext.presentMigrations.length}/${EXPECTED_EXTENDED_MIGRATIONS.length}`
         );
         if (ext.missingTables.length > 0) {
           console.error(`Missing extended tables: ${ext.missingTables.join(", ")}`);
