@@ -1,6 +1,6 @@
 # ACI Project Completion Status
 
-> **Historical snapshot — superseded on 2026-12-24.** The version and feature rows below predate the latest Android updater, expanded capability screens, live knowledge freshness work, and migration `0011`. Use `docs/ACI_FEATURE_INVENTORY.md` for the current source-code inventory. The latest updater release is `aci-v1.1-b2` (`versionCode=2`); its production update API and live authenticated phone update flow are not yet verified. Migration `0011` is additive and committed, but has not been applied to production.
+> **Historical snapshot — superseded on 2026-12-24.** The version and feature rows below predate the latest Android updater, expanded capability screens, live knowledge freshness work, and migration `0011`. Use `docs/ACI_FEATURE_INVENTORY.md` for the current source-code inventory. The previously published updater release is `aci-v1.1-b2` (`versionCode=2`). The production update API is now deployed and its health/auth-gate checks pass; authenticated phone update remains unverified. ACI `1.2` (`versionCode=3`) is being built with the missing knowledge-freshness Android wiring and long-press copy fix. Migration `0011` is additive and committed, but has not been applied to production.
 
 **Project:** Artificial Cognitive Intelligence (`stassenaci-byte/ACI`)  
 **Canonical Android Application ID:** `com.aistudio.aci.k7m4xp` (`versionCode=1`, `versionName=1.0`, `minSdk=24`, `targetSdk=36`)  
