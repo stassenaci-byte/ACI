@@ -581,13 +581,19 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
         maxItems: 4,
         extraSecrets: extraSecretList,
       });
-      await logKnowledgeRetrievalAttempts(
-        ctx.env.DB,
-        auth.owner.ownerId,
-        prompt,
-        liveRetrieval.attempts,
-        extraSecretList
-      );
+      try {
+        await logKnowledgeRetrievalAttempts(
+          ctx.env.DB,
+          auth.owner.ownerId,
+          prompt,
+          liveRetrieval.attempts,
+          extraSecretList
+        );
+      } catch {
+        grounding.warnings.push(
+          "Live retrieval is available, but its audit history is not persisted until D1 migration 0011 is applied."
+        );
+      }
       for (const item of liveRetrieval.items) {
         grounding.sources.push({
           sourceType: "knowledge_record",
