@@ -8,7 +8,7 @@ export type FreshnessStatus =
 
 export interface LiveRetrievalAttempt {
   sourceId: string; sourceUrl: string; status: "succeeded" | "empty" | "failed" | "blocked_injection";
-  resultCount: number; httpStatus?: number; errorMessage?: string; latencyMs: number; retrievedAt: number;
+  resultCount: number; httpStatus?: number; errorMessage?: string | null; latencyMs: number; retrievedAt: number;
 }
 export interface LiveRetrievedItem {
   sourceId: string; sourceName: string; sourceTier: string; reliabilityScore: number;
@@ -17,6 +17,7 @@ export interface LiveRetrievedItem {
   freshnessStatus: FreshnessStatus; quarantined: boolean;
 }
 export interface LiveRetrievalResult {
+  query: string; currentEpochMs: number; currentUtcTime: string;
   isTimeSensitive: boolean; items: LiveRetrievedItem[]; attempts: LiveRetrievalAttempt[];
   succeededCount: number; failedCount: number; quarantinedCount: number; disclosure: string;
 }
@@ -179,7 +180,7 @@ export async function retrieveLiveKnowledge(query: string, options: {
   const failedCount=attempts.filter(a=>a.status==="failed").length;
   const disclosure=items.length ? `Retrieved ${items.length} live item(s) from public sources at ${new Date(now).toISOString()}.`
     : failedCount ? "Live retrieval is unavailable because the selected public sources failed." : "No relevant live results were returned by the selected sources.";
-  return {isTimeSensitive:detectTimeSensitiveQuery(q),items:items.slice(0,max),attempts,succeededCount,failedCount,quarantinedCount,disclosure};
+  return {query:q,currentEpochMs:now,currentUtcTime:new Date(now).toISOString(),isTimeSensitive:detectTimeSensitiveQuery(q),items:items.slice(0,max),attempts,succeededCount,failedCount,quarantinedCount,disclosure};
 }
 export function formatLiveRetrievalContextBlock(result: LiveRetrievalResult): string {
   if (!result.items.length) return result.disclosure;
