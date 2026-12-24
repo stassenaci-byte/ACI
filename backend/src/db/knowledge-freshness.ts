@@ -260,23 +260,19 @@ export async function listKnowledgeVersions(
   memoryItemId: string,
   limit = 25
 ): Promise<KnowledgeVersionDto[]> {
-  try {
-    const res = await db
-      .prepare(
-        `SELECT id, memory_item_id, revision_number, title, content, source_type,
-                source_ref, source_url, confidence, verification_status, freshness_status,
-                published_at, retrieved_at, last_verified_at, expires_at, change_reason, created_at
-         FROM knowledge_versions
-         WHERE owner_id = ? AND memory_item_id = ?
-         ORDER BY revision_number DESC, created_at DESC
-         LIMIT ?`
-      )
-      .bind(ownerId, memoryItemId, Math.min(100, Math.max(1, limit)))
-      .all<KnowledgeVersionDto>();
-    return res.results;
-  } catch {
-    return [];
-  }
+  const res = await db
+    .prepare(
+      `SELECT id, memory_item_id, revision_number, title, content, source_type,
+              source_ref, source_url, confidence, verification_status, freshness_status,
+              published_at, retrieved_at, last_verified_at, expires_at, change_reason, created_at
+       FROM knowledge_versions
+       WHERE owner_id = ? AND memory_item_id = ?
+       ORDER BY revision_number DESC, created_at DESC
+       LIMIT ?`
+    )
+    .bind(ownerId, memoryItemId, Math.min(100, Math.max(1, limit)))
+    .all<KnowledgeVersionDto>();
+  return res.results;
 }
 
 export async function getFreshnessStatusCounts(
