@@ -138,7 +138,7 @@ export async function handleReadKnowledge(ctx: RouteContext): Promise<Response> 
     const binary = atob(data.content.replace(/\s+/g, ""));
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
     if (bytes.byteLength > MAX_DOCUMENT_BYTES) return jsonError(413, "DOCUMENT_TOO_LARGE", "Knowledge document exceeds the 256 KiB read limit.");
-    return jsonOk({ path, content: new TextDecoder("utf-8", { fatal: true }).decode(bytes), sha: data.sha, size_bytes: bytes.byteLength });
+    return jsonOk({ path, content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes), sha: data.sha, size_bytes: bytes.byteLength });
   } catch (error) { return errorResponse(error); }
 }
 
