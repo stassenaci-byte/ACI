@@ -411,9 +411,15 @@ export async function handleLiveRetrieveKnowledge(ctx: RouteContext): Promise<Re
     extraSecrets: secrets,
   });
 
-  let auditLogPersisted = true;
+  let auditLogPersisted = false;
   try {
-    await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, query, result.attempts, secrets);
+    auditLogPersisted = await logKnowledgeRetrievalAttempts(
+      ctx.env.DB,
+      auth.owner.ownerId,
+      query,
+      result.attempts,
+      secrets
+    );
   } catch {
     auditLogPersisted = false;
   }
@@ -513,7 +519,14 @@ export async function handleRefreshOutdatedKnowledge(ctx: RouteContext): Promise
       extraSecrets: secrets,
     });
     try {
-      await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, item.title, result.attempts, secrets);
+      const auditSaved = await logKnowledgeRetrievalAttempts(
+        ctx.env.DB,
+        auth.owner.ownerId,
+        item.title,
+        result.attempts,
+        secrets
+      );
+      if (!auditSaved) return knowledgeFreshnessSchemaUnavailable();
     } catch {
       return knowledgeFreshnessSchemaUnavailable();
     }
