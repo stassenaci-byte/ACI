@@ -107,7 +107,8 @@ export async function handleListKnowledge(ctx: RouteContext): Promise<Response> 
   if (!config.configured) return jsonError(503, "GITHUB_NOT_CONFIGURED", "GitHub storage is not configured.");
   try {
     const [owner, repo] = config.repo!.split("/");
-    const branch = await ensureKnowledgeBranch(ctx.env, ctx.fetchImpl, config);\n    const ref = encodeURIComponent(branch);
+    const branch = await ensureKnowledgeBranch(ctx.env, ctx.fetchImpl, config);
+    const ref = encodeURIComponent(branch);
     const response = await fetch(`${API}/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}/git/trees/${ref}?recursive=1`, {
       headers: { Authorization: `Bearer ${ctx.env.GITHUB_TOKEN!.trim()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ACI-Knowledge-Storage/1.0" },
     });
