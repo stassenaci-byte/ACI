@@ -14,10 +14,7 @@ Independent TypeScript backend for **ACI (Artificial Cognitive Intelligence)** b
   - File metadata & R2 object tracking (`files`)
   - Knowledge layers & source provenance (`knowledge_records`, `knowledge_provenance`)
   - Creations & version history (`creations`, `creation_versions`)
-- **Object Storage:** Three Cloudflare R2 bucket bindings:
-  - `ORIGINAL_FILES` (`aci-original-files`)
-  - `DERIVED_FILES` (`aci-derived-files`)
-  - `CREATIONS_BUCKET` (`aci-creations`)
+- **Object Storage:** Optional Cloudflare R2 bindings for original files, derived files, and creations. The core chat, memory, tasks, and D1-first creation flows do not require R2; file upload/download endpoints require the corresponding bucket binding to be configured.
 - **Google Drive OAuth Security:**
   - Uses PKCE (`S256`), single-use hashed `state`, `access_type=offline`, `prompt=consent select_account`.
   - Requests strictly read-only Drive scopes (`drive.readonly`) — no destructive Drive operations.
@@ -34,8 +31,11 @@ Independent TypeScript backend for **ACI (Artificial Cognitive Intelligence)** b
 | `GET /v1/drive/oauth/callback` | Implemented | Validates state, exchanges code, encrypts tokens in D1 |
 | `POST /v1/drive/slots/:slotIndex/refresh` | Implemented | Refreshes access token server-side from encrypted refresh token |
 | `GET /v1/creations`, `GET /v1/memory/summary`, `GET /v1/files`, `GET /v1/jobs` | Implemented | Authenticated D1 reads |
-| `POST /v1/files/presign` | `501 NOT_IMPLEMENTED` | Explicit stub until R2 SigV4 upload signing is configured |
-| `POST /v1/chat/turns` | `501 NOT_IMPLEMENTED` | Explicit stub until cognitive inference provider is wired |
+| `POST /v1/files/presign`, `PUT /v1/files/:fileId/upload`, `POST /v1/files/upload` | Implemented; R2-gated | Owner-scoped upload tokens, size/MIME checks, integrity metadata; requires R2 bucket bindings |
+| `POST /v1/chat/turns` | Implemented | Provider routing, Gemini inference, memory retrieval, conversation persistence, self-evaluation, optional Drive context |
+| `GET /v1/updates/latest`, `GET /v1/updates/download/:tag` | Implemented + production deployed | Owner-authenticated private GitHub release manifest/APK delivery; APK hash and signing identity checked on Android |
+| `GET /v1/memory/freshness/status`, `POST /v1/memory/freshness/retrieve`, `POST /v1/memory/freshness/refresh`, `GET /v1/memory/items/:itemId/versions` | Implemented; migration-gated | Additive D1 migration `0011` is required for persistent freshness metadata, retrieval audit logs, and revision history; it is not yet applied to production |
+| `/v1/tasks/*`, `/v1/improvements/*`, `/v1/income/*`, `/v1/creations/*` | Implemented | Owner-authenticated task execution, self-improvement proposal/mission workflows, opportunity tracking, and D1-first creation artifacts |
 
 ## Local Development & Verification (Node 22+)
 
