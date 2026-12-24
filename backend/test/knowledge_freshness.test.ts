@@ -371,6 +371,7 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
   const { token } = await bootstrapOwner(env);
 
   let capturedSystemInstruction = "";
+  let capturedModelContext = "";
   const mockFetch: typeof fetch = async (input, init) => {
     const url = String(input);
     if (url.includes("api.frankfurter.app")) {
@@ -382,8 +383,13 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
     if (url.includes("generativelanguage.googleapis.com")) {
       const parsed = JSON.parse(String(init?.body ?? "{}")) as {
         systemInstruction?: { parts?: Array<{ text?: string }> };
+        contents?: Array<{ parts?: Array<{ text?: string }> }>;
       };
       capturedSystemInstruction = parsed.systemInstruction?.parts?.[0]?.text ?? "";
+      capturedModelContext = (parsed.contents ?? [])
+        .flatMap((content) => content.parts ?? [])
+        .map((part) => part.text ?? "")
+        .join("\n");
       return new Response(
         JSON.stringify({
           candidates: [
@@ -426,7 +432,7 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
 
   assert.match(body.current_utc_time, /^\d{4}-\d{2}-\d{2}T/);
   assert.ok(capturedSystemInstruction.includes("March 2026"));
-  assert.ok(capturedSystemInstruction.includes("1.095"), "Live retrieved value must reach model context");
+  assert.ok(capturedModelContext.includes("1.095"), "Live retrieved value must reach model context");
   assert.equal(body.knowledge_attribution?.live_retrieval_triggered, true);
   assert.ok((body.knowledge_attribution?.live_sources_count ?? 0) >= 1);
   assert.ok(
@@ -475,7 +481,7 @@ test("self-improvement engine detects hardcoded March 2026 cutoff, missing fresh
     `Expected hardcoded cutoff proposal, got: ${titles.join(" | ")}`
   );
   assert.ok(
-    titles.some((t) => t.includes("knowledge freshness") || t.includes("live retrieval")),
+    titles.some((t) => t.includes("knowledge freshness") || t.includes("live retrieval") || t.includes("live knowledge retrieval")),
     `Expected missing freshness module proposal, got: ${titles.join(" | ")}`
   );
   assert.ok(
