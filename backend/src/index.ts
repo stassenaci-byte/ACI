@@ -84,9 +84,13 @@ import {
 import {
   handleArchiveMemoryItem,
   handleCreateMemoryItem,
+  handleGetMemoryItemVersions,
+  handleKnowledgeFreshnessStatus,
   handleListMemoryItems,
   handleListResponseEvaluations,
+  handleLiveRetrieveKnowledge,
   handleMemorySummary,
+  handleRefreshOutdatedKnowledge,
   handleRetrieveMemoryContext,
   handleUpdateMemoryItem,
 } from "./routes/memory.js";
@@ -254,8 +258,12 @@ export function createWorkerRouter(): Router {
   router.post("/v1/creations/:creationId/publish-drive", withDatabase(handlePublishCreationToDrive));
   router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
+  router.get("/v1/memory/freshness/status", withDatabase(handleKnowledgeFreshnessStatus));
+  router.post("/v1/memory/freshness/retrieve", withDatabase(handleLiveRetrieveKnowledge));
+  router.post("/v1/memory/freshness/refresh", withDatabase(handleRefreshOutdatedKnowledge));
   router.get("/v1/memory/items", withDatabase(handleListMemoryItems));
   router.post("/v1/memory/items", withDatabase(handleCreateMemoryItem));
+  router.get("/v1/memory/items/:itemId/versions", withDatabase(handleGetMemoryItemVersions));
   router.patch("/v1/memory/items/:itemId", withDatabase(handleUpdateMemoryItem));
   router.delete("/v1/memory/items/:itemId", withDatabase(handleArchiveMemoryItem));
   router.post("/v1/memory/retrieve", withDatabase(handleRetrieveMemoryContext));

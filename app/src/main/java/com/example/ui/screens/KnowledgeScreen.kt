@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.BackendConnectionState
+import com.example.core.model.KnowledgeFreshnessUiState
 import com.example.core.model.MemoryLayer
 import com.example.core.model.MemoryVerificationState
 import com.example.core.model.PersistentMemoryItem
@@ -107,6 +109,13 @@ fun KnowledgeScreen(
     onCreateMemoryItem: (PersistentMemoryType, String, String, String?, Int) -> Unit = { _, _, _, _, _ -> },
     onUpdateMemoryVerification: (PersistentMemoryItem, MemoryVerificationState) -> Unit = { _, _ -> },
     onArchiveMemoryItem: (PersistentMemoryItem) -> Unit = {},
+    knowledgeFreshnessState: KnowledgeFreshnessUiState = KnowledgeFreshnessUiState(),
+    onRefreshFreshnessStatus: () -> Unit = {},
+    onKnowledgeLiveQueryChange: (String) -> Unit = {},
+    onRunLiveRetrieval: () -> Unit = {},
+    onRefreshOutdatedKnowledge: () -> Unit = {},
+    onOpenMemoryVersions: (PersistentMemoryItem) -> Unit = {},
+    onDismissMemoryVersions: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isConnected = connectionState is BackendConnectionState.Connected
@@ -165,6 +174,16 @@ fun KnowledgeScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "knowledge_intelligence") {
+                KnowledgeIntelligenceCard(
+                    state = knowledgeFreshnessState,
+                    onRefreshStatus = onRefreshFreshnessStatus,
+                    onLiveQueryChange = onKnowledgeLiveQueryChange,
+                    onRunLiveRetrieval = onRunLiveRetrieval,
+                    onRefreshOutdated = onRefreshOutdatedKnowledge
+                )
             }
 
             if (memoryState.errorMessage != null) {
@@ -436,7 +455,8 @@ fun KnowledgeScreen(
                     PersistentMemoryItemCard(
                         item = item,
                         onVerify = { onUpdateMemoryVerification(item, MemoryVerificationState.Verified) },
-                        onArchive = { onArchiveMemoryItem(item) }
+                        onArchive = { onArchiveMemoryItem(item) },
+                        onOpenHistory = { onOpenMemoryVersions(item) }
                     )
                 }
             }
@@ -453,6 +473,15 @@ fun KnowledgeScreen(
             }
         )
     }
+
+    knowledgeFreshnessState.activeVersionTitle?.let { versionTitle ->
+        KnowledgeVersionHistoryDialog(
+            title = versionTitle,
+            isLoading = knowledgeFreshnessState.isLoadingVersions,
+            versions = knowledgeFreshnessState.activeVersions,
+            onDismiss = onDismissMemoryVersions
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -460,7 +489,8 @@ fun KnowledgeScreen(
 private fun PersistentMemoryItemCard(
     item: PersistentMemoryItem,
     onVerify: () -> Unit,
-    onArchive: () -> Unit
+    onArchive: () -> Unit,
+    onOpenHistory: () -> Unit
 ) {
     val updatedLabel = remember(item.updatedAtMillis) {
         if (item.updatedAtMillis > 0L) {
@@ -500,6 +530,13 @@ private fun PersistentMemoryItemCard(
                         containerColor = bgColor,
                         contentColor = fgColor
                     )
+                    val (fDot, fBg, fFg) = freshnessBadgeColors(item.freshnessStatus)
+                    StatusPill(
+                        label = item.freshnessStatus.label.uppercase(),
+                        dotColor = fDot,
+                        containerColor = fBg,
+                        contentColor = fFg
+                    )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -509,6 +546,19 @@ private fun PersistentMemoryItemCard(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onOpenHistory,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("memory_history_button_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = "View revision history",
+                        tint = AciBlueBright,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 if (item.verificationStatus != MemoryVerificationState.Verified) {
                     IconButton(
                         onClick = onVerify,
@@ -546,12 +596,25 @@ private fun PersistentMemoryItemCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(6.dp))
-        val sourceText = item.sourceRef?.takeIf { it.isNotBlank() } ?: item.sourceType
+        val sourceText = item.sourceUrl?.takeIf { it.isNotBlank() }
+            ?: item.sourceRef?.takeIf { it.isNotBlank() }
+            ?: item.sourceType
+        val verifiedPart = item.lastVerifiedAtMillis?.takeIf { it > 0L }?.let {
+            " · Verified ${formatUtcTimestamp(it)}"
+        } ?: ""
         Text(
-            text = "Source: $sourceText · Confidence: ${item.confidence}% · $updatedLabel",
+            text = "Source: $sourceText · Confidence: ${item.confidence}% · Rev ${item.revisionNumber}$verifiedPart · $updatedLabel",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        item.lastRefreshError?.takeIf { it.isNotBlank() }?.let { err ->
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Refresh warning: $err",
+                style = MaterialTheme.typography.labelSmall,
+                color = StatusWarning
+            )
+        }
     }
 }
 

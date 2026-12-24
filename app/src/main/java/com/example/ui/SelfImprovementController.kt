@@ -11,6 +11,7 @@ import com.example.core.model.ImprovementProposalDetail
 import com.example.core.model.ImprovementProposalItem
 import com.example.core.model.ImprovementReadinessStatus
 import com.example.core.network.BackendApiException
+import com.example.core.network.cancelImprovementMission
 import com.example.core.network.checkImprovementCi
 import com.example.core.network.checkImprovementGitHub
 import com.example.core.network.createImprovementMission
@@ -377,6 +378,20 @@ class SelfImprovementController(
                 }
                 .onFailure { err ->
                     onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Step failed.")
+                }
+        }
+    }
+
+    fun cancelMission(missionId: String, reason: String? = null) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("cancelling mission") ?: return@launch
+            gateway.cancelImprovementMission(s.workerBaseUrl, s.timeoutSeconds, missionId, reason)
+                .onSuccess {
+                    onNotice("Mission cancelled.")
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    onNotice((err as? BackendApiException)?.message ?: err.localizedMessage ?: "Cancel failed.")
                 }
         }
     }

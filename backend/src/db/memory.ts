@@ -1,4 +1,5 @@
 import { sanitizeSecretText } from "../ai/improvement-safety.js";
+import { computeFreshnessStatus, type FreshnessStatus } from "../ai/knowledge-freshness.js";
 
 export type MemoryType =
   | "personal_memory"
@@ -50,8 +51,17 @@ export interface MemoryItemDto {
   content: string;
   source_type: MemorySourceType;
   source_ref: string | null;
+  source_url?: string | null;
   confidence: number;
   verification_status: MemoryVerificationStatus;
+  freshness_status?: FreshnessStatus;
+  published_at?: number | null;
+  retrieved_at?: number | null;
+  last_verified_at?: number | null;
+  expires_at?: number | null;
+  superseded_by_id?: string | null;
+  revision_number?: number;
+  last_refresh_error?: string | null;
   tags: string[];
   archived_at: number | null;
   created_at: number;
@@ -66,8 +76,17 @@ interface MemoryItemRow {
   content: string;
   source_type: MemorySourceType;
   source_ref: string | null;
+  source_url?: string | null;
   confidence: number;
   verification_status: MemoryVerificationStatus;
+  freshness_status?: FreshnessStatus | null;
+  published_at?: number | null;
+  retrieved_at?: number | null;
+  last_verified_at?: number | null;
+  expires_at?: number | null;
+  superseded_by_id?: string | null;
+  revision_number?: number | null;
+  last_refresh_error?: string | null;
   tags_json: string;
   archived_at: number | null;
   created_at: number;
@@ -117,6 +136,14 @@ function normalizeTags(tags: unknown): string[] {
 }
 
 function rowToDto(row: MemoryItemRow): MemoryItemDto {
+  const freshnessStatus = computeFreshnessStatus({
+    verificationStatus: row.verification_status,
+    lastVerifiedAt: row.last_verified_at ?? (row.verification_status === "verified" ? row.updated_at : null),
+    retrievedAt: row.retrieved_at ?? null,
+    publishedAt: row.published_at ?? null,
+    expiresAt: row.expires_at ?? null,
+    supersededById: row.superseded_by_id ?? null,
+  });
   return {
     id: row.id,
     memory_type: row.memory_type,
@@ -124,8 +151,17 @@ function rowToDto(row: MemoryItemRow): MemoryItemDto {
     content: row.content,
     source_type: row.source_type,
     source_ref: row.source_ref ?? null,
+    source_url: row.source_url ?? null,
     confidence: Math.min(100, Math.max(0, Math.round(Number(row.confidence)))),
     verification_status: row.verification_status,
+    freshness_status: freshnessStatus,
+    published_at: row.published_at ?? null,
+    retrieved_at: row.retrieved_at ?? null,
+    last_verified_at: row.last_verified_at ?? null,
+    expires_at: row.expires_at ?? null,
+    superseded_by_id: row.superseded_by_id ?? null,
+    revision_number: Number(row.revision_number ?? 1),
+    last_refresh_error: row.last_refresh_error ?? null,
     tags: parseTags(row.tags_json),
     archived_at: row.archived_at ?? null,
     created_at: row.created_at,
@@ -259,19 +295,37 @@ export async function listMemoryItems(
   const limit = Math.min(200, Math.max(1, options.limit ?? 60));
   params.push(limit);
 
-  const res = await db
-    .prepare(
-      `SELECT id, owner_id, memory_type, title, content, source_type, source_ref,
-              confidence, verification_status, tags_json, archived_at, created_at, updated_at
-       FROM memory_items
-       WHERE ${clauses.join(" AND ")}
-       ORDER BY updated_at DESC, created_at DESC, rowid DESC
-       LIMIT ?`
-    )
-    .bind(...params)
-    .all<MemoryItemRow>();
+  try {
+    const res = await db
+      .prepare(
+        `SELECT id, owner_id, memory_type, title, content, source_type, source_ref, source_url,
+                confidence, verification_status, freshness_status, published_at, retrieved_at,
+                last_verified_at, expires_at, superseded_by_id, revision_number,
+                last_refresh_error, tags_json, archived_at, created_at, updated_at
+         FROM memory_items
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY updated_at DESC, created_at DESC, rowid DESC
+         LIMIT ?`
+      )
+      .bind(...params)
+      .all<MemoryItemRow>();
 
-  return res.results.map(rowToDto);
+    return res.results.map(rowToDto);
+  } catch {
+    const res = await db
+      .prepare(
+        `SELECT id, owner_id, memory_type, title, content, source_type, source_ref,
+                confidence, verification_status, tags_json, archived_at, created_at, updated_at
+         FROM memory_items
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY updated_at DESC, created_at DESC, rowid DESC
+         LIMIT ?`
+      )
+      .bind(...params)
+      .all<MemoryItemRow>();
+
+    return res.results.map(rowToDto);
+  }
 }
 
 export async function updateMemoryItem(

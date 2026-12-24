@@ -364,6 +364,15 @@ suspend fun BackendGateway.stepImprovementMission(
     api.stepImprovementMission(missionId)
 }
 
+suspend fun BackendGateway.cancelImprovementMission(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    missionId: String,
+    reason: String? = null
+): Result<ImprovementMissionItem> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.cancelImprovementMission(missionId, CancelMissionRequest(reason = reason?.trim()?.takeIf { it.isNotEmpty() }))
+}.map { it.mission.toModel() }
+
 suspend fun BackendGateway.searchImprovementLearning(
     rawUrl: String,
     timeoutSeconds: Int,

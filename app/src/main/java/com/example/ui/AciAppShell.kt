@@ -189,6 +189,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val conversationSearchQuery by viewModel.conversationSearchQuery.collectAsStateWithLifecycle()
     val isLoadingConversations by viewModel.isLoadingConversations.collectAsStateWithLifecycle()
     val persistentMemoryState by viewModel.persistentMemoryState.collectAsStateWithLifecycle()
+    val knowledgeFreshnessState by viewModel.knowledgeFreshnessState.collectAsStateWithLifecycle()
     val isRestoredFromCache by viewModel.isRestoredFromCache.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
@@ -481,6 +482,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onRefreshMemory = {
                                     viewModel.refreshMemorySummary()
                                     viewModel.refreshMemoryItems()
+                                    viewModel.refreshKnowledgeFreshness()
                                 },
                                 onNavigateToSettings = { openSettings() },
                                 onNavigateToImprovements = {
@@ -494,7 +496,16 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onRefreshMemoryItems = viewModel::refreshMemoryItems,
                                 onCreateMemoryItem = viewModel::createMemoryItem,
                                 onUpdateMemoryVerification = viewModel::updateMemoryVerification,
-                                onArchiveMemoryItem = viewModel::archiveMemoryItem
+                                onArchiveMemoryItem = viewModel::archiveMemoryItem,
+                                knowledgeFreshnessState = knowledgeFreshnessState,
+                                onRefreshFreshnessStatus = viewModel::refreshKnowledgeFreshness,
+                                onKnowledgeLiveQueryChange = viewModel::updateKnowledgeLiveQuery,
+                                onRunLiveRetrieval = { viewModel.runKnowledgeLiveRetrieval() },
+                                onRefreshOutdatedKnowledge = viewModel::refreshOutdatedKnowledge,
+                                onOpenMemoryVersions = { item ->
+                                    viewModel.loadKnowledgeItemVersions(item.id, item.title)
+                                },
+                                onDismissMemoryVersions = viewModel::dismissKnowledgeItemVersions
                             )
                         }
 
@@ -520,6 +531,9 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onPauseMission = viewModel::pauseImprovementMission,
                                 onResumeMission = viewModel::resumeImprovementMission,
                                 onStepMission = viewModel::stepImprovementMission,
+                                onCancelMission = { missionId ->
+                                    viewModel.cancelImprovementMission(missionId, "Cancelled from Android owner console")
+                                },
                                 onLearningQueryChange = viewModel::updateImprovementLearningQuery,
                                 onSearchLearning = viewModel::searchImprovementLearning,
                                 onNavigateToSettings = { openSettings() }

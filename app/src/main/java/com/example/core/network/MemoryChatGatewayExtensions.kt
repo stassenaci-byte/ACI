@@ -4,6 +4,7 @@ import com.example.core.model.ChatSourceCitation
 import com.example.core.model.ChatUsageMetrics
 import com.example.core.model.ConversationSummary
 import com.example.core.model.ConversationTurn
+import com.example.core.model.KnowledgeFreshnessState
 import com.example.core.model.MemoryVerificationState
 import com.example.core.model.PersistentMemoryItem
 import com.example.core.model.PersistentMemoryType
@@ -67,9 +68,17 @@ private fun MemoryItemDto.toModel(): PersistentMemoryItem = PersistentMemoryItem
     content = content,
     sourceType = sourceType,
     sourceRef = sourceRef,
+    sourceUrl = sourceUrl,
     confidence = confidence.coerceIn(0, 100),
     verificationStatus = MemoryVerificationState.entries.firstOrNull { it.apiValue == verificationStatus }
         ?: MemoryVerificationState.Unverified,
+    freshnessStatus = KnowledgeFreshnessState.fromApi(freshnessStatus),
+    publishedAtMillis = publishedAt,
+    retrievedAtMillis = retrievedAt,
+    lastVerifiedAtMillis = lastVerifiedAt,
+    expiresAtMillis = expiresAt,
+    revisionNumber = revisionNumber.coerceAtLeast(1),
+    lastRefreshError = lastRefreshError,
     tags = tags,
     updatedAtMillis = updatedAt,
     syncedWithCloud = true

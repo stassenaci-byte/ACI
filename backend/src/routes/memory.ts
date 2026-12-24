@@ -1,9 +1,25 @@
 import { retrieveRelevantMemoryContext } from "../ai/memory-retrieval.js";
+import {
+  FREE_LIVE_SOURCES,
+  getTrustedSystemTime,
+  retrieveLiveKnowledge,
+} from "../ai/knowledge-freshness.js";
 import { getGitHubToken } from "../env.js";
 import { getMemorySummaryForOwner } from "../db/knowledge.js";
 import {
+  getFreshnessStatusCounts,
+  getLastSuccessfulRetrieval,
+  listKnowledgeVersions,
+  listOutdatedMemoryItems,
+  listRecentRetrievalLogs,
+  logKnowledgeRetrievalAttempts,
+  recordKnowledgeRefreshError,
+  upsertFreshKnowledgeRecord,
+} from "../db/knowledge-freshness.js";
+import {
   archiveMemoryItem,
   createMemoryItem,
+  getMemoryItemById,
   getMemoryItemCounts,
   listMemoryItems,
   updateMemoryItem,
@@ -305,5 +321,217 @@ export async function handleListResponseEvaluations(ctx: RouteContext): Promise<
         created_at: Number(r.created_at),
       };
     }),
+  });
+}
+
+export async function handleKnowledgeFreshnessStatus(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const clock = getTrustedSystemTime();
+  const [counts, lastSuccess, recentLogs, outdatedItems] = await Promise.all([
+    getFreshnessStatusCounts(ctx.env.DB, auth.owner.ownerId, clock.epochMs),
+    getLastSuccessfulRetrieval(ctx.env.DB, auth.owner.ownerId),
+    listRecentRetrievalLogs(ctx.env.DB, auth.owner.ownerId, 15),
+    listOutdatedMemoryItems(ctx.env.DB, auth.owner.ownerId, 10, clock.epochMs),
+  ]);
+
+  return jsonOk({
+    current_utc_time: clock.isoUtc,
+    current_date_utc: clock.dateUtc,
+    current_epoch_ms: clock.epochMs,
+    fixed_cutoff_date: null,
+    march_2026_hardcoded: false,
+    live_retrieval_available: true,
+    zero_cost_only: true,
+    sources: FREE_LIVE_SOURCES.map((s) => ({
+      id: s.id,
+      name: s.name,
+      categories: s.categories,
+      host: s.host,
+      reliability_score: s.reliabilityScore,
+      requires_key: s.requiresKey,
+    })),
+    counts,
+    last_successful_retrieval: lastSuccess,
+    recent_logs: recentLogs,
+    needs_review_items: outdatedItems.map((item) => ({
+      id: item.id,
+      title: item.title,
+      freshness_status: item.freshness_status,
+      verification_status: item.verification_status,
+      source_url: item.source_url,
+      source_ref: item.source_ref,
+      last_verified_at: item.last_verified_at,
+      expires_at: item.expires_at,
+      revision_number: item.revision_number,
+      last_refresh_error: item.last_refresh_error,
+    })),
+  });
+}
+
+export async function handleLiveRetrieveKnowledge(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{
+    query?: string;
+    sources?: string[];
+    persist?: boolean;
+    max_items?: number;
+  }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const query = String(parsed.data.query ?? "").trim();
+  if (!query || query.length > 500) {
+    return jsonError(400, "INVALID_QUERY", "query must be between 1 and 500 characters.");
+  }
+
+  const secrets = extraSecrets(ctx.env);
+  const result = await retrieveLiveKnowledge(query, {
+    fetchImpl: ctx.fetchImpl,
+    requestedSources: Array.isArray(parsed.data.sources) ? parsed.data.sources.map(String) : undefined,
+    maxItems: typeof parsed.data.max_items === "number" ? parsed.data.max_items : 5,
+    extraSecrets: secrets,
+  });
+
+  await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, query, result.attempts, secrets);
+
+  const persistenceResults: Array<{
+    title: string;
+    action: string;
+    memory_item_id: string;
+    revision_number: number;
+    reason: string;
+  }> = [];
+
+  if (parsed.data.persist !== false && result.items.length > 0) {
+    for (const item of result.items) {
+      try {
+        const saved = await upsertFreshKnowledgeRecord(ctx.env.DB, auth.owner.ownerId, item, {
+          extraSecrets: secrets,
+          nowMs: result.currentEpochMs,
+        });
+        persistenceResults.push({
+          title: item.title,
+          action: saved.action,
+          memory_item_id: saved.memoryItemId,
+          revision_number: saved.revisionNumber,
+          reason: saved.reason,
+        });
+      } catch {
+        // Non-fatal on older DB without migration 0011 columns
+      }
+    }
+  }
+
+  return jsonOk({
+    query: result.query,
+    current_utc_time: result.currentUtcTime,
+    is_time_sensitive: result.isTimeSensitive,
+    disclosure: result.disclosure,
+    quarantined_count: result.quarantinedCount,
+    succeeded_count: result.succeededCount,
+    failed_count: result.failedCount,
+    items: result.items.map((item) => ({
+      source_id: item.sourceId,
+      source_name: item.sourceName,
+      source_tier: item.sourceTier,
+      reliability_score: item.reliabilityScore,
+      title: item.title,
+      summary: item.summary,
+      source_url: item.sourceUrl,
+      published_at: item.publishedAt,
+      retrieved_at: item.retrievedAt,
+      last_verified_at: item.lastVerifiedAt,
+      expires_at: item.expiresAt,
+      confidence: item.confidence,
+      freshness_status: item.freshnessStatus,
+    })),
+    attempts: result.attempts,
+    persisted: persistenceResults,
+  });
+}
+
+export async function handleRefreshOutdatedKnowledge(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{ limit?: number }>(ctx.request);
+  const limit = parsed.ok && typeof parsed.data.limit === "number"
+    ? Math.min(8, Math.max(1, Math.round(parsed.data.limit)))
+    : 5;
+
+  const clock = getTrustedSystemTime();
+  const secrets = extraSecrets(ctx.env);
+  const candidates = await listOutdatedMemoryItems(ctx.env.DB, auth.owner.ownerId, limit, clock.epochMs);
+
+  const outcomes: Array<{
+    memory_item_id: string;
+    title: string;
+    outcome: "updated" | "kept_existing" | "flagged_conflict" | "refresh_failed";
+    reason: string;
+  }> = [];
+
+  for (const item of candidates) {
+    const result = await retrieveLiveKnowledge(item.title, {
+      fetchImpl: ctx.fetchImpl,
+      nowMs: clock.epochMs,
+      maxItems: 2,
+      extraSecrets: secrets,
+    });
+    await logKnowledgeRetrievalAttempts(ctx.env.DB, auth.owner.ownerId, item.title, result.attempts, secrets);
+
+    const best = result.items[0];
+    if (!best) {
+      const reason = result.disclosure || "No authoritative live source returned matching data.";
+      await recordKnowledgeRefreshError(ctx.env.DB, auth.owner.ownerId, item.id, reason, clock.epochMs);
+      outcomes.push({
+        memory_item_id: item.id,
+        title: item.title,
+        outcome: "refresh_failed",
+        reason,
+      });
+      continue;
+    }
+
+    const updated = await upsertFreshKnowledgeRecord(ctx.env.DB, auth.owner.ownerId, best, {
+      extraSecrets: secrets,
+      nowMs: clock.epochMs,
+    });
+    outcomes.push({
+      memory_item_id: item.id,
+      title: item.title,
+      outcome: updated.action === "created" ? "updated" : updated.action,
+      reason: updated.reason,
+    });
+  }
+
+  return jsonOk({
+    checked_at: clock.isoUtc,
+    checked_count: candidates.length,
+    updated_count: outcomes.filter((o) => o.outcome === "updated").length,
+    kept_count: outcomes.filter((o) => o.outcome === "kept_existing").length,
+    conflict_count: outcomes.filter((o) => o.outcome === "flagged_conflict").length,
+    failed_count: outcomes.filter((o) => o.outcome === "refresh_failed").length,
+    outcomes,
+  });
+}
+
+export async function handleGetMemoryItemVersions(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const itemId = ctx.params.itemId?.trim();
+  if (!itemId) return jsonError(400, "INVALID_ITEM_ID", "itemId is required.");
+
+  const existing = await getMemoryItemById(ctx.env.DB, auth.owner.ownerId, itemId);
+  if (!existing) return jsonError(404, "MEMORY_NOT_FOUND", "Memory item not found.");
+
+  const versions = await listKnowledgeVersions(ctx.env.DB, auth.owner.ownerId, itemId, 30);
+  return jsonOk({
+    item_id: itemId,
+    title: existing.title,
+    versions,
   });
 }

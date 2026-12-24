@@ -7,6 +7,7 @@ import { getGitHubToken,
 } from "../env.js";
 import { enqueueJobIdempotent } from "../db/jobs.js";
 import { insertKnowledgeRecord, upsertProceduralPolicy } from "../db/knowledge.js";
+import { getRecentRetrievalFailureStats } from "../db/knowledge-freshness.js";
 import {
   acquireProposalLock,
   appendAuditEvent,
@@ -160,6 +161,61 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
     name: "GitHub Isolated Branch & PR Integration",
     matchPaths: ["backend/src/integrations/github.ts"],
     testPaths: ["backend/test/self_improvement.test.ts"],
+  },
+  {
+    key: "knowledge_freshness_retrieval",
+    domain: "knowledge",
+    name: "Dynamic Clock, Freshness Metadata & Live Retrieval",
+    matchPaths: [
+      "backend/src/ai/knowledge-freshness.ts",
+      "backend/src/db/knowledge-freshness.ts",
+      "backend/migrations/0011_knowledge_freshness.sql",
+    ],
+    testPaths: [
+      "backend/test/knowledge_freshness.test.ts",
+      "app/src/test/java/com/example/KnowledgeFreshnessAndroidTest.kt",
+    ],
+  },
+  {
+    key: "model_router_multi_provider",
+    domain: "ai",
+    name: "Provider-Independent AI Router & Fallback",
+    matchPaths: ["backend/src/ai/model-router.ts", "backend/src/ai/routed-inference.ts"],
+    testPaths: ["backend/test/model_router_and_adapters.test.ts"],
+  },
+  {
+    key: "autonomous_task_executor",
+    domain: "autonomy",
+    name: "Background Task Scheduler, Retries & Leases",
+    matchPaths: ["backend/src/ai/task-executor.ts", "backend/src/routes/tasks.ts"],
+    testPaths: ["backend/test/full_execution_engine.test.ts"],
+  },
+  {
+    key: "creation_studio_artifacts",
+    domain: "creations",
+    name: "Documents, Code, Media & 3D Artifact Generators",
+    matchPaths: ["backend/src/routes/creations.ts", "app/src/main/java/com/example/ui/screens/CreationsScreen.kt"],
+    testPaths: ["backend/test/completion_mission.test.ts"],
+  },
+  {
+    key: "income_opportunities_module",
+    domain: "business",
+    name: "Namibia Income Screening & Ledger",
+    matchPaths: ["backend/src/routes/income.ts", "app/src/main/java/com/example/ui/screens/IncomeScreen.kt"],
+    testPaths: ["backend/test/full_execution_engine.test.ts"],
+  },
+  {
+    key: "android_self_update",
+    domain: "platform",
+    name: "In-App Signed Self-Update System",
+    matchPaths: [
+      "backend/src/routes/updates.ts",
+      "app/src/main/java/com/example/core/update/SelfUpdateManager.kt",
+    ],
+    testPaths: [
+      "backend/test/self_update.test.ts",
+      "app/src/test/java/com/example/SelfUpdateAndroidTest.kt",
+    ],
   },
 ];
 
@@ -402,6 +458,33 @@ function runDeterministicDetectors(
         evidence: [{ missing_symbol: "requireOwnerSession" }],
       });
     }
+
+    // Hardcoded training cutoff date detector (Part 4: self-improvement watches knowledge freshness)
+    if (
+      file.path.startsWith("backend/src/") &&
+      !file.path.endsWith("/knowledge-freshness.ts") &&
+      !file.path.endsWith("/improvement-engine.ts") &&
+      /(?:march|december)\s+2026/i.test(content) &&
+      !/never claim.*march 2026/i.test(content)
+    ) {
+      findings.push({
+        title: `Remove hardcoded knowledge cutoff date in ${file.path.split("/").pop()}`,
+        category: "reliability",
+        severity: "high",
+        riskLevel: "low",
+        problem: `${file.path} contains a hardcoded 2026 knowledge cutoff phrasing instead of reading the dynamic UTC clock.`,
+        solution: "Replace hardcoded dates with getTrustedSystemTime() and live retrieval disclosure.",
+        benefits: "Prevents stale or misleading answers about ACI's current date and knowledge freshness.",
+        riskAssessment: "Low risk when covered by knowledge_freshness.test.ts.",
+        effort: "XS (< 30 min)",
+        acceptanceCriteria: "No hardcoded knowledge cutoff dates remain in runtime prompts or responses.",
+        verificationMethod: "Run knowledge_freshness.test.ts.",
+        priorityScore: 91,
+        impactScore: 89,
+        targetFiles: [file.path],
+        evidence: [{ detector: "hardcoded_knowledge_cutoff" }],
+      });
+    }
   }
 
   // Missing integration readiness findings
@@ -443,6 +526,27 @@ function runDeterministicDetectors(
       impactScore: 85,
       targetFiles: ["backend/test/self_improvement.test.ts"],
       evidence: [{ missing_file: "backend/test/self_improvement.test.ts" }],
+    });
+  }
+
+  // Knowledge freshness module presence detector
+  if (files.length > 0 && !filePathSet.has("backend/src/ai/knowledge-freshness.ts")) {
+    findings.push({
+      title: "Add dynamic clock and live knowledge retrieval module",
+      category: "missing_capability",
+      severity: "high",
+      riskLevel: "low",
+      problem: "Repository snapshot does not include backend/src/ai/knowledge-freshness.ts.",
+      solution: "Add zero-cost public source adapters, freshness metadata, and dynamic UTC clock injection.",
+      benefits: "Keeps ACI knowledge current and distinguishes live-verified facts from model training data.",
+      riskAssessment: "Low risk (additive module with strict host allowlist and prompt-injection filtering).",
+      effort: "M (2-4 hours)",
+      acceptanceCriteria: "Chat and memory freshness routes report live UTC time and retrieval provenance.",
+      verificationMethod: "Run backend/test/knowledge_freshness.test.ts.",
+      priorityScore: 88,
+      impactScore: 92,
+      targetFiles: ["backend/src/ai/knowledge-freshness.ts", "backend/src/routes/chat.ts"],
+      evidence: [{ missing_file: "backend/src/ai/knowledge-freshness.ts" }],
     });
   }
 
@@ -538,6 +642,28 @@ export async function analyzeRepositoryAndDiscover(
 
   const inventory = buildCrossLayerInventory(filePaths);
   const deterministic = runDeterministicDetectors(manifestFiles, env);
+
+  // Part 4 bridge: inspect recent live retrieval health in D1 and propose repairs if retrieval is failing
+  const retrievalStats = await getRecentRetrievalFailureStats(env.DB, ownerId);
+  if (retrievalStats.total >= 3 && retrievalStats.failed / retrievalStats.total >= 0.5) {
+    deterministic.findings.push({
+      title: "Investigate degraded live knowledge retrieval sources",
+      category: "reliability",
+      severity: "high",
+      riskLevel: "low",
+      problem: `${retrievalStats.failed} of ${retrievalStats.total} recent live retrieval attempts failed in the last 24h.`,
+      solution: "Inspect knowledge_retrieval_logs, check free public endpoint availability/rate limits, and improve fallback source selection in backend/src/ai/knowledge-freshness.ts.",
+      benefits: "Restores trustworthy live knowledge freshness and prevents stale answers.",
+      riskAssessment: "Low risk; isolated branch change tested with knowledge_freshness.test.ts.",
+      effort: "S (1-2 hours)",
+      acceptanceCriteria: "Retrieval success rate recovers or degraded endpoints are disclosed/replaced with working zero-cost sources.",
+      verificationMethod: "Run knowledge_freshness.test.ts and POST /v1/memory/freshness/retrieve.",
+      priorityScore: 87,
+      impactScore: 88,
+      targetFiles: ["backend/src/ai/knowledge-freshness.ts", "backend/src/db/knowledge-freshness.ts"],
+      evidence: [retrievalStats],
+    });
+  }
 
   const healthSummary = {
     file_count: filePaths.length,

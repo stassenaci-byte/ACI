@@ -24,6 +24,16 @@ import {
 } from "../ai/provider.js";
 import { retrieveRelevantMemoryContext } from "../ai/memory-retrieval.js";
 import {
+  buildKnowledgeAwareSystemInstruction,
+  detectTimeSensitiveQuery,
+  FREE_LIVE_SOURCES,
+  formatLiveRetrievalContextBlock,
+  getTrustedSystemTime,
+  retrieveLiveKnowledge,
+  type LiveRetrievalResult,
+} from "../ai/knowledge-freshness.js";
+import { logKnowledgeRetrievalAttempts } from "../db/knowledge-freshness.js";
+import {
   listEvaluationsForConversation,
   recordAndLinkResponseEvaluation,
 } from "../ai/self-evaluator.js";
@@ -66,13 +76,14 @@ import {
 } from "../storage/r2.js";
 
 const DEFAULT_SYSTEM_INSTRUCTION =
-  "You are ACI's personal workspace intelligence engine. Be concise, accurate, and grounded in the user's connected Google Drive sources when provided. Clearly distinguish directly observed content from unparsed binary limitations.";
+  "You are ACI's personal workspace intelligence engine. Be concise, accurate, and grounded in the user's connected Google Drive sources, personal memory, and live retrieved sources when provided. Clearly distinguish directly observed content, live-verified facts with retrieval dates, general learned knowledge, and unverified claims.";
 
 interface ChatTurnBody extends Record<string, unknown> {
   prompt?: string;
   conversation_id?: string | null;
   client_message_id?: string | null;
   auto_retrieve_memory?: boolean;
+  auto_live_retrieval?: boolean;
   model?: string | null;
   system_instruction?: string | null;
   temperature?: number | null;
@@ -164,6 +175,7 @@ function mapChatError(err: unknown): Response | null {
 export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
+  const clock = getTrustedSystemTime();
 
   return jsonOk({
     provider: "gemini",
@@ -172,6 +184,14 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
     allowed_models: getAllowedGeminiModels(ctx.env),
     streaming_supported: true,
     structured_output_supported: true,
+    current_utc_time: clock.isoUtc,
+    fixed_cutoff_date: null,
+    live_retrieval_enabled: true,
+    free_live_sources: FREE_LIVE_SOURCES.map((s) => ({
+      id: s.id,
+      name: s.name,
+      categories: s.categories,
+    })),
     providers: listProviderDescriptors(ctx.env),
     router: buildRouterSummary(ctx.env),
   });
@@ -533,30 +553,93 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     });
 
     const autoRetrieve = body.auto_retrieve_memory !== false;
+    const extraSecretList = [
+      ctx.env.GEMINI_API_KEY,
+      getGitHubToken(ctx.env),
+      ctx.env.TOKEN_ENCRYPTION_KEY,
+      ctx.env.GOOGLE_OAUTH_CLIENT_SECRET,
+      ctx.env.ACI_BOOTSTRAP_SECRET,
+    ].filter((v): v is string => typeof v === "string" && v.trim().length > 0);
     const retrievedMemory = autoRetrieve
       ? await retrieveRelevantMemoryContext(ctx.env.DB, auth.owner.ownerId, prompt, {
           maxItems: 6,
           maxChars: 1800,
-          extraSecrets: [
-            ctx.env.GEMINI_API_KEY,
-            getGitHubToken(ctx.env),
-            ctx.env.TOKEN_ENCRYPTION_KEY,
-            ctx.env.GOOGLE_OAUTH_CLIENT_SECRET,
-            ctx.env.ACI_BOOTSTRAP_SECRET,
-          ].filter((v): v is string => typeof v === "string" && v.trim().length > 0),
+          extraSecrets: extraSecretList,
         })
       : { items: [], quarantinedCount: 0, contextBlock: "", charCount: 0 };
 
+    // 3b. Dynamic UTC clock & bounded zero-cost live retrieval for time-sensitive queries
+    const clock = getTrustedSystemTime(now);
+    const queryIsTimeSensitive = detectTimeSensitiveQuery(prompt);
+    const shouldRetrieveLive = body.auto_live_retrieval !== false && queryIsTimeSensitive;
+    let liveRetrieval: LiveRetrievalResult | null = null;
+    if (shouldRetrieveLive) {
+      liveRetrieval = await retrieveLiveKnowledge(prompt, {
+        fetchImpl: ctx.fetchImpl,
+        nowMs: clock.epochMs,
+        maxItems: 4,
+        extraSecrets: extraSecretList,
+      });
+      await logKnowledgeRetrievalAttempts(
+        ctx.env.DB,
+        auth.owner.ownerId,
+        prompt,
+        liveRetrieval.attempts,
+        extraSecretList
+      );
+      for (const item of liveRetrieval.items) {
+        grounding.sources.push({
+          sourceType: "knowledge_record",
+          fileName: `${item.sourceName}: ${item.title}`.slice(0, 140),
+          groundingMode: "live_verified",
+          excerptPreview: `${item.summary.slice(0, 180)} | url=${item.sourceUrl} | retrieved=${clock.isoUtc}`.slice(0, 320),
+        });
+      }
+      if (liveRetrieval.items.length === 0) {
+        grounding.warnings.push(`Live retrieval unavailable/empty: ${liveRetrieval.disclosure}`);
+      }
+    }
+
+    const knowledgeAwareInstruction = buildKnowledgeAwareSystemInstruction({
+      baseInstruction: effectiveSystemInstruction,
+      nowMs: clock.epochMs,
+      liveRetrieval,
+      memoryCount: retrievedMemory.items.length,
+      driveSourceCount: grounding.sources.filter((s) => s.sourceType === "google_drive").length,
+    });
+
     const userParts: InferencePart[] = [...grounding.contextParts];
+    if (liveRetrieval) {
+      const liveBlock = formatLiveRetrievalContextBlock(liveRetrieval);
+      if (liveBlock) {
+        userParts.push({ type: "text", text: liveBlock });
+      }
+    }
     if (retrievedMemory.contextBlock) {
       userParts.push({ type: "text", text: retrievedMemory.contextBlock });
     }
     userParts.push({ type: "text", text: prompt });
     messages.push({ role: "user", parts: userParts });
 
+    const knowledgeAttribution = {
+      current_utc_time: clock.isoUtc,
+      fixed_cutoff_date: null,
+      used_live_sources: Boolean(liveRetrieval && liveRetrieval.items.length > 0),
+      live_source_count: liveRetrieval?.items.length ?? 0,
+      live_retrieval_attempted: Boolean(liveRetrieval),
+      live_retrieval_disclosure: liveRetrieval?.disclosure ?? null,
+      used_personal_memory: retrievedMemory.items.length > 0,
+      personal_memory_count: retrievedMemory.items.length,
+      includes_general_model_knowledge: true,
+      unverified_warning:
+        queryIsTimeSensitive && (!liveRetrieval || liveRetrieval.items.length === 0)
+          ? "No live source could be verified for this time-sensitive query; treat general model knowledge as potentially outdated."
+          : null,
+    };
+
     const inferenceReq = {
       model: requestedModel,
-      systemInstruction: effectiveSystemInstruction,
+      systemInstruction: knowledgeAwareInstruction,
       messages,
       temperature: body.temperature ?? undefined,
       maxOutputTokens: body.max_output_tokens ?? undefined,
@@ -684,6 +767,8 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                   self_evaluation: evaluation,
                   retrieved_memory_count: retrievedMemory.items.length,
                   routing_decision: prepared.routing,
+                  current_utc_time: clock.isoUtc,
+                  knowledge_attribution: knowledgeAttribution,
                 });
               }
             }
@@ -961,6 +1046,8 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       retrieved_memory_count: retrievedMemory.items.length,
       retrieved_memory_ids: retrievedMemory.items.map((m) => m.id),
       quarantined_memory_count: retrievedMemory.quarantinedCount,
+      current_utc_time: clock.isoUtc,
+      knowledge_attribution: knowledgeAttribution,
       routing_decision: routed.routing,
     });
   } catch (err) {

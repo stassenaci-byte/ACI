@@ -101,6 +101,7 @@ fun SelfImprovementScreen(
     onPauseMission: (String) -> Unit,
     onResumeMission: (String) -> Unit,
     onStepMission: (String) -> Unit,
+    onCancelMission: (String) -> Unit = {},
     onLearningQueryChange: (String) -> Unit,
     onSearchLearning: () -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -399,7 +400,8 @@ fun SelfImprovementScreen(
                                 mission = mission,
                                 onPause = { onPauseMission(mission.id) },
                                 onResume = { onResumeMission(mission.id) },
-                                onStep = { onStepMission(mission.id) }
+                                onStep = { onStepMission(mission.id) },
+                                onCancel = { onCancelMission(mission.id) }
                             )
                         }
                     }
@@ -583,7 +585,14 @@ fun SelfImprovementScreen(
             onCheckCi = { onCheckCi(detail.proposal.id) },
             onRepair = { onRepairProposal(detail.proposal.id) },
             onApprove = { onDecideProposal(detail.proposal.id, "approved", "Approved from Android owner console") },
-            onReject = { onDecideProposal(detail.proposal.id, "rejected", "Rejected from Android owner console") }
+            onReject = { onDecideProposal(detail.proposal.id, "rejected", "Rejected from Android owner console") },
+            onRequestChanges = { note ->
+                onDecideProposal(
+                    detail.proposal.id,
+                    "request_changes",
+                    note.trim().ifEmpty { "Revision requested from Android owner console" }
+                )
+            }
         )
     }
 
@@ -674,8 +683,10 @@ private fun MissionCard(
     mission: ImprovementMissionItem,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onStep: () -> Unit
+    onStep: () -> Unit,
+    onCancel: () -> Unit
 ) {
+    val isTerminal = mission.status == "cancelled" || mission.status == "completed"
     AciCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -690,9 +701,21 @@ private fun MissionCard(
             )
             StatusPill(
                 label = mission.status.uppercase().replace("_", " "),
-                dotColor = if (mission.status == "active") StatusVerified else StatusWarning,
-                containerColor = if (mission.status == "active") StatusVerifiedContainer else StatusWarningContainer,
-                contentColor = if (mission.status == "active") StatusVerified else StatusWarning
+                dotColor = when (mission.status) {
+                    "active" -> StatusVerified
+                    "cancelled", "failed" -> StatusError
+                    else -> StatusWarning
+                },
+                containerColor = when (mission.status) {
+                    "active" -> StatusVerifiedContainer
+                    "cancelled", "failed" -> StatusErrorContainer
+                    else -> StatusWarningContainer
+                },
+                contentColor = when (mission.status) {
+                    "active" -> StatusVerified
+                    "cancelled", "failed" -> StatusError
+                    else -> StatusWarning
+                }
             )
         }
         Spacer(modifier = Modifier.height(4.dp))
@@ -702,7 +725,10 @@ private fun MissionCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             if (mission.status == "active") {
                 OutlinedButton(
                     onClick = onPause,
@@ -714,7 +740,7 @@ private fun MissionCard(
                     Spacer(modifier = Modifier.size(4.dp))
                     Text("Pause")
                 }
-            } else {
+            } else if (!isTerminal) {
                 OutlinedButton(
                     onClick = onResume,
                     modifier = Modifier
@@ -735,6 +761,16 @@ private fun MissionCard(
             ) {
                 Text("Run Step")
             }
+            if (!isTerminal) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("si_mission_cancel_${mission.id}")
+                ) {
+                    Text("Cancel", color = StatusError)
+                }
+            }
         }
     }
 }
@@ -751,9 +787,12 @@ private fun ProposalDetailDialog(
     onCheckCi: () -> Unit,
     onRepair: () -> Unit,
     onApprove: () -> Unit,
-    onReject: () -> Unit
+    onReject: () -> Unit,
+    onRequestChanges: (String) -> Unit
 ) {
     val p = detail.proposal
+    var showRevisionNote by remember { mutableStateOf(false) }
+    var revisionNote by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(p.title) },
@@ -809,10 +848,22 @@ private fun ProposalDetailDialog(
                     HorizontalDivider(color = CharcoalHairlineSubtle)
                     Text("Code Changes (${detail.codeChanges.size})", style = MaterialTheme.typography.labelLarge)
                     detail.codeChanges.take(3).forEach { cc ->
-                        Text(
-                            "• ${cc.branchName} [${cc.safetyCheckStatus}]${cc.commitSha?.let { " @${it.take(7)}" } ?: ""}${cc.prNumber?.let { " PR #$it" } ?: ""}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "• ${cc.branchName} [${cc.safetyCheckStatus}]${cc.commitSha?.let { " @${it.take(7)}" } ?: ""}${cc.prNumber?.let { " PR #$it" } ?: ""}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            cc.prUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                Text(url, style = MaterialTheme.typography.labelSmall, color = AciBlueBright)
+                            }
+                            if (cc.diffSummary.isNotBlank()) {
+                                Text(
+                                    cc.diffSummary.take(260),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
                 if (detail.codePatches.isNotEmpty()) {
@@ -845,6 +896,32 @@ private fun ProposalDetailDialog(
                         Text("• #${ra.attemptNumber} [${ra.outcome}]: ${ra.diagnosis}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                if (showRevisionNote) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    OutlinedTextField(
+                        value = revisionNote,
+                        onValueChange = { revisionNote = it },
+                        label = { Text("Revision note") },
+                        placeholder = { Text("Describe what ACI should revise before approval") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("si_revision_note_input")
+                    )
+                    Button(
+                        onClick = {
+                            onRequestChanges(revisionNote)
+                            showRevisionNote = false
+                            revisionNote = ""
+                        },
+                        enabled = !isWorking,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("si_submit_revision_button")
+                    ) {
+                        Text("Submit Revision Request")
+                    }
+                }
             }
         },
         confirmButton = {
@@ -861,12 +938,20 @@ private fun ProposalDetailDialog(
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 TextButton(
                     onClick = onPlan,
                     enabled = !isWorking,
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("si_plan_button")
                 ) { Text("Plan") }
+                TextButton(
+                    onClick = { showRevisionNote = !showRevisionNote },
+                    enabled = !isWorking,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("si_request_changes_button")
+                ) { Text("Revise", color = StatusWarning) }
                 TextButton(
                     onClick = onReject,
                     enabled = !isWorking,

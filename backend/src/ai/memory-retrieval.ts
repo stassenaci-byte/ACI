@@ -95,8 +95,19 @@ export function rankMemoriesForQuery(
     const typeScore = TYPE_BONUS[item.memory_type] ?? 0;
     const ageDays = Math.max(0, (now - item.updated_at) / (1000 * 60 * 60 * 24));
     const recencyScore = Math.max(0, Math.round(10 - Math.min(10, ageDays / 7)));
+    const freshnessScore =
+      item.freshness_status === "current_verified"
+        ? 12
+        : item.freshness_status === "valid_older"
+          ? 4
+          : item.freshness_status === "potentially_outdated"
+            ? -8
+            : item.freshness_status === "superseded" || item.freshness_status === "contradicted"
+              ? -20
+              : 0;
 
-    const totalScore = lexicalScore + confidenceScore + verificationScore + typeScore + recencyScore;
+    const totalScore =
+      lexicalScore + confidenceScore + verificationScore + typeScore + recencyScore + freshnessScore;
     scored.push({ item, score: totalScore });
   }
 
@@ -110,7 +121,11 @@ export function rankMemoriesForQuery(
     if (selected.length >= maxItems) break;
     const safeTitle = sanitizeSecretText(item.title, options.extraSecrets).slice(0, 120);
     const safeContent = sanitizeSecretText(item.content, options.extraSecrets).slice(0, 380);
-    const line = `- [${item.memory_type}|${item.verification_status}|conf=${item.confidence}] ${safeTitle}: ${safeContent}`;
+    const freshTag = item.freshness_status ?? "unverified";
+    const verifiedTag = item.last_verified_at
+      ? `|verified=${new Date(item.last_verified_at).toISOString().slice(0, 10)}`
+      : "";
+    const line = `- [${item.memory_type}|${item.verification_status}|fresh=${freshTag}${verifiedTag}|conf=${item.confidence}] ${safeTitle}: ${safeContent}`;
     if (usedChars + line.length + 1 > maxChars && selected.length > 0) {
       break;
     }

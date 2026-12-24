@@ -200,8 +200,16 @@ data class MemoryItemDto(
     val content: String,
     @Json(name = "source_type") val sourceType: String = "owner_input",
     @Json(name = "source_ref") val sourceRef: String? = null,
+    @Json(name = "source_url") val sourceUrl: String? = null,
     val confidence: Int = 70,
     @Json(name = "verification_status") val verificationStatus: String = "unverified",
+    @Json(name = "freshness_status") val freshnessStatus: String? = null,
+    @Json(name = "published_at") val publishedAt: Long? = null,
+    @Json(name = "retrieved_at") val retrievedAt: Long? = null,
+    @Json(name = "last_verified_at") val lastVerifiedAt: Long? = null,
+    @Json(name = "expires_at") val expiresAt: Long? = null,
+    @Json(name = "revision_number") val revisionNumber: Int = 1,
+    @Json(name = "last_refresh_error") val lastRefreshError: String? = null,
     val tags: List<String> = emptyList(),
     @Json(name = "archived_at") val archivedAt: Long? = null,
     @Json(name = "created_at") val createdAt: Long = 0L,
@@ -757,6 +765,24 @@ interface AciBackendApi {
         @Path("itemId") itemId: String
     ): Response<ArchiveMemoryItemResponse>
 
+    @GET("v1/memory/freshness/status")
+    suspend fun getKnowledgeFreshnessStatus(): Response<KnowledgeFreshnessStatusResponse>
+
+    @POST("v1/memory/freshness/retrieve")
+    suspend fun retrieveLiveKnowledge(
+        @Body request: LiveRetrieveRequest
+    ): Response<LiveRetrieveResponse>
+
+    @POST("v1/memory/freshness/refresh")
+    suspend fun refreshOutdatedKnowledge(
+        @Body request: RefreshOutdatedRequest = RefreshOutdatedRequest()
+    ): Response<RefreshOutdatedResponse>
+
+    @GET("v1/memory/items/{itemId}/versions")
+    suspend fun getMemoryItemVersions(
+        @Path("itemId") itemId: String
+    ): Response<MemoryVersionsResponse>
+
     @GET("v1/knowledge")
     suspend fun listGitHubKnowledge(): Response<GitHubKnowledgeListResponse>
 
@@ -1003,6 +1029,12 @@ interface AciBackendApi {
     suspend fun stepImprovementMission(
         @Path("missionId") missionId: String
     ): Response<ImprovementStepMissionResponse>
+
+    @POST("v1/improvements/missions/{missionId}/cancel")
+    suspend fun cancelImprovementMission(
+        @Path("missionId") missionId: String,
+        @Body request: CancelMissionRequest = CancelMissionRequest()
+    ): Response<ImprovementMissionMutationResponse>
 
     @GET("v1/improvements/metrics")
     suspend fun getImprovementMetrics(): Response<ImprovementMetricsResponse>
