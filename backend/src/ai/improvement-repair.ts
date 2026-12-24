@@ -2,7 +2,7 @@
  * Automated CI diagnostics, root-cause diagnosis, targeted corrective patch generation,
  * bounded retry enforcement, and durable outcome learning for ACI self-improvement.
  */
-import { getConfiguredGeminiModel, getSelfImprovementLimits, inspectSecretStatus, type Env } from "../env.js";
+import { getGitHubToken, getConfiguredGeminiModel, getSelfImprovementLimits, inspectSecretStatus, type Env } from "../env.js";
 import { insertKnowledgeRecord, upsertProceduralPolicy } from "../db/knowledge.js";
 import {
   acquireProposalLock,
@@ -35,7 +35,7 @@ import {
 function extraSecretsFromEnv(env: Env): string[] {
   return [
     env.GEMINI_API_KEY ?? "",
-    env.GITHUB_TOKEN ?? "",
+    getGitHubToken(env),
     env.TOKEN_ENCRYPTION_KEY ?? "",
     env.GOOGLE_OAUTH_CLIENT_SECRET ?? "",
     env.ACI_BOOTSTRAP_SECRET ?? "",

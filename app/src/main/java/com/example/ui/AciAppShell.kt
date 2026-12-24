@@ -171,6 +171,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val saveReplyToDriveName by viewModel.saveReplyToDriveName.collectAsStateWithLifecycle()
     val remoteFilesState by viewModel.remoteFilesState.collectAsStateWithLifecycle()
     val storageManagerState by viewModel.storageManagerState.collectAsStateWithLifecycle()
+    val githubKnowledgeState by viewModel.githubKnowledgeState.collectAsStateWithLifecycle()
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val selfImprovementState by viewModel.selfImprovementState.collectAsStateWithLifecycle()
     val workspaceState by viewModel.workspaceState.collectAsStateWithLifecycle()
@@ -531,7 +532,10 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 storageManagerState = storageManagerState,
                                 onCheckStorageHealth = viewModel::refreshStorageHealth,
                                 onRunStorageMaintenance = viewModel::runStorageMaintenance,
-                                onLoadStorageAudit = viewModel::refreshStorageAudit
+                                onLoadStorageAudit = viewModel::refreshStorageAudit,
+                                githubKnowledgeState = githubKnowledgeState,
+                                onRefreshGitHubKnowledge = viewModel::refreshGitHubKnowledge,
+                                onSaveGitHubKnowledge = viewModel::saveGitHubKnowledge
                             )
                         }
 

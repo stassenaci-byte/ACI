@@ -30,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +53,7 @@ import com.example.core.model.DriveFileItem
 import com.example.core.model.DriveSlotStatus
 import com.example.ui.AttachedDriveFile
 import com.example.ui.AutonomousStorageUiState
+import com.example.ui.GitHubKnowledgeUiState
 import com.example.ui.DriveBrowserState
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
@@ -100,13 +102,18 @@ fun StorageScreen(
     storageManagerState: AutonomousStorageUiState = AutonomousStorageUiState(),
     onCheckStorageHealth: () -> Unit = {},
     onRunStorageMaintenance: () -> Unit = {},
-    onLoadStorageAudit: () -> Unit = {}
+    onLoadStorageAudit: () -> Unit = {},
+    githubKnowledgeState: GitHubKnowledgeUiState = GitHubKnowledgeUiState(),
+    onRefreshGitHubKnowledge: () -> Unit = {},
+    onSaveGitHubKnowledge: (String, String) -> Unit = { _, _ -> }
 ) {
     val linkedCount = remember(driveSlots) {
         driveSlots.count { it.status == DriveSlotStatus.Linked }
     }
     var brokerDialogSlot by remember { mutableStateOf<Int?>(null) }
     var scopePickerSlot by remember { mutableStateOf<Int?>(null) }
+    var githubKnowledgePath by remember { mutableStateOf("notes/aci-knowledge.md") }
+    var githubKnowledgeContent by remember { mutableStateOf("") }
 
     val activeSlot = remember(driveSlots, browserState.activeSlotIndex) {
         driveSlots.firstOrNull { it.slotIndex == browserState.activeSlotIndex }
@@ -211,6 +218,75 @@ fun StorageScreen(
                         onDismissIngestionReport = onDismissIngestionReport,
                         onToggleAttachToPrompt = onToggleAttachToPrompt
                     )
+                }
+            }
+
+
+            item(key = "github_knowledge_storage") {
+                AciCard(elevated = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("GitHub Knowledge Storage", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                "Private, versioned storage for compact notes, summaries and project knowledge.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRefreshGitHubKnowledge,
+                            enabled = !githubKnowledgeState.isLoading
+                        ) {
+                            Text(if (githubKnowledgeState.isLoading) "Loading…" else "Refresh")
+                        }
+                    }
+                    Text(
+                        "${githubKnowledgeState.items.size} stored item(s) · 256 KiB maximum per text document",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = githubKnowledgePath,
+                        onValueChange = { githubKnowledgePath = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("File path") }
+                    )
+                    OutlinedTextField(
+                        value = githubKnowledgeContent,
+                        onValueChange = { githubKnowledgeContent = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        label = { Text("Knowledge to save") }
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onSaveGitHubKnowledge(githubKnowledgePath, githubKnowledgeContent)
+                        },
+                        enabled = !githubKnowledgeState.isSaving && githubKnowledgePath.isNotBlank() && githubKnowledgeContent.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (githubKnowledgeState.isSaving) "Saving…" else "Save to private GitHub repository")
+                    }
+                    githubKnowledgeState.errorMessage?.let {
+                        Text(it, color = StatusError, style = MaterialTheme.typography.bodySmall)
+                    }
+                    githubKnowledgeState.lastSavedPath?.let {
+                        Text("Last saved: $it", color = StatusVerified, style = MaterialTheme.typography.bodySmall)
+                    }
+                    githubKnowledgeState.items.take(8).forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(item.path, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text("${item.sizeBytes} B", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
 

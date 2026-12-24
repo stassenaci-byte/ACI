@@ -1,4 +1,5 @@
 import { retrieveRelevantMemoryContext } from "../ai/memory-retrieval.js";
+import { getGitHubToken } from "../env.js";
 import { getMemorySummaryForOwner } from "../db/knowledge.js";
 import {
   archiveMemoryItem,
@@ -21,7 +22,7 @@ import { requireOwnerSession } from "../security/auth.js";
 function extraSecrets(env: RouteContext["env"]): string[] {
   return [
     env.GEMINI_API_KEY,
-    env.GITHUB_TOKEN,
+    getGitHubToken(env),
     env.TOKEN_ENCRYPTION_KEY,
     env.GOOGLE_OAUTH_CLIENT_SECRET,
     env.ACI_BOOTSTRAP_SECRET,

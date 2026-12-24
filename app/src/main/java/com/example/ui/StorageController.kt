@@ -6,6 +6,8 @@ import com.example.core.data.TaskTracker
 import com.example.core.di.AciDependencies
 import com.example.core.model.AciSettings
 import com.example.core.model.CreationArtifact
+import com.example.core.model.ConversationTurn
+import com.example.core.model.TurnRole
 import com.example.core.model.FileSyncState
 import com.example.core.model.RemoteFileItem
 import com.example.core.model.StagedFile
@@ -21,6 +23,10 @@ import com.example.core.network.fetchStorageAudit
 import com.example.core.network.fetchStorageStatus
 import com.example.core.network.runStorageMaintenance
 import com.example.core.network.uploadFileToR2
+import com.example.core.network.GitHubKnowledgeItemDto
+import com.example.core.network.listGitHubKnowledge
+import com.example.core.network.readGitHubKnowledge
+import com.example.core.network.writeGitHubKnowledge
 import com.example.core.security.OwnerSessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +40,14 @@ data class RemoteFilesUiState(
     val isLoading: Boolean = false,
     val uploadingStagedIds: Set<String> = emptySet(),
     val errorMessage: String? = null
+)
+
+data class GitHubKnowledgeUiState(
+    val items: List<GitHubKnowledgeItemDto> = emptyList(),
+    val isLoading: Boolean = false,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+    val lastSavedPath: String? = null
 )
 
 data class AutonomousStorageUiState(
@@ -61,6 +75,9 @@ class StorageController(
     val remoteFilesState: StateFlow<RemoteFilesUiState> = _remoteFilesState.asStateFlow()
 
     private val _storageManagerState = MutableStateFlow(AutonomousStorageUiState())
+
+    private val _githubKnowledgeState = MutableStateFlow(GitHubKnowledgeUiState())
+    val githubKnowledgeState: StateFlow<GitHubKnowledgeUiState> = _githubKnowledgeState.asStateFlow()
     val storageManagerState: StateFlow<AutonomousStorageUiState> = _storageManagerState.asStateFlow()
 
     private val _saveReplyAsCreationTitle = MutableStateFlow<String?>(null)
@@ -73,6 +90,7 @@ class StorageController(
     fun resetOnUrlClearedOrSignOut() {
         _remoteFilesState.value = RemoteFilesUiState()
         _storageManagerState.value = AutonomousStorageUiState()
+        _githubKnowledgeState.value = GitHubKnowledgeUiState()
         _saveReplyAsCreationTitle.value = null
     }
 
@@ -265,6 +283,117 @@ class StorageController(
                 onNotice(msg)
             }
         }
+    }
+
+
+    fun refreshGitHubKnowledge() {
+        scope.launch {
+            val currentSettings = requireConfiguredAndSignedIn("listing GitHub knowledge")
+                ?: return@launch
+            _githubKnowledgeState.update { it.copy(isLoading = true, errorMessage = null) }
+            val taskId = taskTracker.startTask("Syncing GitHub knowledge", "GET /v1/knowledge")
+            gateway.listGitHubKnowledge(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
+                .onSuccess { response ->
+                    taskTracker.completeTask(taskId, "Loaded ${response.items.size} GitHub knowledge item(s)")
+                    _githubKnowledgeState.update {
+                        it.copy(items = response.items, isLoading = false, errorMessage = null)
+                    }
+                }.onFailure { error ->
+                    val message = (error as? BackendApiException)?.message
+                        ?: error.localizedMessage ?: "GitHub knowledge listing failed."
+                    taskTracker.failTask(taskId, message)
+                    _githubKnowledgeState.update { it.copy(isLoading = false, errorMessage = message) }
+                    onNotice(message)
+                }
+        }
+    }
+
+    fun saveGitHubKnowledge(path: String, content: String) {
+        scope.launch {
+            val currentSettings = requireConfiguredAndSignedIn("saving GitHub knowledge")
+                ?: return@launch
+            val taskId = taskTracker.startTask("Saving GitHub knowledge", path.trim())
+            _githubKnowledgeState.update { it.copy(isSaving = true, errorMessage = null) }
+            val result = upsertGitHubKnowledge(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds, path, content)
+            result.onSuccess { savedPath ->
+                taskTracker.completeTask(taskId, "Saved $savedPath to GitHub")
+                _githubKnowledgeState.update { it.copy(isSaving = false, lastSavedPath = savedPath, errorMessage = null) }
+                refreshGitHubKnowledge()
+                onNotice("Saved \"$savedPath\" to your private GitHub knowledge storage.")
+            }.onFailure { error ->
+                val message = (error as? BackendApiException)?.message
+                    ?: error.localizedMessage ?: "GitHub knowledge save failed."
+                taskTracker.failTask(taskId, message)
+                _githubKnowledgeState.update { it.copy(isSaving = false, errorMessage = message) }
+                onNotice(message)
+            }
+        }
+    }
+
+    /**
+     * Quiet background snapshot of a completed conversation. The full authoritative
+     * conversation remains in the local Room archive; GitHub receives a bounded text
+     * backup so a provider outage never blocks chat or removes the phone copy.
+     */
+    fun backupConversationToGitHub(conversationId: String, turns: List<ConversationTurn>) {
+        if (turns.isEmpty()) return
+        scope.launch {
+            val settings = effectiveSettings()
+            if (settings.workerBaseUrl.isBlank() || sessionStore.hydrateCacheIfNeeded() == null) return@launch
+            val safeId = conversationId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80)
+            if (safeId.isBlank()) return@launch
+            val transcript = buildString {
+                append("# ACI conversation backup\n\n")
+                turns.filter { it.role == TurnRole.User || it.role == TurnRole.Assistant }
+                    .takeLast(80)
+                    .forEach { turn ->
+                        append(if (turn.role == TurnRole.User) "## User\n\n" else "## ACI\n\n")
+                        append(turn.content.trim())
+                        append("\n\n")
+                    }
+            }.let { raw ->
+                if (raw.toByteArray(Charsets.UTF_8).size <= 240 * 1024) raw else raw.take(60_000)
+            }
+            if (transcript.isBlank()) return@launch
+            val result = upsertGitHubKnowledge(
+                settings.workerBaseUrl,
+                settings.timeoutSeconds,
+                "conversations/$safeId.md",
+                transcript
+            )
+            result.onSuccess { path ->
+                _githubKnowledgeState.update { it.copy(lastSavedPath = path, errorMessage = null) }
+            }.onFailure { error ->
+                _githubKnowledgeState.update {
+                    it.copy(errorMessage = (error as? BackendApiException)?.message
+                        ?: error.localizedMessage ?: "Automatic GitHub conversation backup failed.")
+                }
+            }
+        }
+    }
+
+    private suspend fun upsertGitHubKnowledge(
+        workerUrl: String,
+        timeoutSeconds: Int,
+        path: String,
+        content: String
+    ): Result<String> {
+        if (path.isBlank() || content.isBlank()) {
+            return Result.failure(IllegalArgumentException("A file path and non-empty content are required."))
+        }
+        val existing = gateway.readGitHubKnowledge(workerUrl, timeoutSeconds, path)
+        val expectedSha = when {
+            existing.isSuccess -> existing.getOrNull()?.sha
+            (existing.exceptionOrNull() as? BackendApiException)?.code == "GITHUB_NOT_FOUND" -> null
+            else -> return Result.failure(existing.exceptionOrNull() ?: IllegalStateException("Unable to read current GitHub document."))
+        }
+        return gateway.writeGitHubKnowledge(
+            rawUrl = workerUrl,
+            timeoutSeconds = timeoutSeconds,
+            path = path,
+            content = content,
+            expectedSha = expectedSha
+        ).map { it.path }
     }
 
     fun refreshStorageHealth() {

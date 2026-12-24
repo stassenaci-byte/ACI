@@ -1,4 +1,5 @@
 import { GeminiProvider } from "../ai/gemini.js";
+import { getGitHubToken } from "../env.js";
 import {
   prepareDriveGroundingContext,
   saveInferenceOutputToDrive,
@@ -500,7 +501,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
           maxChars: 1800,
           extraSecrets: [
             ctx.env.GEMINI_API_KEY,
-            ctx.env.GITHUB_TOKEN,
+            getGitHubToken(ctx.env),
             ctx.env.TOKEN_ENCRYPTION_KEY,
             ctx.env.GOOGLE_OAUTH_CLIENT_SECRET,
             ctx.env.ACI_BOOTSTRAP_SECRET,

@@ -36,6 +36,7 @@ import com.example.core.network.ChatSaveAsCreationDto
 import com.example.core.network.ChatSaveToDriveDto
 import com.example.core.network.ChatTurnRequest
 import com.example.core.network.createWorkspaceCreation
+import com.example.core.network.publishCreationToDrive
 import com.example.core.network.sendGroundedChatTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -215,6 +216,7 @@ class AciViewModel(
     val saveReplyToDriveName: StateFlow<String> = connector.saveReplyToDriveName
     val remoteFilesState: StateFlow<RemoteFilesUiState> = storageController.remoteFilesState
     val storageManagerState: StateFlow<AutonomousStorageUiState> = storageController.storageManagerState
+    val githubKnowledgeState: StateFlow<GitHubKnowledgeUiState> = storageController.githubKnowledgeState
     val saveReplyAsCreationTitle: StateFlow<String?> = storageController.saveReplyAsCreationTitle
     val selfImprovementState: StateFlow<SelfImprovementUiState> = selfImprovementController.state
     val workspaceState: StateFlow<WorkspaceUiState> = workspaceController.state
@@ -922,6 +924,10 @@ class AciViewModel(
 
                     localChatRepo?.saveLocalTurn(resolvedConvId, deliveredUserTurn)
                     localChatRepo?.saveLocalTurn(resolvedConvId, assistantTurn)
+                    storageController.backupConversationToGitHub(
+                        resolvedConvId,
+                        localChatRepo?.getTurnsForConversation(resolvedConvId) ?: _conversationTurns.value
+                    )
 
                     connector.clearAttachedDriveFiles()
                     if (targetSaveSlot != null) {
@@ -1240,6 +1246,10 @@ class AciViewModel(
     fun configureSaveReplyAsCreation(title: String?) = storageController.configureSaveReplyAsCreation(title)
 
     fun refreshRemoteFiles() = storageController.refreshRemoteFiles()
+
+    fun refreshGitHubKnowledge() = storageController.refreshGitHubKnowledge()
+
+    fun saveGitHubKnowledge(path: String, content: String) = storageController.saveGitHubKnowledge(path, content)
 
     fun uploadStagedFileToR2(file: StagedFile) = storageController.uploadStagedFileToR2(file)
 

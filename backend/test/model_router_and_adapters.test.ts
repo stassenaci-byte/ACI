@@ -232,7 +232,7 @@ test("GET /v1/ai/config and POST /v1/ai/route enforce owner auth and return rout
   assert.equal(cfgJson.provider, "gemini");
   assert.equal(cfgJson.configured, true);
   assert.equal(cfgJson.default_model, "gemini-3.5-flash-lite");
-  assert.equal(cfgJson.providers.length, 2);
+  assert.equal(cfgJson.providers.length, 3);
   assert.equal(cfgJson.router.configured_count, 2);
   assert.equal(cfgJson.router.default_provider, "gemini");
 

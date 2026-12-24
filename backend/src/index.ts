@@ -126,6 +126,7 @@ import {
 import { listMissions } from "./db/improvements.js";
 import { runMissionSchedulerStep } from "./ai/improvement-engine.js";
 import { runDueTasksBatch } from "./ai/task-executor.js";
+import { handleListKnowledge, handleReadKnowledge, handleWriteKnowledge } from "./routes/knowledge.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -228,6 +229,9 @@ export function createWorkerRouter(): Router {
   router.post("/v1/tasks/:taskId/retry", withDatabase(handleRetryTask));
   router.post("/v1/tasks/:taskId/run", withDatabase(handleRunTask));
   router.get("/v1/tasks/:taskId/history", withDatabase(handleGetTaskHistory));
+  router.get("/v1/knowledge", withDatabase(handleListKnowledge));
+  router.get("/v1/knowledge/read", withDatabase(handleReadKnowledge));
+  router.put("/v1/knowledge", withDatabase(handleWriteKnowledge));
   router.get("/v1/integrations", withDatabase(handleListIntegrations));
   router.get("/v1/integrations/discover", withDatabase(handleDiscoverResources));
   router.post("/v1/integrations/:providerKey/approval", withDatabase(handleSetIntegrationApproval));

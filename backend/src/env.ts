@@ -14,6 +14,7 @@ export interface Env {
   GEMINI_ALLOWED_MODELS?: string;
   GITHUB_REPO?: string;
   GITHUB_BASE_BRANCH?: string;
+  GITHUB_KNOWLEDGE_BRANCH?: string;
   SELF_IMPROVEMENT_MAX_RETRIES?: string;
   SELF_IMPROVEMENT_MAX_CONCURRENCY?: string;
 
@@ -23,7 +24,8 @@ export interface Env {
   GOOGLE_OAUTH_CLIENT_SECRET?: string;
   ACI_BOOTSTRAP_SECRET?: string;
   GEMINI_API_KEY?: string;
-  GITHUB_TOKEN?: string;
+  GITHUB_TOKEN?: string; // Legacy name retained for existing deployments.
+  ACI_GH_TOKEN?: string;
 
   // Optional secondary OpenAI-compatible endpoint (e.g., local Ollama/LM Studio or free-tier compatible API)
   OPENAI_COMPATIBLE_BASE_URL?: string;
@@ -96,8 +98,12 @@ export interface GitHubConfigStatus {
 
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 
+export function getGitHubToken(env: Env): string {
+  return env.ACI_GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim() || "";
+}
+
 export function inspectGitHubConfig(env: Env): GitHubConfigStatus {
-  const token = env.GITHUB_TOKEN?.trim() ?? "";
+  const token = getGitHubToken(env);
   const repo = env.GITHUB_REPO?.trim() ?? "";
   const baseBranch = env.GITHUB_BASE_BRANCH?.trim() || "main";
   const missing: string[] = [];
