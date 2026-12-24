@@ -96,9 +96,13 @@ test("knowledge freshness remains non-fatal and reports migration 0011 as requir
   );
   assert.equal(status.status, 200);
   const statusBody = (await status.json()) as {
+    storage_ready?: boolean;
+    storage_warning?: string | null;
     recent_logs?: unknown[];
     last_successful_retrieval?: unknown;
   };
+  assert.equal(statusBody.storage_ready, false);
+  assert.match(statusBody.storage_warning ?? "", /migration 0011/i);
   assert.deepEqual(statusBody.recent_logs, []);
   assert.equal(statusBody.last_successful_retrieval, null);
 
