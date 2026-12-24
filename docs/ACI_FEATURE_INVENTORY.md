@@ -18,7 +18,7 @@ Legend:
 | Document Ingestion | `POST /v1/drive/slots/:slotIndex/files/:fileId/ingest`, `office-zip-extract.ts` | Yes | Yes | Yes | Pending | Pure-JS ZIP/DOCX/XLSX/PPTX XML extraction with zip-bomb caps (`512 KiB/entry`, `1 MiB total`) and path-traversal rejection. |
 | AI Config, Providers & Routed Inference | `GET /v1/ai/config`, `POST /v1/ai/route`, `provider-registry.ts`, `model-router.ts`, `routed-inference.ts`, `workers-ai.ts`, `openai-compatible.ts` | Yes | Yes | Yes | Pending | 3 adapters (`gemini` primary `gemini-3.5-flash-lite`, `workers_ai` Cloudflare Workers AI binding, `openai_compatible` SSRF-safe HTTP); sequential failover, cooldown tracking, sole-provider recovery, and optional outage queueing into `aci_tasks`. |
 | Grounded Chat & Streaming | `POST /v1/chat/turns`, conversation list/update/delete/turns | Yes | Yes | Yes | Pending | Both non-streaming and streaming turns execute through `executeRoutedInference` / `prepareRoutedStream`; returns `routing_decision` (and `queued_task_id` on outage when requested); preserves flat `{ error, code, message }` error shape. |
-| Persistent Memory & Eval | `/v1/memory/summary`, `items` CRUD, `retrieve`, `evaluations` | Yes | Yes | Yes | Pending | `<untrusted_memory_context>` fencing, prompt-injection quarantine, Room v2 local cache. |
+| Persistent Memory, Eval & Knowledge Freshness | `/v1/memory/*`, freshness status/retrieve/refresh/version history | Yes | Yes | Yes | Pending | `<untrusted_memory_context>` fencing, prompt-injection quarantine, Room v2 cache, dynamic UTC clock, live source retrieval, conflict-safe refresh, immutable version history, and retrieval audit logs (migration `0011`). |
 | Creations Workspace & Real Artifact Generators | `GET/POST /v1/creations`, `/:id`, `/download`, `/generate`, `/publish-drive`, `delete`, `creations/zip-writer.ts`, `creations/generators.ts`, `db/creation-artifacts.ts` | Yes | Yes | Yes | Pending | Real downloadable binary/text files stored in D1 (`creation_artifacts`) with `X-ACI-SHA256`: `.docx`, `.xlsx`, `.pptx`, `.csv`, `.html`, `.svg`, `.obj`, `.stl`, `.wav` (RIFF/WAVE), `.md`, `.json`, plus versioned regeneration and multipart Drive publishing. |
 | Files & Optional R2 Storage | `/v1/files/*`, `/v1/storage/status`, `maintain`, `audit`, `quarantine`, `restore` | Yes | Yes | Yes | Pending | Graceful degradation when R2 buckets are unbound. |
 | Autonomous Tasks & Executor | `GET/POST /v1/tasks`, `PATCH`, `approve`, `cancel`, `retry`, `run`, `run-due`, `history`, `ai/task-executor.ts` | Yes | Yes | Yes | Pending | Enforces `OWNER_APPROVAL_REQUIRED` (403), retry cap (409), atomic lease recovery, retry backoff, AI artifact persistence, `income_research` scam/zero-cost check alignment, and immutable `aci_task_events`. |
@@ -34,7 +34,8 @@ Legend:
 - `0008_persistent_memory_and_eval.sql`: persistent memory layers, response evaluations, `client_message_id` idempotency.
 - `0009_tasks_integrations_income.sql`: additive tables `aci_tasks`, `aci_task_events`, `integration_connections`, `income_opportunities`.
 - `0010_creation_artifacts_and_task_leases.sql`: additive tables/columns for generated `creation_artifacts` and autonomous task leases/backoff/execution metadata.
-- Schema verifier `backend/scripts/verify-d1-schema.mjs` validates `0001`–`0010` with `--include-extended`.
+- `0011_knowledge_freshness_and_retrieval.sql`: additive memory freshness metadata, `knowledge_versions`, and `knowledge_retrieval_logs` with owner-scoped indexes.
+- Schema verifier `backend/scripts/verify-d1-schema.mjs` validates `0001`–`0011` with `--include-extended`.
 
 ## 3. Android App (`com.aistudio.aci.k7m4xp`)
 
@@ -56,11 +57,12 @@ Legend:
 
 - `aci-android-release-verify.yml`: canonical APK release workflow (JDK 21, runs `:app:testDebugUnitTest` + `:app:assembleRelease`, verifies v2/v3 signatures, package ID, version, SDK bounds).
 - `aci-self-improve-check.yml`: backend + Android verification (JDK 21, `platforms;android-36`, `build-tools;36.0.0`).
-- `aci-test-deploy.yml`: isolated test deployment to `aci-test` / `aci-test-db` with migration checks and production-isolation assertions.
+- `aci-test-deploy.yml`: isolated test deployment to `aci-test` / `aci-test-db` with migration checks through `0011` and production-isolation assertions.
+- `aci-android-release-verify.yml`: signed release APK verification; updater implementation is in `app/` and `backend/src/routes/updates.ts`.
 
 ## 5. Honest Capability Gaps (Not Yet Live / Blocked Externally)
 
-- Live Cloudflare test/prod deployment, remote migration `0010` execution on `aci-test`, live Gemini/Workers AI/OAuth/GitHub secrets, and GitHub PR automation are not executed in this environment (`aci-test` dry-run only; production untouched).
+- Live Cloudflare test/prod deployment, remote migrations through `0011`, authenticated in-app update flow, live Gemini/Workers AI/OAuth/GitHub operations, and GitHub PR automation still require live service verification. The updater APK release exists, but the production update API deployment must pass CI and be verified.
 - Photorealistic diffusion image generation, video generation, and neural music rendering require external GPU providers (incompatible with $0 budget; real procedural `.svg`/`.obj`/`.stl`/`.wav` and Compose `DrawingStudioScreen` are implemented instead).
 - No Android `WorkManager` dependency is added (background task execution runs on the backend via `POST /v1/tasks/run-due`, `POST /v1/tasks/:id/run`, and Cloudflare `scheduled()`).
 - No upload keystore (`my-upload-key.jks`) for Play Store signed release AAB.
