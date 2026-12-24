@@ -91,6 +91,10 @@ import {
   handleUpdateMemoryItem,
 } from "./routes/memory.js";
 import {
+  handleCheckLatestUpdate,
+  handleDownloadUpdateApk,
+} from "./routes/updates.js";
+import {
   handleQuarantineFile,
   handleRestoreFile,
   handleStorageAudit,
@@ -232,6 +236,8 @@ export function createWorkerRouter(): Router {
   router.get("/v1/knowledge", withDatabase(handleListKnowledge));
   router.get("/v1/knowledge/read", withDatabase(handleReadKnowledge));
   router.put("/v1/knowledge", withDatabase(handleWriteKnowledge));
+  router.get("/v1/updates/latest", withDatabase(handleCheckLatestUpdate));
+  router.get("/v1/updates/download/:tag", withDatabase(handleDownloadUpdateApk));
   router.get("/v1/integrations", withDatabase(handleListIntegrations));
   router.get("/v1/integrations/discover", withDatabase(handleDiscoverResources));
   router.post("/v1/integrations/:providerKey/approval", withDatabase(handleSetIntegrationApproval));

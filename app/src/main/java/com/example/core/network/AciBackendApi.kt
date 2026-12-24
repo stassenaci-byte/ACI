@@ -766,6 +766,17 @@ interface AciBackendApi {
     @PUT("v1/knowledge")
     suspend fun writeGitHubKnowledge(@Body request: GitHubKnowledgeWriteRequest): Response<GitHubKnowledgeWriteResponse>
 
+    @GET("v1/updates/latest")
+    suspend fun checkLatestUpdate(
+        @Query("current_version_code") currentVersionCode: Int
+    ): Response<UpdateCheckResponse>
+
+    @Streaming
+    @GET("v1/updates/download/{tag}")
+    suspend fun downloadUpdateApk(
+        @Path("tag") tag: String
+    ): Response<ResponseBody>
+
     @GET("v1/drive/slots")
     suspend fun getDriveSlots(): Response<DriveSlotsResponse>
 
@@ -1154,4 +1165,28 @@ data class GitHubKnowledgeWriteResponse(
     @Json(name = "size_bytes") val sizeBytes: Long = 0L,
     val branch: String? = null,
     val repository: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateManifestDto(
+    @Json(name = "schema_version") val schemaVersion: Int = 0,
+    @Json(name = "application_id") val applicationId: String = "",
+    @Json(name = "version_name") val versionName: String = "",
+    @Json(name = "version_code") val versionCode: Int = 0,
+    @Json(name = "tag_name") val tagName: String = "",
+    @Json(name = "release_notes") val releaseNotes: String = "",
+    @Json(name = "apk_filename") val apkFilename: String = "",
+    @Json(name = "apk_size_bytes") val apkSizeBytes: Long = 0L,
+    @Json(name = "apk_sha256") val apkSha256: String = "",
+    @Json(name = "signing_cert_sha256") val signingCertSha256: String? = null,
+    @Json(name = "published_at") val publishedAt: String? = null,
+    @Json(name = "download_path") val downloadPath: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateCheckResponse(
+    @Json(name = "update_available") val updateAvailable: Boolean = false,
+    @Json(name = "current_version_code") val currentVersionCode: Int? = null,
+    val latest: UpdateManifestDto? = null,
+    val message: String? = null
 )

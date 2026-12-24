@@ -218,6 +218,14 @@ class BackendGateway(
                 ?: "Document no longer exists on GitHub. Save it as a new file instead."
             "POSSIBLE_SECRET_BLOCKED", "SECRET_DETECTED" -> backendMessage
                 ?: "Save blocked: potential secret or credential detected in document content."
+            "UPDATE_NOT_FOUND" -> backendMessage
+                ?: "Requested ACI release was not found on the update server."
+            "INVALID_UPDATE_MANIFEST" -> backendMessage
+                ?: "Remote update manifest is invalid or corrupted. Update aborted safely."
+            "UPDATE_ASSET_MISMATCH" -> backendMessage
+                ?: "Published APK asset does not match its release manifest. Update aborted safely."
+            "INVALID_RELEASE_TAG" -> backendMessage
+                ?: "Invalid release tag requested."
             "INTERNAL_ERROR" -> backendMessage ?: "Worker encountered an internal error. Please try again."
             else -> backendMessage ?: "HTTP $httpCode: ${responseFallbackMessage(httpCode)}"
         }

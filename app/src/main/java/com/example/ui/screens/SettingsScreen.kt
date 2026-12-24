@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -45,6 +46,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -84,6 +86,8 @@ import com.example.core.model.BackgroundTask
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.OwnerAuthState
 import com.example.core.model.TaskStatus
+import com.example.core.update.AppUpdateUiState
+import com.example.core.update.UpdatePhase
 import kotlinx.coroutines.launch
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
@@ -99,6 +103,8 @@ import com.example.ui.theme.StatusIdle
 import com.example.ui.theme.StatusIdleContainer
 import com.example.ui.theme.StatusVerified
 import com.example.ui.theme.StatusVerifiedContainer
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningContainer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -128,6 +134,12 @@ fun SettingsScreen(
     onToggleDiagnosticLogs: (Boolean) -> Unit,
     onClearCompletedTasks: () -> Unit,
     onClearStagedFiles: () -> Unit,
+    appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onRetryUpdate: () -> Unit = {},
+    onInstallVerifiedUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var urlInput by rememberSaveable { mutableStateOf(settings.workerBaseUrl) }
@@ -245,6 +257,17 @@ fun SettingsScreen(
                     onVerifyOwnerSession = onVerifyOwnerSession,
                     onLogoutOwner = onLogoutOwner,
                     onClearAuthError = onClearAuthError
+                )
+            }
+
+            item(key = "settings_self_update") {
+                AppSelfUpdateCard(
+                    state = appUpdateState,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onDownloadUpdate = onDownloadUpdate,
+                    onCancelDownload = onCancelUpdateDownload,
+                    onRetry = onRetryUpdate,
+                    onInstallVerified = onInstallVerifiedUpdate
                 )
             }
 
@@ -1370,4 +1393,259 @@ private fun LocalStorageAndResourcesCard() {
         }
     }
 }
+
+@Composable
+private fun AppSelfUpdateCard(
+    state: AppUpdateUiState,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onRetry: () -> Unit,
+    onInstallVerified: () -> Unit
+) {
+    val pill = when (state.phase) {
+        UpdatePhase.UpToDate -> Triple("UP TO DATE", StatusVerified, StatusVerifiedContainer)
+        UpdatePhase.UpdateAvailable -> Triple("UPDATE AVAIL", AciBlueBright, AciBlueContainer)
+        UpdatePhase.Checking -> Triple("CHECKING", AciBlueBright, AciBlueContainer)
+        UpdatePhase.Downloading -> Triple("DOWNLOADING", AciBlueBright, AciBlueContainer)
+        UpdatePhase.Verifying -> Triple("VERIFYING", AciBlueBright, AciBlueContainer)
+        UpdatePhase.ReadyToInstall -> Triple("READY", StatusVerified, StatusVerifiedContainer)
+        UpdatePhase.PermissionRequired -> Triple("PERM REQ", StatusWarning, StatusWarningContainer)
+        UpdatePhase.Error -> Triple("ERROR", StatusError, StatusErrorContainer)
+        UpdatePhase.Idle -> Triple("IDLE", StatusIdle, StatusIdleContainer)
+    }
+
+    AciCard(elevated = true, modifier = Modifier.testTag("settings_self_update_card")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SystemUpdate,
+                    contentDescription = null,
+                    tint = AciBlueBright,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column {
+                    Text(
+                        text = "App Updates",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Signed private release updates preserving all app data.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            StatusPill(
+                label = pill.first,
+                dotColor = pill.second,
+                containerColor = pill.third,
+                contentColor = pill.second
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Surface(
+            color = CharcoalSurface,
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, CharcoalHairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Installed: v${state.installedVersionName} (build ${state.installedVersionCode})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.testTag("update_installed_version")
+                )
+                state.latestManifest?.let { latest ->
+                    val sizeMb = String.format(Locale.US, "%.1f MB", latest.apkSizeBytes / (1024.0 * 1024.0))
+                    Text(
+                        text = "Latest: v${latest.versionName} (build ${latest.versionCode}) · $sizeMb",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AciBlueBright,
+                        modifier = Modifier.testTag("update_latest_version")
+                    )
+                    if (latest.releaseNotes.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = latest.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("update_release_notes")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.phase == UpdatePhase.Checking ||
+            state.phase == UpdatePhase.Downloading ||
+            state.phase == UpdatePhase.Verifying
+        ) {
+            Spacer(modifier = Modifier.height(10.dp))
+            if (state.phase == UpdatePhase.Downloading && state.totalBytes > 0L) {
+                LinearProgressIndicator(
+                    progress = { state.downloadProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("update_download_progress"),
+                    color = AciBlueBright,
+                    trackColor = CharcoalHairline
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                val pct = (state.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                val gotMb = String.format(Locale.US, "%.1f", state.downloadedBytes / (1024.0 * 1024.0))
+                val totMb = String.format(Locale.US, "%.1f", state.totalBytes / (1024.0 * 1024.0))
+                Text(
+                    text = "Downloading: $pct% ($gotMb / $totMb MB)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("update_progress_indeterminate"),
+                    color = AciBlueBright,
+                    trackColor = CharcoalHairline
+                )
+            }
+        }
+
+        state.statusMessage?.let { msg ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = when (state.phase) {
+                    UpdatePhase.ReadyToInstall, UpdatePhase.UpToDate -> StatusVerified
+                    UpdatePhase.PermissionRequired -> StatusWarning
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.testTag("update_status_message")
+            )
+        }
+
+        state.errorMessage?.let { err ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                color = StatusErrorContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("update_error_banner")
+            ) {
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusError,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onCheckForUpdates,
+                enabled = state.phase != UpdatePhase.Checking &&
+                    state.phase != UpdatePhase.Downloading &&
+                    state.phase != UpdatePhase.Verifying,
+                border = BorderStroke(1.dp, CharcoalHairline),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("update_check_button")
+            ) {
+                Text(if (state.phase == UpdatePhase.Checking) "Checking…" else "Check for updates")
+            }
+
+            when (state.phase) {
+                UpdatePhase.UpdateAvailable -> {
+                    Button(
+                        onClick = onDownloadUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("update_action_button")
+                    ) {
+                        Text("Update ACI")
+                    }
+                }
+                UpdatePhase.Downloading -> {
+                    OutlinedButton(
+                        onClick = onCancelDownload,
+                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusError),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("update_cancel_button")
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+                UpdatePhase.ReadyToInstall -> {
+                    Button(
+                        onClick = onInstallVerified,
+                        colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("update_action_button")
+                    ) {
+                        Text("Update ACI")
+                    }
+                }
+                UpdatePhase.PermissionRequired -> {
+                    Button(
+                        onClick = onInstallVerified,
+                        colors = ButtonDefaults.buttonColors(containerColor = StatusWarning),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("update_action_button")
+                    ) {
+                        Text("Allow Installs")
+                    }
+                }
+                UpdatePhase.Error -> {
+                    if (state.canRetry) {
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("update_retry_button")
+                        ) {
+                            Text("Retry")
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
 

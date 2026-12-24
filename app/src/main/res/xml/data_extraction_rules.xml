@@ -2,8 +2,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="datastore/aci_owner_session.preferences_pb" />
+        <exclude domain="file" path="updates/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/aci_owner_session.preferences_pb" />
+        <exclude domain="file" path="updates/" />
     </device-transfer>
 </data-extraction-rules>

@@ -1,6 +1,8 @@
 package com.example.ui
 
+import android.content.Context
 import android.net.Uri
+import java.io.File
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -38,6 +40,8 @@ import com.example.core.network.ChatTurnRequest
 import com.example.core.network.createWorkspaceCreation
 import com.example.core.network.publishCreationToDrive
 import com.example.core.network.sendGroundedChatTurn
+import com.example.core.update.AppUpdateUiState
+import com.example.core.update.SelfUpdateController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -207,6 +211,22 @@ class AciViewModel(
         }
     )
 
+    private val selfUpdateController = SelfUpdateController(
+        gateway = gateway,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        updatesDirectoryProvider = {
+            container.updatesDirectory ?: File(System.getProperty("java.io.tmpdir") ?: ".", "aci_updates")
+        },
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
     val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
     val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
@@ -220,6 +240,7 @@ class AciViewModel(
     val saveReplyAsCreationTitle: StateFlow<String?> = storageController.saveReplyAsCreationTitle
     val selfImprovementState: StateFlow<SelfImprovementUiState> = selfImprovementController.state
     val workspaceState: StateFlow<WorkspaceUiState> = workspaceController.state
+    val appUpdateState: StateFlow<AppUpdateUiState> = selfUpdateController.state
     val conversations: StateFlow<List<ConversationSummary>> = memoryConversationController.conversations
     val conversationSearchQuery: StateFlow<String> = memoryConversationController.conversationSearchQuery
     val isLoadingConversations: StateFlow<Boolean> = memoryConversationController.isLoadingConversations
@@ -631,6 +652,7 @@ class AciViewModel(
                 selfImprovementController.resetOnUrlClearedOrSignOut()
                 workspaceController.resetOnUrlClearedOrSignOut()
                 memoryConversationController.resetOnSignOut()
+                selfUpdateController.resetOnSignOut()
                 _activeConversationId.value = null
                 _conversationTurns.value = emptyList()
                 settingsRepo.updateLastActiveConversationId(null)
@@ -1270,6 +1292,18 @@ class AciViewModel(
     fun runStorageMaintenance() = storageController.runStorageMaintenance()
 
     fun refreshStorageAudit() = storageController.refreshStorageAudit()
+
+    fun checkForAppUpdates() = selfUpdateController.checkForUpdates()
+
+    fun startAppUpdateDownload() = selfUpdateController.startUpdateDownloadAndVerify()
+
+    fun cancelAppUpdateDownload() = selfUpdateController.cancelDownload()
+
+    fun retryAppUpdate() = selfUpdateController.retry()
+
+    fun installVerifiedAppUpdate(context: Context) = selfUpdateController.installVerifiedUpdate(context)
+
+    fun refreshInstallPermissionState(context: Context) = selfUpdateController.onResumeCheckPermission(context)
 
     fun refreshSelfImprovements() = selfImprovementController.refreshAll()
 

@@ -3,12 +3,23 @@ run-name: "ACI release verification — ${{ github.ref_name }}"
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish signed APK and update manifest as a private GitHub Release"
+        required: false
+        type: boolean
+        default: true
+      release_notes:
+        description: "Optional human-readable release notes for the in-app updater"
+        required: false
+        type: string
+        default: ""
   push:
     branches:
       - main
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: aci-android-release-verification
@@ -109,6 +120,8 @@ jobs:
 
       - name: Verify package ID, SDK bounds, APK signature, and signing certificate
         id: verify
+        env:
+          INPUT_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
@@ -131,22 +144,117 @@ jobs:
           CERT_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK")"
           CERT_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
           test -n "$CERT_SHA256"
+          APK_SIZE_BYTES="$(wc -c < "$APK" | tr -d ' ')"
+          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')"
+          CERT_SHA256_NORM="$(printf '%s' "$CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
+          TAG_NAME="aci-v${VERSION_NAME}-b${VERSION_CODE}"
+          VERSIONED_APK_NAME="aci-release-v${VERSION_NAME}-b${VERSION_CODE}.apk"
+          if ! [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::versionCode must be a positive integer (got '$VERSION_CODE')."
+            exit 1
+          fi
           mkdir -p release-verification
+          cp "$APK" "release-verification/$VERSIONED_APK_NAME"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          DEFAULT_NOTES="ACI ${VERSION_NAME} (build ${VERSION_CODE}) — signed release built from commit ${GITHUB_SHA::12}."
+          RELEASE_NOTES="${INPUT_NOTES:-$DEFAULT_NOTES}"
+          export PACKAGE_ID VERSION_NAME VERSION_CODE TAG_NAME VERSIONED_APK_NAME APK_SIZE_BYTES APK_SHA256 CERT_SHA256_NORM PUBLISHED_AT RELEASE_NOTES
+          python3 - <<'PY'
+          import json, os
+          manifest = {
+              "schema_version": 1,
+              "application_id": os.environ["PACKAGE_ID"],
+              "version_name": os.environ["VERSION_NAME"],
+              "version_code": int(os.environ["VERSION_CODE"]),
+              "tag_name": os.environ["TAG_NAME"],
+              "release_notes": os.environ["RELEASE_NOTES"].strip(),
+              "apk_filename": os.environ["VERSIONED_APK_NAME"],
+              "apk_size_bytes": int(os.environ["APK_SIZE_BYTES"]),
+              "apk_sha256": os.environ["APK_SHA256"],
+              "signing_cert_sha256": os.environ["CERT_SHA256_NORM"],
+              "published_at": os.environ["PUBLISHED_AT"],
+          }
+          assert manifest["application_id"] == "com.aistudio.aci.k7m4xp"
+          assert manifest["version_code"] > 0
+          assert len(manifest["apk_sha256"]) == 64
+          with open("release-verification/aci-update-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          PY
           {
             echo "Developer display name: $ACI_DEVELOPER_DISPLAY_NAME"
             echo "Application ID: $PACKAGE_ID"
             echo "Version: $VERSION_NAME (code $VERSION_CODE)"
+            echo "Release tag: $TAG_NAME"
+            echo "APK filename: $VERSIONED_APK_NAME"
             echo "SDK bounds: minSdk=$MIN_SDK, targetSdk=$TARGET_SDK"
-            echo "Signing certificate SHA-256: $CERT_SHA256"
-            echo "APK size bytes: $(wc -c < "$APK" | tr -d ' ')"
-            echo "APK SHA-256: $(sha256sum "$APK" | awk '{print $1}')"
+            echo "Signing certificate SHA-256: $CERT_SHA256_NORM"
+            echo "APK size bytes: $APK_SIZE_BYTES"
+            echo "APK SHA-256: $APK_SHA256"
             echo "Git commit: $GITHUB_SHA"
             echo "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "Signature verification: PASS"
           } > release-verification/ACI-release-identity.txt
-          echo "certificate_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+          {
+            echo "certificate_sha256=$CERT_SHA256_NORM"
+            echo "tag_name=$TAG_NAME"
+            echo "apk_filename=$VERSIONED_APK_NAME"
+            echo "version_name=$VERSION_NAME"
+            echo "version_code=$VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
           echo "Verified package: $PACKAGE_ID ($VERSION_NAME / $VERSION_CODE)"
-          echo "Verified signing certificate SHA-256: $CERT_SHA256"
+          echo "Verified signing certificate SHA-256: $CERT_SHA256_NORM"
+
+      - name: Publish versioned APK and manifest to private GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.verify.outputs.tag_name }}
+          VERSIONED_APK_NAME: ${{ steps.verify.outputs.apk_filename }}
+          VERSION_NAME: ${{ steps.verify.outputs.version_name }}
+          VERSION_CODE: ${{ steps.verify.outputs.version_code }}
+          EXPECTED_CERT_SHA256: ${{ steps.verify.outputs.certificate_sha256 }}
+        run: |
+          set -euo pipefail
+          APK_ASSET="release-verification/$VERSIONED_APK_NAME"
+          MANIFEST_ASSET="release-verification/aci-update-manifest.json"
+          test -s "$APK_ASSET"
+          test -s "$MANIFEST_ASSET"
+          # Ensure repository stays private; never publish to a public repo unintentionally.
+          IS_PRIVATE="$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq '.isPrivate')"
+          if [ "$IS_PRIVATE" != "true" ]; then
+            echo "::error::Refusing to publish self-update APK because $GITHUB_REPOSITORY is not private."
+            exit 1
+          fi
+          # Verify certificate consistency against the most recent prior published release if one exists.
+          PREV_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 10 --json tagName --jq '.[].tagName' | grep '^aci-v' | grep -vxF "$TAG_NAME" | head -n 1 || true)"
+          if [ -n "$PREV_TAG" ]; then
+            PREV_MANIFEST="$(mktemp)"
+            if gh release download "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --pattern "aci-update-manifest.json" --output "$PREV_MANIFEST" 2>/dev/null; then
+              PREV_CODE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version_code",0))' "$PREV_MANIFEST")"
+              PREV_CERT="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("signing_cert_sha256","")).lower())' "$PREV_MANIFEST")"
+              if [ -n "$PREV_CERT" ] && [ "$PREV_CERT" != "$EXPECTED_CERT_SHA256" ]; then
+                echo "::error::Signing certificate SHA-256 mismatch vs previous release $PREV_TAG. Aborting to protect installed app updates."
+                rm -f "$PREV_MANIFEST"
+                exit 1
+              fi
+              if [ "$VERSION_CODE" -le "$PREV_CODE" ] && [ "${{ github.event_name }}" = "push" ]; then
+                echo "::error::versionCode ($VERSION_CODE) must be greater than previous published release $PREV_TAG ($PREV_CODE). Bump versionCode in app/build.gradle.kts."
+                rm -f "$PREV_MANIFEST"
+                exit 1
+              fi
+            fi
+            rm -f "$PREV_MANIFEST"
+          fi
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$APK_ASSET" "$MANIFEST_ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG_NAME" "$APK_ASSET" "$MANIFEST_ASSET" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "ACI ${VERSION_NAME} (build ${VERSION_CODE})" \
+              --notes-file release-verification/ACI-release-identity.txt
+          fi
 
       - name: Upload verified ACI release APK and identity report
         uses: actions/upload-artifact@v4
@@ -154,6 +262,7 @@ jobs:
           name: ACI-Android-Release-Verified
           path: |
             app/build/outputs/apk/release/app-release.apk
+            release-verification/aci-update-manifest.json
             release-verification/ACI-release-identity.txt
           if-no-files-found: error
           retention-days: 30

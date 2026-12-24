@@ -14,6 +14,7 @@ import com.example.core.network.BackendGateway
 import com.example.core.network.NetworkMonitor
 import com.example.core.security.OwnerSessionStore
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 
 interface AciDependencies {
     val settingsRepository: SettingsRepository
@@ -24,6 +25,8 @@ interface AciDependencies {
     val ownerSessionStore: OwnerSessionStore
     val backendGateway: BackendGateway
     val taskTracker: TaskTracker
+    val updatesDirectory: File?
+        get() = null
     suspend fun stageUris(uris: List<Uri>): Result<List<StagedFile>>
     suspend fun removeStagedFile(id: String)
     suspend fun clearAllStagedFiles()
@@ -75,6 +78,10 @@ class AciAppContainer(
 
     override val taskTracker: TaskTracker by lazy {
         TaskTracker()
+    }
+
+    override val updatesDirectory: File by lazy {
+        File(appContext.filesDir, "updates")
     }
 
     override val stagedFilesFlow: Flow<List<StagedFile>>

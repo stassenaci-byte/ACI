@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,6 +50,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -180,6 +184,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val saveReplyAsCreationTitle by viewModel.saveReplyAsCreationTitle.collectAsStateWithLifecycle()
     val selfImprovementState by viewModel.selfImprovementState.collectAsStateWithLifecycle()
     val workspaceState by viewModel.workspaceState.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val conversationSearchQuery by viewModel.conversationSearchQuery.collectAsStateWithLifecycle()
     val isLoadingConversations by viewModel.isLoadingConversations.collectAsStateWithLifecycle()
@@ -570,6 +575,16 @@ fun AciAppShell(viewModel: AciViewModel) {
                         }
 
                         composable(AciRoutes.ROUTE_SETTINGS) {
+                            val lifecycleOwner = LocalLifecycleOwner.current
+                            DisposableEffect(lifecycleOwner, context) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    if (event == Lifecycle.Event.ON_RESUME) {
+                                        viewModel.refreshInstallPermissionState(context)
+                                    }
+                                }
+                                lifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                            }
                             SettingsScreen(
                                 settings = settings,
                                 connectionState = connectionState,
@@ -592,7 +607,13 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onToggleAutoProbe = viewModel::updateAutoProbeOnLaunch,
                                 onToggleDiagnosticLogs = viewModel::updateDiagnosticLogsEnabled,
                                 onClearCompletedTasks = viewModel::clearCompletedTasks,
-                                onClearStagedFiles = viewModel::clearAllStagedFiles
+                                onClearStagedFiles = viewModel::clearAllStagedFiles,
+                                appUpdateState = appUpdateState,
+                                onCheckForUpdates = viewModel::checkForAppUpdates,
+                                onDownloadUpdate = viewModel::startAppUpdateDownload,
+                                onCancelUpdateDownload = viewModel::cancelAppUpdateDownload,
+                                onRetryUpdate = viewModel::retryAppUpdate,
+                                onInstallVerifiedUpdate = { viewModel.installVerifiedAppUpdate(context) }
                             )
                         }
 
