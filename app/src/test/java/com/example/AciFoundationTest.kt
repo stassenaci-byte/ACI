@@ -60,6 +60,29 @@ class AciFoundationTest {
     }
 
     @Test
+    fun `local file staging copies selected content into app-private archive`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.data.LocalFileRepository(context)
+        repository.clearAll()
+        val source = java.io.File(context.cacheDir, "aci-stage-source.txt")
+        val payload = "ACI private archive round-trip"
+        source.writeText(payload)
+
+        val staged = repository.stageUris(listOf(android.net.Uri.fromFile(source))).getOrThrow().single()
+        val archivedUri = android.net.Uri.parse(staged.uriString)
+        val archivedFile = java.io.File(requireNotNull(archivedUri.path))
+
+        assertTrue(archivedFile.exists())
+        assertEquals(payload, archivedFile.readText())
+        assertTrue(archivedFile.canonicalPath.startsWith(context.filesDir.canonicalPath))
+        assertEquals(payload.toByteArray().size.toLong(), staged.sizeBytes)
+
+        repository.clearAll()
+        archivedFile.delete()
+        source.delete()
+    }
+
+    @Test
     fun `room staged files dao inserts queries deduplicates and deletes`() = runTest {
         val dao = database.stagedFileDao()
         val entity = StagedFileEntity(
