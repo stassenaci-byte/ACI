@@ -881,6 +881,13 @@ private fun KnowledgeIntelligenceCard(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = StatusWarning)
             }
             state.lastRetrieval?.let { result ->
+                result.persistenceWarning?.takeIf { it.isNotBlank() }?.let { warning ->
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusWarning
+                    )
+                }
                 Text(
                     text = result.disclosure,
                     style = MaterialTheme.typography.bodySmall,
