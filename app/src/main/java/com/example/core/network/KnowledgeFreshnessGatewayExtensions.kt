@@ -114,7 +114,9 @@ data class LiveRetrieveResponse(
     @Json(name = "quarantined_count") val quarantinedCount: Int = 0,
     @Json(name = "succeeded_count") val succeededCount: Int = 0,
     @Json(name = "failed_count") val failedCount: Int = 0,
-    val items: List<LiveRetrievedItemDto> = emptyList()
+    val items: List<LiveRetrievedItemDto> = emptyList(),
+    @Json(name = "persistence_available") val persistenceAvailable: Boolean = true,
+    @Json(name = "persistence_warning") val persistenceWarning: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -274,6 +276,8 @@ suspend fun BackendGateway.retrieveLiveKnowledge(
         quarantinedCount = res.quarantinedCount,
         succeededCount = res.succeededCount,
         failedCount = res.failedCount,
+        persistenceAvailable = res.persistenceAvailable,
+        persistenceWarning = res.persistenceWarning,
         items = res.items.map {
             LiveRetrievedKnowledgeItem(
                 sourceId = it.sourceId,
