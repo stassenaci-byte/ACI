@@ -84,9 +84,10 @@ export async function logKnowledgeRetrievalAttempts(
   query: string,
   attempts: LiveRetrievalAttempt[],
   extraSecrets: string[] = []
-): Promise<void> {
-  if (attempts.length === 0) return;
+): Promise<boolean> {
+  if (attempts.length === 0) return true;
   const safeQuery = sanitizeSecretText(query.trim(), extraSecrets).slice(0, 240);
+  let persisted = true;
   for (const a of attempts) {
     try {
       await db
@@ -112,9 +113,11 @@ export async function logKnowledgeRetrievalAttempts(
         .run();
     } catch {
       // Non-fatal if migration 0011 has not yet been applied on an older DB
-      return;
+      persisted = false;
+      break;
     }
   }
+  return persisted;
 }
 
 export async function listRecentRetrievalLogs(
