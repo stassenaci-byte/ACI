@@ -261,12 +261,11 @@ export async function executeTaskById(
           : [],
         feesNotes: typeof metadata.fees_notes === "string" ? metadata.fees_notes : undefined,
       });
-      summary = `Deterministic Namibia/scam assessment completed: risk=${assessment.risk_level}, score=${assessment.risk_score}, flags=${assessment.warnings.length}.`;
+      summary = `Deterministic Namibia/scam assessment completed: risk=${assessment.scam_risk_level}, flags=${assessment.scam_risk_flags.length}.`;
       evidence = JSON.stringify({
         kind: "income_risk_assessment",
-        risk_level: assessment.risk_level,
-        risk_score: assessment.risk_score,
-        warnings: assessment.warnings,
+        risk_level: assessment.scam_risk_level,
+        flags: assessment.scam_risk_flags,
       }).slice(0, 1000);
     } else if (task.task_type === "drive_ingestion") {
       const slotIndex = Number(metadata.slot_index);
