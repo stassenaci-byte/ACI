@@ -216,6 +216,7 @@ class AciViewModel(
     val saveReplyToDriveName: StateFlow<String> = connector.saveReplyToDriveName
     val remoteFilesState: StateFlow<RemoteFilesUiState> = storageController.remoteFilesState
     val storageManagerState: StateFlow<AutonomousStorageUiState> = storageController.storageManagerState
+    val githubKnowledgeState: StateFlow<GitHubKnowledgeUiState> = storageController.githubKnowledgeState
     val saveReplyAsCreationTitle: StateFlow<String?> = storageController.saveReplyAsCreationTitle
     val selfImprovementState: StateFlow<SelfImprovementUiState> = selfImprovementController.state
     val workspaceState: StateFlow<WorkspaceUiState> = workspaceController.state
@@ -1241,6 +1242,10 @@ class AciViewModel(
     fun configureSaveReplyAsCreation(title: String?) = storageController.configureSaveReplyAsCreation(title)
 
     fun refreshRemoteFiles() = storageController.refreshRemoteFiles()
+
+    fun refreshGitHubKnowledge() = storageController.refreshGitHubKnowledge()
+
+    fun saveGitHubKnowledge(path: String, content: String) = storageController.saveGitHubKnowledge(path, content)
 
     fun uploadStagedFileToR2(file: StagedFile) = storageController.uploadStagedFileToR2(file)
 
