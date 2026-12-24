@@ -7,6 +7,8 @@ on:
       - "backend/src/ai/knowledge-freshness.ts"
       - "backend/src/db/knowledge-freshness.ts"
       - "backend/src/routes/updates.ts"
+      - "backend/src/routes/chat.ts"
+      - "backend/src/routes/memory.ts"
       - "backend/src/index.ts"
       - "backend/src/http/router.ts"
       - "backend/src/env.ts"
