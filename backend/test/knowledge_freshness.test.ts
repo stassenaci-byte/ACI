@@ -424,8 +424,9 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
   const body = (await res.json()) as {
     current_utc_time: string;
     knowledge_attribution?: {
-      live_sources_count: number;
-      live_retrieval_triggered: boolean;
+      live_source_count: number;
+      live_retrieval_attempted: boolean;
+      used_live_sources: boolean;
     };
     sources?: Array<{ source_type: string; grounding_mode: string; file_name: string }>;
   };
@@ -433,8 +434,9 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
   assert.match(body.current_utc_time, /^\d{4}-\d{2}-\d{2}T/);
   assert.ok(capturedSystemInstruction.includes("March 2026"));
   assert.ok(capturedModelContext.includes("1.095"), "Live retrieved value must reach model context");
-  assert.equal(body.knowledge_attribution?.live_retrieval_triggered, true);
-  assert.ok((body.knowledge_attribution?.live_sources_count ?? 0) >= 1);
+  assert.equal(body.knowledge_attribution?.live_retrieval_attempted, true);
+  assert.equal(body.knowledge_attribution?.used_live_sources, true);
+  assert.ok((body.knowledge_attribution?.live_source_count ?? 0) >= 1);
   assert.ok(
     (body.sources ?? []).some((s) => s.source_type === "knowledge_record" && s.grounding_mode === "live_verified"),
     "Live citations must respect SQLite CHECK constraint using source_type=knowledge_record & grounding_mode=live_verified"
