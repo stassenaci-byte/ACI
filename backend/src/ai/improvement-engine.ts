@@ -1,4 +1,4 @@
-import {
+import { getGitHubToken,
   getConfiguredGeminiModel,
   getSelfImprovementLimits,
   inspectGitHubConfig,
@@ -166,7 +166,7 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
 function extraSecretsFromEnv(env: Env): string[] {
   return [
     env.GEMINI_API_KEY ?? "",
-    env.GITHUB_TOKEN ?? "",
+    getGitHubToken(env),
     env.TOKEN_ENCRYPTION_KEY ?? "",
     env.GOOGLE_OAUTH_CLIENT_SECRET ?? "",
     env.ACI_BOOTSTRAP_SECRET ?? "",
@@ -185,7 +185,7 @@ function buildCapabilityInventoryFromPaths(
 
     if (cap.key === "github_ci_integration" && matchedFiles.length > 0 && !options.githubConfigured) {
       status = "blocked";
-      notes = "Implemented in code, but GITHUB_TOKEN / GITHUB_REPO Worker secrets are not configured for live calls.";
+      notes = "Implemented in code, but ACI_GH_TOKEN (or legacy GITHUB_TOKEN) / GITHUB_REPO Worker secrets are not configured for live calls.";
     } else if (cap.key === "gemini_chat_runtime" && matchedFiles.length > 0 && !options.geminiConfigured) {
       status = "blocked";
       notes = "Implemented in code, but GEMINI_API_KEY Worker secret is not configured in this environment.";
@@ -413,7 +413,7 @@ function runDeterministicDetectors(
       severity: "medium",
       riskLevel: "medium",
       problem: `GitHub REST integration is missing required configuration: ${gh.missing.join(", ")}.`,
-      solution: "Add a fine-grained repository-scoped GITHUB_TOKEN secret and GITHUB_REPO variable to the test Worker.",
+      solution: "Add a fine-grained repository-scoped ACI_GH_TOKEN secret and GITHUB_REPO variable to the test Worker.",
       benefits: "Unlocks automated isolated aci-improve/ branch creation, PR submission, and CI check inspection.",
       riskAssessment: "Requires owner authorization and least-privilege GitHub token scopes (Contents RW, Pull Requests RW, Checks RO).",
       effort: "XS (10 min owner setup)",
