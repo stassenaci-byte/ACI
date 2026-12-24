@@ -49,6 +49,11 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Record Android package and release version
+        shell: bash
+        run: |
+          grep -nE 'applicationId|versionCode|versionName' app/build.gradle.kts
+
       - name: Require ACI's existing permanent upload-key secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.ACI_UPLOAD_KEYSTORE_BASE64 }}
