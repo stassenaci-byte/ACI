@@ -220,7 +220,7 @@ export async function recordKnowledgeVersion(
   try {
     await db
       .prepare(
-        `INSERT INTO knowledge_versions (
+        `INSERT OR IGNORE INTO knowledge_versions (
            id, owner_id, memory_item_id, revision_number, title, content,
            source_type, source_ref, source_url, confidence, verification_status,
            freshness_status, published_at, retrieved_at, last_verified_at,
@@ -248,7 +248,15 @@ export async function recordKnowledgeVersion(
         now
       )
       .run();
-    return id;
+    const stored = await db
+      .prepare(
+        `SELECT id FROM knowledge_versions
+         WHERE owner_id = ? AND memory_item_id = ? AND revision_number = ?
+         LIMIT 1`
+      )
+      .bind(ownerId, snapshot.memoryItemId, snapshot.revisionNumber)
+      .first<{ id: string }>();
+    return stored?.id ?? null;
   } catch {
     return null;
   }
