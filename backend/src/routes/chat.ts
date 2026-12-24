@@ -1,4 +1,5 @@
-import { getGitHubToken, GeminiProvider } from "../ai/gemini.js";
+import { GeminiProvider } from "../ai/gemini.js";
+import { getGitHubToken } from "../env.js";
 import {
   prepareDriveGroundingContext,
   saveInferenceOutputToDrive,
