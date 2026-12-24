@@ -1,5 +1,5 @@
 # Backend Wrangler configuration (D1-only default, used when Cloudflare Root directory = "backend").
-# D1 (`aci-core-db`) is mandatory structured storage; Google Drive is the primary file archive.
+# D1 is operational metadata; Android private storage is the primary archive and GitHub is an optional compact knowledge backup.
 # Optional future R2 bindings are preserved in `backend/wrangler.storage.toml` and commented below.
 name = "aci"
 main = "src/index.ts"
@@ -10,6 +10,8 @@ workers_dev = true
 ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
 GOOGLE_OAUTH_REDIRECT_URI = "https://aci.stassenaci.workers.dev/v1/drive/oauth/callback"
+GITHUB_REPO = "stassenaci-byte/ACI"
+GITHUB_KNOWLEDGE_BRANCH = "aci-knowledge"
 
 [[d1_databases]]
 binding = "DB"
@@ -34,3 +36,4 @@ migrations_dir = "migrations"
 # - GOOGLE_OAUTH_CLIENT_ID    (Google Cloud OAuth 2.0 Web Client ID)
 # - GOOGLE_OAUTH_CLIENT_SECRET (Google Cloud OAuth 2.0 Web Client Secret)
 # - ACI_BOOTSTRAP_SECRET      (secret passphrase required for first-run owner claim)
+# - GITHUB_TOKEN              (fine-grained token restricted to this repository; Contents read/write)
