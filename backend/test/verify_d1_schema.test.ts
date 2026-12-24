@@ -4,6 +4,8 @@ import {
   EXPECTED_ACI_INDEXES,
   EXPECTED_ACI_TABLES,
   EXPECTED_MIGRATIONS,
+  EXPECTED_EXTENDED_MIGRATIONS,
+  verifyExtendedSchemaRows,
   runRemoteSqliteMasterVerification,
   verifySqliteMasterRows,
 } from "../scripts/verify-d1-schema.mjs";
@@ -151,4 +153,41 @@ test("runRemoteSqliteMasterVerification queries sqlite_master and d1_migrations 
   });
   assert.equal(passedReport.passed, true);
   assert.equal(passedReport.presentMigrations.length, 3);
+});
+
+
+test("extended schema verifier requires knowledge freshness migration 0011 and its tables/indexes", async () => {
+  const db = new SqliteD1Database();
+  const rows = (
+    await db
+      .prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY type, name")
+      .all<{ type: string; name: string; tbl_name: string }>()
+  ).results;
+  const migrationRows = EXPECTED_EXTENDED_MIGRATIONS.map((name, index) => ({
+    id: index + 4,
+    name,
+    applied_at: "2026-12-24T00:00:00Z",
+  }));
+  const report = verifyExtendedSchemaRows(rows, migrationRows);
+  assert.equal(report.passed, true);
+  assert.deepEqual(report.missingTables, []);
+  assert.deepEqual(report.missingIndexes, []);
+  assert.deepEqual(report.missingMigrations, []);
+
+  const columns = (
+    await db.prepare("PRAGMA table_info(memory_items)").all<{ name: string }>()
+  ).results.map((column) => column.name);
+  for (const name of [
+    "source_url",
+    "freshness_status",
+    "published_at",
+    "retrieved_at",
+    "last_verified_at",
+    "expires_at",
+    "superseded_by_id",
+    "revision_number",
+    "last_refresh_error",
+  ]) {
+    assert.ok(columns.includes(name), `memory_items must include ${name}`);
+  }
 });
