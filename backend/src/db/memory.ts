@@ -1,5 +1,6 @@
 import { sanitizeSecretText } from "../ai/improvement-safety.js";
 import { computeFreshnessStatus, type FreshnessStatus } from "../ai/knowledge-freshness.js";
+import { recordKnowledgeVersion } from "./knowledge-freshness.js";
 
 export type MemoryType =
   | "personal_memory"
@@ -249,7 +250,9 @@ export async function getMemoryItemById(
   const row = await db
     .prepare(
       `SELECT id, owner_id, memory_type, title, content, source_type, source_ref,
-              confidence, verification_status, tags_json, archived_at, created_at, updated_at
+              source_url, confidence, verification_status, freshness_status, published_at,
+              retrieved_at, last_verified_at, expires_at, superseded_by_id, revision_number,
+              last_refresh_error, tags_json, archived_at, created_at, updated_at
        FROM memory_items
        WHERE owner_id = ? AND id = ?
        LIMIT 1`
@@ -377,12 +380,45 @@ export async function updateMemoryItem(
         ? null
         : existing.archived_at;
 
+  const changed =
+    nextType !== existing.memory_type ||
+    nextTitle !== existing.title ||
+    nextContent !== existing.content ||
+    nextSourceRef !== existing.source_ref ||
+    nextConfidence !== existing.confidence ||
+    nextStatus !== existing.verification_status ||
+    JSON.stringify(nextTags) !== JSON.stringify(existing.tags);
+
+  if (changed) {
+    const versionId = await recordKnowledgeVersion(db, ownerId, {
+      memoryItemId: id,
+      revisionNumber: existing.revision_number ?? 1,
+      title: existing.title,
+      content: existing.content,
+      sourceType: existing.source_type,
+      sourceRef: existing.source_ref,
+      sourceUrl: existing.source_url ?? null,
+      confidence: existing.confidence,
+      verificationStatus: existing.verification_status,
+      freshnessStatus: existing.freshness_status ?? "unverified",
+      publishedAt: existing.published_at ?? null,
+      retrievedAt: existing.retrieved_at ?? null,
+      lastVerifiedAt: existing.last_verified_at ?? null,
+      expiresAt: existing.expires_at ?? null,
+      changeReason: "owner_edit",
+      now,
+    });
+    if (!versionId) {
+      throw new Error("Could not preserve the previous memory revision; the update was not applied.");
+    }
+  }
+
   await db
     .prepare(
       `UPDATE memory_items
        SET memory_type = ?, title = ?, content = ?, source_ref = ?,
            confidence = ?, verification_status = ?, tags_json = ?,
-           archived_at = ?, updated_at = ?
+           archived_at = ?, revision_number = revision_number + ?, updated_at = ?
        WHERE owner_id = ? AND id = ?`
     )
     .bind(
@@ -394,6 +430,7 @@ export async function updateMemoryItem(
       nextStatus,
       JSON.stringify(nextTags),
       nextArchivedAt,
+      changed ? 1 : 0,
       now,
       ownerId,
       id
