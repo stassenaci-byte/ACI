@@ -137,7 +137,6 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 fun HomeScreen(
     connectionState: BackendConnectionState,
     networkStatus: DeviceNetworkStatus,
