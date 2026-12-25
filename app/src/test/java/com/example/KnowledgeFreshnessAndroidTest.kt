@@ -192,8 +192,8 @@ class KnowledgeFreshnessAndroidTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Revision History: TypeScript latest release").assertIsDisplayed()
-        composeRule.onNodeWithText("TypeScript 5.8.0").assertIsDisplayed()
+        composeRule.onNodeWithText("Revision history · TypeScript latest release").assertIsDisplayed()
+        composeRule.onNodeWithText("TypeScript 5.8.0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Close").performClick()
 
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("memory_history_button_mem-42"))
@@ -281,7 +281,7 @@ class KnowledgeFreshnessAndroidTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("https://github.com/stassenaci-byte/ACI/pull/12").assertIsDisplayed()
+        composeRule.onNodeWithText("https://github.com/stassenaci-byte/ACI/pull/12").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("si_request_changes_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("si_revision_note_input")
