@@ -1169,7 +1169,7 @@ private fun HomeWelcomeSurface(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationTurnCard(
     turn: ConversationTurn,
