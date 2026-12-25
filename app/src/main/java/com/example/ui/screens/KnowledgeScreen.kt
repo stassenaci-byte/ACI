@@ -784,7 +784,7 @@ private fun KnowledgeIntelligenceCard(
                 )
             } else {
                 Text(
-                    text = "UTC \${status.currentUtcTime} · \${status.currentDateUtc}",
+                    text = "UTC ${status.currentUtcTime} · ${status.currentDateUtc}",
                     style = MaterialTheme.typography.labelSmall,
                     color = AciBlueBright
                 )
@@ -794,11 +794,11 @@ private fun KnowledgeIntelligenceCard(
                 ) {
                     val counts = status.counts
                     val chips = listOf(
-                        Triple("Current \${counts.currentVerified}", StatusVerified, StatusVerifiedContainer),
-                        Triple("Older \${counts.validOlder}", AciBlueBright, AciBlueContainer),
-                        Triple("Review \${counts.potentiallyOutdated}", StatusWarning, StatusWarningContainer),
-                        Triple("Unverified \${counts.unverified}", StatusIdle, StatusIdleContainer),
-                        Triple("Conflicts \${counts.contradicted}", StatusError, StatusErrorContainer)
+                        Triple("Current ${counts.currentVerified}", StatusVerified, StatusVerifiedContainer),
+                        Triple("Older ${counts.validOlder}", AciBlueBright, AciBlueContainer),
+                        Triple("Review ${counts.potentiallyOutdated}", StatusWarning, StatusWarningContainer),
+                        Triple("Unverified ${counts.unverified}", StatusIdle, StatusIdleContainer),
+                        Triple("Conflicts ${counts.contradicted}", StatusError, StatusErrorContainer)
                     )
                     chips.forEach { (label, dot, background) ->
                         StatusPill(
@@ -840,7 +840,7 @@ private fun KnowledgeIntelligenceCard(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(item.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
                             Text(
-                                text = "Revision \${item.revisionNumber} · \${item.freshnessStatus.label}" +
+                                text = "Revision ${item.revisionNumber} · ${item.freshnessStatus.label}" +
                                     (item.lastRefreshError?.let { " · $it" } ?: ""),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = StatusWarning
@@ -898,7 +898,7 @@ private fun KnowledgeIntelligenceCard(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(item.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
                         Text(
-                            text = "\${item.sourceName} · \${item.freshnessStatus.label} · confidence \${item.confidence}%",
+                            text = "${item.sourceName} · ${item.freshnessStatus.label} · confidence ${item.confidence}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = AciBlueBright
                         )
@@ -909,7 +909,7 @@ private fun KnowledgeIntelligenceCard(
             }
             state.lastRefreshSummary?.let { summary ->
                 Text(
-                    text = "Last refresh: \${summary.checkedCount} checked · \${summary.updatedCount} updated · \${summary.conflictCount} conflicts · \${summary.failedCount} failed.",
+                    text = "Last refresh: ${summary.checkedCount} checked · ${summary.updatedCount} updated · ${summary.conflictCount} conflicts · ${summary.failedCount} failed.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -945,7 +945,7 @@ private fun KnowledgeVersionHistoryDialog(
                     items(availableVersions, key = { it.id }) { version ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Revision \${version.revisionNumber} · \${version.freshnessStatus.label}",
+                                text = "Revision ${version.revisionNumber} · ${version.freshnessStatus.label}",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = AciBlueBright
                             )
@@ -960,7 +960,7 @@ private fun KnowledgeVersionHistoryDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "Reason: \${version.changeReason} · \${formatUtcTimestamp(version.createdAtMillis)}",
+                                text = "Reason: ${version.changeReason} · ${formatUtcTimestamp(version.createdAtMillis)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
