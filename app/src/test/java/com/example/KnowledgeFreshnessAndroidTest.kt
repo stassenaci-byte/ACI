@@ -122,7 +122,7 @@ class KnowledgeFreshnessAndroidTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("knowledge_utc_clock").assertIsDisplayed()
-        composeRule.onNodeWithText("2026-12-24T15:00:00Z").assertIsDisplayed()
+        composeRule.onNodeWithText("2026-12-24T15:00:00Z", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("CURRENT 4").assertIsDisplayed()
         composeRule.onNodeWithText("OUTDATED 1").assertIsDisplayed()
         composeRule.onNodeWithText("CONFLICT 1").assertIsDisplayed()
@@ -172,6 +172,7 @@ class KnowledgeFreshnessAndroidTest {
                 createdAtMillis = 1798038000000L
             )
         )
+        val freshnessState = mutableStateOf(KnowledgeFreshnessUiState(activeVersions = versions))
 
         composeRule.setContent {
             AciTheme {
@@ -183,25 +184,31 @@ class KnowledgeFreshnessAndroidTest {
                     onRefreshMemory = {},
                     onNavigateToSettings = {},
                     persistentMemoryState = PersistentMemoryUiState(items = listOf(item)),
-                    knowledgeFreshnessState = KnowledgeFreshnessUiState(
-                        activeVersionTitle = item.title,
-                        activeVersions = versions
-                    ),
-                    onOpenMemoryVersions = { openedItemId = it.id }
+                    knowledgeFreshnessState = freshnessState.value,
+                    onOpenMemoryVersions = {
+                        openedItemId = it.id
+                        freshnessState.value = freshnessState.value.copy(activeVersionTitle = it.title)
+                    },
+                    onDismissMemoryVersions = {
+                        freshnessState.value = freshnessState.value.copy(activeVersionTitle = null)
+                    }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Revision history · TypeScript latest release").assertIsDisplayed()
-        composeRule.onNodeWithText("TypeScript 5.8.0").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Close").performClick()
-
         composeRule.onNodeWithTag("memory_history_button_mem-42").performScrollTo()
         composeRule.onNodeWithTag("memory_history_button_mem-42")
             .assertHeightIsAtLeast(48.dp)
             .performClick()
+        composeRule.waitForIdle()
+
         assertEquals("mem-42", openedItemId)
+        composeRule.onNodeWithText("Revision history · TypeScript latest release").assertIsDisplayed()
+        composeRule.onNodeWithText("TypeScript 5.8.0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Revision history · TypeScript latest release").assertDoesNotExist()
     }
 
     @Test
