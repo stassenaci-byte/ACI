@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
@@ -196,7 +197,7 @@ class KnowledgeFreshnessAndroidTest {
         composeRule.onNodeWithText("TypeScript 5.8.0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Close").performClick()
 
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("memory_history_button_mem-42"))
+        composeRule.onNodeWithTag("memory_history_button_mem-42").performScrollTo()
         composeRule.onNodeWithTag("memory_history_button_mem-42")
             .assertHeightIsAtLeast(48.dp)
             .performClick()
@@ -252,18 +253,19 @@ class KnowledgeFreshnessAndroidTest {
             updatedAtMillis = 1798124400000L
         )
 
+        val selectedDetail = mutableStateOf<ImprovementProposalDetail?>(detail)
         composeRule.setContent {
             AciTheme {
                 SelfImprovementScreen(
                     connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
                     state = SelfImprovementUiState(
-                        selectedDetail = detail,
+                        selectedDetail = selectedDetail.value,
                         missions = listOf(mission)
                     ),
                     onRefresh = {},
                     onRunAnalysis = {},
                     onOpenProposal = {},
-                    onDismissProposal = {},
+                    onDismissProposal = { selectedDetail.value = null },
                     onPlanProposal = {},
                     onDecideProposal = { id, decision, note ->
                         recordedDecision = Triple(id, decision, note)
@@ -296,31 +298,9 @@ class KnowledgeFreshnessAndroidTest {
         assertEquals("request_changes", recordedDecision?.second)
         assertEquals("Add edge-case test for empty API response", recordedDecision?.third)
 
-        // Now render without the dialog to verify Mission cancel button
+        // Dismiss the proposal dialog and reuse the same composition for mission controls.
         composeRule.onNodeWithText("Close").performClick()
         composeRule.waitForIdle()
-        composeRule.setContent {
-            AciTheme {
-                SelfImprovementScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
-                    state = SelfImprovementUiState(missions = listOf(mission)),
-                    onRefresh = {},
-                    onRunAnalysis = {},
-                    onOpenProposal = {},
-                    onDismissProposal = {},
-                    onPlanProposal = {},
-                    onDecideProposal = { _, _, _ -> },
-                    onCreateMission = { _, _, _ -> },
-                    onPauseMission = {},
-                    onResumeMission = {},
-                    onStepMission = {},
-                    onCancelMission = { cancelledMissionId = it },
-                    onLearningQueryChange = {},
-                    onSearchLearning = {},
-                    onNavigateToSettings = {}
-                )
-            }
-        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("si_tab_missions").performClick()
         composeRule.waitForIdle()
