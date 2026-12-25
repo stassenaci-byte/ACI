@@ -106,7 +106,7 @@ class KnowledgeFreshnessAndroidTest {
         composeRule.setContent {
             AciTheme {
                 KnowledgeScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev"),
+                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
                     memoryState = MemoryTelemetryState(),
                     stagedFileCount = 0,
                     sessionTurnCount = 2,
@@ -175,7 +175,7 @@ class KnowledgeFreshnessAndroidTest {
         composeRule.setContent {
             AciTheme {
                 KnowledgeScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev"),
+                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
                     memoryState = MemoryTelemetryState(),
                     stagedFileCount = 0,
                     sessionTurnCount = 0,
@@ -213,10 +213,14 @@ class KnowledgeFreshnessAndroidTest {
             title = "Remove hardcoded cutoff date",
             category = "reliability",
             status = "awaiting_approval",
+            severity = "low",
             riskLevel = "low",
             problemDescription = "Static cutoff text found.",
             proposedSolution = "Inject dynamic UTC clock.",
+            expectedBenefits = "Avoid stale date behavior.",
             riskAssessment = "Low risk additive fix.",
+            effortEstimate = "small",
+            acceptanceCriteria = "UTC clock is dynamic.",
             verificationMethod = "Unit tests",
             priorityScore = 90,
             impactScore = 88
@@ -241,15 +245,17 @@ class KnowledgeFreshnessAndroidTest {
             title = "Continuous freshness check",
             objective = "Monitor live retrieval health",
             status = "active",
-            maxSteps = 5,
-            stepsCompleted = 1,
+            priority = 1,
+            concurrencyLimit = 1,
+            maxRetries = 2,
+            activeTaskCount = 1,
             updatedAtMillis = 1798124400000L
         )
 
         composeRule.setContent {
             AciTheme {
                 SelfImprovementScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev"),
+                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
                     state = SelfImprovementUiState(
                         selectedDetail = detail,
                         missions = listOf(mission)
@@ -296,7 +302,7 @@ class KnowledgeFreshnessAndroidTest {
         composeRule.setContent {
             AciTheme {
                 SelfImprovementScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev"),
+                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
                     state = SelfImprovementUiState(missions = listOf(mission)),
                     onRefresh = {},
                     onRunAnalysis = {},
