@@ -786,7 +786,8 @@ private fun KnowledgeIntelligenceCard(
                 Text(
                     text = "UTC ${status.currentUtcTime} · ${status.currentDateUtc}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = AciBlueBright
+                    color = AciBlueBright,
+                    modifier = Modifier.testTag("knowledge_utc_clock")
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -796,9 +797,9 @@ private fun KnowledgeIntelligenceCard(
                     val chips = listOf(
                         Triple("Current ${counts.currentVerified}", StatusVerified, StatusVerifiedContainer),
                         Triple("Older ${counts.validOlder}", AciBlueBright, AciBlueContainer),
-                        Triple("Review ${counts.potentiallyOutdated}", StatusWarning, StatusWarningContainer),
+                        Triple("Outdated ${counts.potentiallyOutdated}", StatusWarning, StatusWarningContainer),
                         Triple("Unverified ${counts.unverified}", StatusIdle, StatusIdleContainer),
-                        Triple("Conflicts ${counts.contradicted}", StatusError, StatusErrorContainer)
+                        Triple("Conflict ${counts.contradicted}", StatusError, StatusErrorContainer)
                     )
                     chips.forEach { (label, dot, background) ->
                         StatusPill(
