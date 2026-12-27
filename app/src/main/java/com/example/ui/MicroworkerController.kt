@@ -1,6 +1,7 @@
 package com.example.ui
 
 import com.example.core.model.AciSettings
+import com.example.core.model.MicroworkerRestAuthStatus
 import com.example.core.model.MicroworkerUiState
 import com.example.core.network.BackendApiException
 import com.example.core.network.BackendGateway
@@ -40,14 +41,30 @@ class MicroworkerController(
         val s = effectiveSettings()
         if (s.workerBaseUrl.isBlank()) {
             val msg = "Configure your Worker URL in Settings before $actionLabel."
-            _state.update { it.copy(isLoading = false, connected = false, statusError = msg) }
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    connected = false,
+                    restAuthStatus = MicroworkerRestAuthStatus.Unlinked,
+                    restRecoveryHint = "Open Settings, enter your Cloudflare Worker HTTPS URL, and test the connection.",
+                    statusError = msg
+                )
+            }
             onNotice(msg)
             return null
         }
         if (sessionStore.hydrateCacheIfNeeded() == null) {
             onRequireSignedOutState()
             val msg = "Owner sign-in required before $actionLabel."
-            _state.update { it.copy(isLoading = false, connected = false, statusError = msg) }
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    connected = false,
+                    restAuthStatus = MicroworkerRestAuthStatus.AuthRejected,
+                    restRecoveryHint = "Sign in with your ACI owner account in Settings.",
+                    statusError = msg
+                )
+            }
             onNotice(msg)
             return null
         }
@@ -89,13 +106,20 @@ class MicroworkerController(
                         subsRes.exceptionOrNull(),
                         usageRes.exceptionOrNull()
                     )
-                    if (errors.any { (it as? BackendApiException)?.httpCode == 401 }) {
+                    // Only treat ACI owner-session 401 as sign-out; upstream Microworker 401 must keep owner signed in.
+                    if (errors.any { isOwnerSessionUnauthorized(it) }) {
                         onRequireSignedOutState()
                     }
                     val notConfigured = errors.any {
                         val apiEx = it as? BackendApiException
                         apiEx?.code == "MICROWORKER_NOT_CONFIGURED"
                     }
+                    val meError = meRes.exceptionOrNull()
+                    val (restAuthStatus, restRecoveryHint) = classifyRestAuthStatus(
+                        notConfigured = notConfigured,
+                        meConnected = meRes.getOrNull()?.connected == true,
+                        meError = meError
+                    )
 
                     val syncTimestamps = listOfNotNull(
                         meRes.getOrNull()?.syncedAt,
@@ -118,7 +142,7 @@ class MicroworkerController(
                         val subs = subsRes.getOrNull()
                         val usage = usageRes.getOrNull()
 
-                        val meErr = meRes.exceptionOrNull()?.let { formatError(it, "Account status unavailable.") }
+                        val meErr = meError?.let { formatError(it, "Account status unavailable.") }
                         val walletErr = walletRes.exceptionOrNull()?.let { formatError(it, "Wallet unavailable.") }
                         val tasksErr = tasksRes.exceptionOrNull()?.let { formatError(it, "Tasks unavailable.") }
                         val subsErr = subsRes.exceptionOrNull()?.let { formatError(it, "Submissions unavailable.") }
@@ -128,6 +152,8 @@ class MicroworkerController(
                             isLoading = false,
                             connected = me?.connected == true,
                             isConfigured = !notConfigured,
+                            restAuthStatus = restAuthStatus,
+                            restRecoveryHint = restRecoveryHint,
                             readOnlyEnforced = me?.capabilities?.readOnlyEnforced ?: true,
                             financialOperationsDisabled = me?.capabilities?.financialOperationsDisabled ?: true,
                             workerMarketplaceApiSupported = me?.capabilities?.workerMarketplaceApiSupported ?: false,
@@ -240,12 +266,53 @@ class MicroworkerController(
                 }
                 onNotice("Task analyzed locally. Review risks and complete manually in browser.")
             }.onFailure { err ->
-                val apiEx = err as? BackendApiException
-                if (apiEx?.httpCode == 401) onRequireSignedOutState()
+                if (isOwnerSessionUnauthorized(err)) onRequireSignedOutState()
                 val msg = formatError(err, "Could not analyze task.")
                 _state.update { it.copy(isAnalyzingTask = false, assistError = msg) }
                 onNotice(msg)
             }
+        }
+    }
+
+    private fun isOwnerSessionUnauthorized(err: Throwable): Boolean {
+        val apiEx = err as? BackendApiException ?: return false
+        return apiEx.httpCode == 401 &&
+            apiEx.code != "MICROWORKER_UNAUTHORIZED" &&
+            apiEx.code != "MCP_UNAUTHORIZED"
+    }
+
+    private fun classifyRestAuthStatus(
+        notConfigured: Boolean,
+        meConnected: Boolean,
+        meError: Throwable?
+    ): Pair<MicroworkerRestAuthStatus, String?> {
+        if (notConfigured) {
+            return MicroworkerRestAuthStatus.KeyNotSet to
+                "Add MICROWORKER_API_KEY in Cloudflare Workers → Settings → Variables and Secrets, then tap Refresh."
+        }
+        if (meConnected && meError == null) {
+            return MicroworkerRestAuthStatus.AuthVerified to null
+        }
+        if (meError == null) {
+            return MicroworkerRestAuthStatus.NotTested to "Tap Refresh to verify live Microworker REST authentication."
+        }
+        val apiEx = meError as? BackendApiException
+        return when {
+            apiEx?.code == "MICROWORKER_UNAUTHORIZED" || apiEx?.code == "MICROWORKER_FORBIDDEN" ->
+                MicroworkerRestAuthStatus.AuthRejected to
+                    "Check that MICROWORKER_API_KEY on the Worker is valid, active, and has Read scope at microworker.app/developers/."
+            apiEx?.httpCode == 401 ->
+                MicroworkerRestAuthStatus.AuthRejected to
+                    "Your ACI owner session expired. Sign in again in Settings."
+            apiEx?.httpCode in listOf(502, 503, 504) ||
+                apiEx?.code == "MICROWORKER_TIMEOUT" ||
+                apiEx?.code == "MICROWORKER_UPSTREAM_ERROR" ||
+                meError is java.io.IOException ->
+                MicroworkerRestAuthStatus.UpstreamUnavailable to
+                    "Microworker upstream or network is unreachable right now. Wait a moment and tap Refresh."
+            else ->
+                MicroworkerRestAuthStatus.Error to
+                    "Inspect the error above and confirm the deployed Worker includes /v1/microworker/* routes."
         }
     }
 

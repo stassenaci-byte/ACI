@@ -578,6 +578,7 @@ class OwnerAuthTest {
 
             val deps = createFakeDeps(store, gateway, settingsDataStore)
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
+            deps.settingsRepository.updateAutoProbeOnLaunch(false)
 
             val viewModel = AciViewModel(deps)
             vmStore.put("vm", viewModel)
@@ -709,7 +710,9 @@ class OwnerAuthTest {
                 clock = { clockMillis.get() }
             )
             val expiredGateway = BackendGateway(sessionStore = expiredStore)
-            val expiredVm = AciViewModel(createFakeDeps(expiredStore, expiredGateway, settingsDataStore))
+            val expiredDeps = createFakeDeps(expiredStore, expiredGateway, settingsDataStore)
+            expiredDeps.settingsRepository.updateAutoProbeOnLaunch(false)
+            val expiredVm = AciViewModel(expiredDeps)
             vmStore.put("expired", expiredVm)
             withTimeout(5_000) {
                 expiredVm.connectionState.first { it is BackendConnectionState.SavedUnverified }
@@ -1416,6 +1419,7 @@ class OwnerAuthTest {
             )
             val deps = createFakeDeps(store, gateway, settingsDataStore)
             deps.settingsRepository.updateWorkerBaseUrl("https://aci.stassenaci.workers.dev")
+            deps.settingsRepository.updateAutoProbeOnLaunch(false)
             val vm = AciViewModel(deps)
             vmStore.put("vm", vm)
 

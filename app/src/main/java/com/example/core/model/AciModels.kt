@@ -400,7 +400,7 @@ data class StorageAuditSummary(
 data class AciSettings(
     val workerBaseUrl: String = "",
     val timeoutSeconds: Int = 15,
-    val autoProbeOnLaunch: Boolean = false,
+    val autoProbeOnLaunch: Boolean = true,
     val diagnosticLogsEnabled: Boolean = true,
     val lastActiveConversationId: String = ""
 )

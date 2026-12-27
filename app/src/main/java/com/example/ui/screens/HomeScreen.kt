@@ -185,6 +185,8 @@ fun HomeScreen(
     onNavigateToIntegrations: () -> Unit = {},
     onNavigateToIncome: () -> Unit = {},
     onNavigateToImages: () -> Unit = {},
+    onNavigateToMicroworker: () -> Unit = {},
+    onNavigateToOpportunities: () -> Unit = {},
     selectedProvider: String = "auto",
     onSelectProvider: (String) -> Unit = {},
     openaiAllowedModels: List<String> = emptyList(),
@@ -415,6 +417,66 @@ fun HomeScreen(
                     }
                 }
 
+                item(key = "home_quick_access_bar") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_quick_access_row")
+                    ) {
+                        item(key = "chip_integrations") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onNavigateToIntegrations,
+                                label = { Text("Integrations", maxLines = 1) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_chip_integrations")
+                            )
+                        }
+                        item(key = "chip_microworker") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onNavigateToMicroworker,
+                                label = { Text("Microworker", maxLines = 1) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_chip_microworker")
+                            )
+                        }
+                        item(key = "chip_opportunities") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onNavigateToOpportunities,
+                                label = { Text("Opportunities", maxLines = 1) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_chip_opportunities")
+                            )
+                        }
+                        item(key = "chip_images") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onNavigateToImages,
+                                label = { Text("Images", maxLines = 1) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_chip_images")
+                            )
+                        }
+                        item(key = "chip_tasks") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onNavigateToTasks,
+                                label = { Text("Tasks", maxLines = 1) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_chip_tasks")
+                            )
+                        }
+                    }
+                }
+
                 if (turns.isEmpty()) {
                     item(key = "home_welcome_card") {
                         HomeWelcomeSurface(
@@ -426,7 +488,9 @@ fun HomeScreen(
                             onOpenStorage = onNavigateToStorage,
                             onOpenTasks = onNavigateToTasks,
                             onOpenIntegrations = onNavigateToIntegrations,
-                            onOpenIncome = onNavigateToIncome
+                            onOpenIncome = onNavigateToIncome,
+                            onOpenMicroworker = onNavigateToMicroworker,
+                            onOpenOpportunities = onNavigateToOpportunities
                         )
                     }
                 } else {
@@ -1016,7 +1080,9 @@ private fun HomeWelcomeSurface(
     onOpenStorage: () -> Unit,
     onOpenTasks: () -> Unit = {},
     onOpenIntegrations: () -> Unit = {},
-    onOpenIncome: () -> Unit = {}
+    onOpenIncome: () -> Unit = {},
+    onOpenMicroworker: () -> Unit = {},
+    onOpenOpportunities: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AciCard(elevated = true) {
@@ -1218,6 +1284,60 @@ private fun HomeWelcomeSurface(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "Income",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AciBlueBright
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = CharcoalSurface,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, CharcoalHairlineSubtle),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onOpenMicroworker)
+                    .testTag("home_open_microworker")
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "EMPLOYER & ASSIST",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Microworker",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AciBlueBright
+                    )
+                }
+            }
+            Surface(
+                color = CharcoalSurface,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, CharcoalHairlineSubtle),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onOpenOpportunities)
+                    .testTag("home_open_opportunities")
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "WORKER-SIDE FEED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Opportunities",
                         style = MaterialTheme.typography.labelLarge,
                         color = AciBlueBright
                     )

@@ -109,7 +109,8 @@ fun MicroworkerMcpSection(
                         !state.isConfigured -> "NO KEY"
                         state.healthStatus == "connected" -> "CONNECTED"
                         state.healthStatus == "error" -> "ERROR"
-                        else -> "READY"
+                        state.discoveredTools.isEmpty() -> "NOT DISCOVERED"
+                        else -> "CONFIGURED"
                     },
                     dotColor = when {
                         !isBackendConfigured || !state.isConfigured -> StatusWarning
@@ -128,7 +129,8 @@ fun MicroworkerMcpSection(
                         state.healthStatus == "connected" -> StatusVerified
                         state.healthStatus == "error" -> StatusError
                         else -> AciBlueBright
-                    }
+                    },
+                    modifier = Modifier.testTag("mcp_status_pill")
                 )
             }
 
@@ -137,12 +139,53 @@ fun MicroworkerMcpSection(
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (state.negotiatedProtocolVersion != null) {
-                Text(
-                    text = "Protocol: ${state.negotiatedProtocolVersion} • Discovered tools: ${state.discoveredTools.size}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = StatusVerified
-                )
+            Text(
+                text = buildString {
+                    append("Secret: ")
+                    append(if (state.isConfigured) "MICROWORKER_API_KEY configured" else "MICROWORKER_API_KEY missing")
+                    append(" • Handshake: ")
+                    append(state.healthStatus.uppercase())
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.isConfigured) MaterialTheme.colorScheme.onSurfaceVariant else StatusWarning,
+                modifier = Modifier.testTag("mcp_config_handshake_text")
+            )
+            Text(
+                text = buildString {
+                    append("Server: ")
+                    append(state.serverName ?: "Not negotiated yet")
+                    if (!state.serverVersion.isNullOrBlank()) {
+                        append(" v${state.serverVersion}")
+                    }
+                    if (!state.negotiatedProtocolVersion.isNullOrBlank()) {
+                        append(" • Protocol: ${state.negotiatedProtocolVersion}")
+                    }
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.serverName != null) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("mcp_server_info_text")
+            )
+            Text(
+                text = "Last discovery: ${formatMcpEpoch(state.lastSyncedAt)} • Discovered tools: ${state.discoveredTools.size}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.discoveredTools.isNotEmpty()) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("mcp_last_discovery_text")
+            )
+            if (state.discoveredTools.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("mcp_discovered_tools_list")
+                ) {
+                    state.discoveredTools.forEach { tool ->
+                        StatusPill(
+                            label = tool.name,
+                            dotColor = StatusVerified,
+                            containerColor = StatusVerifiedContainer,
+                            contentColor = StatusVerified
+                        )
+                    }
+                }
             }
             if (state.statusNotice != null) {
                 Text(
@@ -152,12 +195,20 @@ fun MicroworkerMcpSection(
                 )
             }
             if (state.lastError != null) {
-                Text(
-                    text = state.lastError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusError,
-                    modifier = Modifier.testTag("mcp_error_text")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = state.lastError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusError,
+                        modifier = Modifier.testTag("mcp_error_text")
+                    )
+                    Text(
+                        text = "Recovery: ${mcpRecoveryHint(state.lastError, state.isConfigured)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusWarning,
+                        modifier = Modifier.testTag("mcp_recovery_hint_text")
+                    )
+                }
             }
 
             FlowRow(
@@ -473,5 +524,28 @@ fun MicroworkerMcpSection(
                 }
             }
         }
+    }
+}
+
+private fun formatMcpEpoch(epochMs: Long?): String {
+    if (epochMs == null || epochMs <= 0L) return "Not discovered yet"
+    return java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }.format(java.util.Date(epochMs)) + " UTC"
+}
+
+private fun mcpRecoveryHint(errorText: String, isConfigured: Boolean): String {
+    val lower = errorText.lowercase(java.util.Locale.US)
+    return when {
+        !isConfigured || lower.contains("not configured") || lower.contains("missing") ->
+            "Add MICROWORKER_API_KEY in Cloudflare Worker Secrets, then tap Status and Discover Tools."
+        lower.contains("401") || lower.contains("unauthorized") || lower.contains("rejected") ->
+            "Verify MICROWORKER_API_KEY at microworker.app/developers/ has Read scope, update the Worker secret, and retry Discover Tools."
+        lower.contains("timeout") || lower.contains("timed out") ->
+            "The MCP server timed out. Check Worker/upstream reachability and tap Discover Tools again."
+        lower.contains("owner session") ->
+            "Sign in again with your ACI owner account in Settings."
+        else ->
+            "Confirm the deployed Worker supports /v1/mcp/microworker/* routes, verify MICROWORKER_API_KEY, and re-run Discover Tools."
     }
 }

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -111,6 +114,7 @@ fun OpportunityDashboardScreen(
     onMarkAllAlertsRead: () -> Unit,
     onCheckImagesForTask: (String, String) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToMicroworker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -285,6 +289,61 @@ fun OpportunityDashboardScreen(
             if (isConfigured) {
                 when (activeTab) {
                     OppSectionTab.Feed -> {
+                        item(key = "opp_monitor_summary_banner") {
+                            val enabledLiveSources = state.platforms.count { it.workerListingApiSupported && it.enabled }
+                            val failedSources = state.platforms.filter { !it.lastError.isNullOrBlank() }
+                            val ms = state.monitorSettings
+                            AciCard(modifier = Modifier.testTag("opp_monitoring_summary_card")) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    StatusPill(
+                                        label = "$enabledLiveSources LIVE SOURCE(S) ENABLED",
+                                        dotColor = if (enabledLiveSources > 0) StatusVerified else StatusWarning,
+                                        containerColor = if (enabledLiveSources > 0) StatusVerifiedContainer else StatusWarningContainer,
+                                        contentColor = if (enabledLiveSources > 0) StatusVerified else StatusWarning
+                                    )
+                                    if (failedSources.isNotEmpty() || !ms.lastError.isNullOrBlank()) {
+                                        StatusPill(
+                                            label = "${failedSources.size.coerceAtLeast(if (ms.lastError != null) 1 else 0)} SOURCE ISSUE(S)",
+                                            dotColor = StatusError,
+                                            containerColor = StatusErrorContainer,
+                                            contentColor = StatusError
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Last scan: ${formatEpoch(ms.lastRunAt)} • Next: ${formatEpoch(ms.nextRunAt)} • Fetched: ${ms.lastDiscoveredCount} • Worker-side discovery only (no auto-claim or submit).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (!ms.lastError.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Last scan error: ${ms.lastError}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StatusError
+                                    )
+                                }
+                                failedSources.take(2).forEach { src ->
+                                    Text(
+                                        text = "${src.displayName}: ${src.lastError}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusWarning
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                TextButton(
+                                    onClick = onNavigateToMicroworker,
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("opp_open_microworker")
+                                ) {
+                                    Text("Open Employer-Side Microworker MCP", color = AciBlueBright)
+                                }
+                            }
+                        }
+
                         item(key = "opp_search_filters") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
@@ -520,6 +579,8 @@ private fun MetricText(label: String, value: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OpportunityRowCard(item: DiscoveredOpportunity, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val safeSourceUrl = item.sourceUrl?.trim()?.takeIf { it.startsWith("https://") }
     AciCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -551,17 +612,22 @@ private fun OpportunityRowCard(item: DiscoveredOpportunity, onClick: () -> Unit)
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            val payLabel = item.rewardUsd?.let { String.format(Locale.US, "$%.2f", it) } ?: "Pay unlisted"
+            val payLabel = when {
+                !item.rewardRawText.isNullOrBlank() -> item.rewardRawText
+                item.rewardUsd != null -> String.format(Locale.US, "$%.2f USD", item.rewardUsd)
+                else -> "Pay unlisted"
+            }
             val estLabel = if (item.estMinutesMin != null && item.estMinutesMax != null) {
                 "Est. ${item.estMinutesMin}-${item.estMinutesMax}m"
             } else {
                 "Est. unknown"
             }
             Text("$payLabel • $estLabel", style = MaterialTheme.typography.bodySmall, color = AciBlueBright)
-            if (item.namibiaEligibility == "eligible" || item.namibiaEligibility == "likely_international") {
-                StatusPill("INTL/NA", StatusVerified, StatusVerifiedContainer, StatusVerified)
-            } else if (item.namibiaEligibility == "ineligible") {
-                StatusPill("RESTRICTED", StatusError, StatusErrorContainer, StatusError)
+            when (item.namibiaEligibility) {
+                "eligible" -> StatusPill("NAMIBIA ELIGIBLE", StatusVerified, StatusVerifiedContainer, StatusVerified)
+                "likely_international" -> StatusPill("LIKELY INTL", StatusVerified, StatusVerifiedContainer, StatusVerified)
+                "ineligible" -> StatusPill("RESTRICTED", StatusError, StatusErrorContainer, StatusError)
+                else -> StatusPill("ELIGIBILITY UNVERIFIED", StatusWarning, StatusWarningContainer, StatusWarning)
             }
             if (item.riskFlags.isNotEmpty()) {
                 StatusPill("REVIEW", StatusWarning, StatusWarningContainer, StatusWarning)
@@ -570,13 +636,35 @@ private fun OpportunityRowCard(item: DiscoveredOpportunity, onClick: () -> Unit)
                 StatusPill(item.workflowState.uppercase(Locale.US), AciBlueBright, AciBlueContainer, AciBlueBright)
             }
         }
+        if (safeSourceUrl != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            TextButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeSourceUrl)))
+                    }
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("opp_source_link_${item.id}")
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(4.dp))
+                Text("Open Source Listing", color = AciBlueBright)
+            }
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlatformRegistryCard(plat: OpportunityPlatformItem, onToggle: (Boolean) -> Unit) {
-    AciCard {
+    val modeLabel = when {
+        plat.workerListingApiSupported -> "LIVE PUBLIC API"
+        plat.accessMode.contains("employer", ignoreCase = true) -> "EMPLOYER API ONLY"
+        else -> "MANUAL IMPORT ONLY"
+    }
+    AciCard(modifier = Modifier.testTag("opp_platform_${plat.platformKey}")) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -584,20 +672,43 @@ private fun PlatformRegistryCard(plat: OpportunityPlatformItem, onToggle: (Boole
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(plat.displayName, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = plat.accessMode.replace('_', ' ').uppercase(Locale.US),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (plat.workerListingApiSupported) StatusVerified else StatusWarning
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusPill(
+                        label = modeLabel,
+                        dotColor = if (plat.workerListingApiSupported) StatusVerified else StatusWarning,
+                        containerColor = if (plat.workerListingApiSupported) StatusVerifiedContainer else StatusWarningContainer,
+                        contentColor = if (plat.workerListingApiSupported) StatusVerified else StatusWarning
+                    )
+                    StatusPill(
+                        label = if (plat.enabled) "ENABLED" else "DISABLED",
+                        dotColor = if (plat.enabled) AciBlueBright else StatusError,
+                        containerColor = if (plat.enabled) AciBlueContainer else StatusErrorContainer,
+                        contentColor = if (plat.enabled) AciBlueBright else StatusError
+                    )
+                }
             }
-            Switch(checked = plat.enabled, onCheckedChange = onToggle)
+            Switch(
+                checked = plat.enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("opp_platform_toggle_${plat.platformKey}")
+            )
         }
         Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Last checked: ${formatEpoch(plat.lastCheckedAt)} • Last success: ${formatEpoch(plat.lastSuccessAt)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(4.dp))
         Text(plat.namibiaAccessNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Min withdrawal: ${plat.minWithdrawalNote}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Automation: ${plat.automationRestrictions}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        plat.lastError?.let {
-            Text("Last error: $it", style = MaterialTheme.typography.bodySmall, color = StatusWarning)
+        plat.lastError?.takeIf { it.isNotBlank() }?.let {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Last error: $it", style = MaterialTheme.typography.bodySmall, color = StatusError)
         }
     }
 }

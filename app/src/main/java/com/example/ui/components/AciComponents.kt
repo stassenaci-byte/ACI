@@ -530,11 +530,18 @@ fun EndpointSummaryRow(
             )
         }
         is BackendConnectionState.Error -> {
+            val badge = when {
+                connectionState.httpCode == 401 || connectionState.httpCode == 403 -> "AUTH REQUIRED"
+                connectionState.httpCode != null && connectionState.httpCode >= 500 -> "SERVER ERR ${connectionState.httpCode}"
+                connectionState.httpCode != null -> "HTTP ${connectionState.httpCode}"
+                connectionState.summary.contains("timed out", ignoreCase = true) -> "TIMEOUT"
+                else -> "NETWORK ERR"
+            }
             HonestStateCard(
                 icon = Icons.Outlined.CloudOff,
                 title = connectionState.summary,
                 body = "${connectionState.endpointUrl}\n${connectionState.detail}",
-                badgeLabel = connectionState.httpCode?.let { "HTTP $it" } ?: "NETWORK ERR",
+                badgeLabel = badge,
                 actionLabel = "Inspect in Settings",
                 onActionClick = onConfigureClick,
                 actionTestTag = "inspect_error_settings_button",

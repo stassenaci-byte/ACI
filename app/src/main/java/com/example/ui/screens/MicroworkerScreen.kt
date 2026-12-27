@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.model.BackendConnectionState
+import com.example.core.model.MicroworkerRestAuthStatus
 import com.example.core.model.MicroworkerTaskAnalysisItem
 import com.example.core.model.MicroworkerUiState
 import com.example.ui.components.AciCard
@@ -94,6 +95,7 @@ fun MicroworkerScreen(
     onProofDraftChange: (String) -> Unit,
     onToggleOwnerReviewed: (Boolean) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToOpportunities: () -> Unit = {},
     onCheckImagesForTask: (title: String, instructions: String) -> Unit = { _, _ -> },
     onSendTaskToPipeline: (title: String, instructions: String, rewardUsd: Double?, proofType: String) -> Unit = { _, _, _, _ -> },
     mcpState: com.example.core.model.MicroworkerMcpUiState = com.example.core.model.MicroworkerMcpUiState(),
@@ -145,7 +147,11 @@ fun MicroworkerScreen(
             }
 
             item(key = "mw_capabilities") {
-                CapabilityDistinctionCard(state = state, onOpenBrowser = openBrowser)
+                CapabilityDistinctionCard(
+                    state = state,
+                    onOpenBrowser = openBrowser,
+                    onOpenOpportunities = onNavigateToOpportunities
+                )
             }
 
             item(key = "mw_tabs") {
@@ -323,9 +329,11 @@ private fun MicroworkerHeaderCard(
     val (statusLabel, dotColor, bgColor) = when {
         !isBackendConfigured -> Triple("UNLINKED", StatusIdle, StatusIdleContainer)
         !state.isConfigured -> Triple("KEY NOT SET", StatusWarning, StatusWarningContainer)
-        state.connected -> Triple("CONNECTED", StatusVerified, StatusVerifiedContainer)
+        state.connected -> Triple("AUTH VERIFIED", StatusVerified, StatusVerifiedContainer)
+        state.restAuthStatus == MicroworkerRestAuthStatus.AuthRejected -> Triple("AUTH REJECTED", StatusError, StatusErrorContainer)
+        state.restAuthStatus == MicroworkerRestAuthStatus.UpstreamUnavailable -> Triple("UPSTREAM UNAVAILABLE", StatusWarning, StatusWarningContainer)
         state.statusError != null -> Triple("ERROR", StatusError, StatusErrorContainer)
-        else -> Triple("NOT SYNCED", StatusIdle, StatusIdleContainer)
+        else -> Triple("NOT YET TESTED", StatusIdle, StatusIdleContainer)
     }
 
     AciCard(elevated = true) {
@@ -383,7 +391,8 @@ private fun MicroworkerHeaderCard(
 @Composable
 private fun CapabilityDistinctionCard(
     state: MicroworkerUiState,
-    onOpenBrowser: () -> Unit
+    onOpenBrowser: () -> Unit,
+    onOpenOpportunities: () -> Unit = {}
 ) {
     val autoItems = state.automatedCapabilities.ifEmpty {
         listOf(
@@ -419,15 +428,28 @@ private fun CapabilityDistinctionCard(
             Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onOpenBrowser,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("microworker_open_browser")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.size(6.dp))
-            Text("Open microworker.app")
+            OutlinedButton(
+                onClick = onOpenBrowser,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("microworker_open_browser")
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("Open microworker.app")
+            }
+            OutlinedButton(
+                onClick = onOpenOpportunities,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("microworker_open_opportunities")
+            ) {
+                Text("Worker-Side Opportunities")
+            }
         }
     }
 }
@@ -440,15 +462,26 @@ private fun OverviewSection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.statusError != null && state.account == null) {
+            val recoveryBody = buildString {
+                append(state.statusError)
+                if (!state.restRecoveryHint.isNullOrBlank()) {
+                    append("\n\nRecovery: ")
+                    append(state.restRecoveryHint)
+                }
+            }
             HonestStateCard(
                 icon = Icons.Outlined.Shield,
-                title = "Connection Error",
-                body = state.statusError,
-                badgeLabel = "ERROR",
+                title = when (state.restAuthStatus) {
+                    MicroworkerRestAuthStatus.AuthRejected -> "Microworker Auth Rejected"
+                    MicroworkerRestAuthStatus.UpstreamUnavailable -> "Upstream Unavailable"
+                    else -> "Connection Error"
+                },
+                body = recoveryBody,
+                badgeLabel = state.restAuthStatus.label,
                 actionLabel = "Retry",
                 onActionClick = onRefresh,
                 actionTestTag = "microworker_retry_overview",
-                isError = true
+                isError = state.restAuthStatus != MicroworkerRestAuthStatus.UpstreamUnavailable
             )
         }
 

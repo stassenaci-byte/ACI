@@ -37,10 +37,14 @@ class MicroworkerMcpController(
     val state: StateFlow<MicroworkerMcpUiState> = _state.asStateFlow()
 
     private suspend fun handleError(err: Throwable, fallback: String): String {
-        if (err is BackendApiException && err.httpCode == 401) {
+        if (err is BackendApiException && err.httpCode == 401 && err.code != "MCP_UNAUTHORIZED") {
             sessionStore.clearSession()
             onRequireSignedOutState()
             return "Owner session expired. Sign in again in Settings."
+        }
+        if (err is BackendApiException && err.code == "MCP_UNAUTHORIZED") {
+            return err.message?.takeIf { it.isNotBlank() }
+                ?: "Microworker rejected MICROWORKER_API_KEY (401). Your ACI owner session is still active."
         }
         return err.message?.takeIf { it.isNotBlank() } ?: fallback
     }
@@ -90,6 +94,7 @@ class MicroworkerMcpController(
                             healthStatus = snap.healthStatus,
                             negotiatedProtocolVersion = snap.negotiatedProtocolVersion,
                             serverName = snap.serverName,
+                            serverVersion = snap.serverVersion,
                             lastSyncedAt = snap.lastSyncedAt,
                             lastError = snap.lastError,
                             documentedTools = snap.documentedTools,

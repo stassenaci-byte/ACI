@@ -252,7 +252,11 @@ class BackendGateway(
     internal suspend fun handleProtectedFailure(response: Response<*>): BackendApiException {
         val parsed = parseBackendApiException(response)
         if (response.code() == 401) {
-            if (parsed.code == "DRIVE_AUTH_EXPIRED" || parsed.code == "GITHUB_UNAUTHORIZED") {
+            if (parsed.code == "DRIVE_AUTH_EXPIRED" ||
+                parsed.code == "GITHUB_UNAUTHORIZED" ||
+                parsed.code == "MICROWORKER_UNAUTHORIZED" ||
+                parsed.code == "MCP_UNAUTHORIZED"
+            ) {
                 return parsed
             }
             val sentToken = extractSentBearerToken(response)
@@ -310,19 +314,33 @@ class BackendGateway(
                     )
                 } else {
                     val err = parseBackendApiException(response)
+                    val code = response.code()
+                    val summary = when (code) {
+                        401, 403 -> "Authentication required"
+                        in 500..599 -> "Server failure (HTTP $code)"
+                        else -> "Worker returned HTTP $code"
+                    }
                     BackendConnectionState.Error(
                         endpointUrl = normalizedUrl.trimEnd('/'),
-                        httpCode = response.code(),
-                        summary = "Worker returned HTTP ${response.code()}",
+                        httpCode = code,
+                        summary = summary,
                         detail = err.message ?: response.message().ifBlank { "Endpoint did not accept /v1/health probe." },
-                        retryable = response.code() >= 500 || response.code() == 429
+                        retryable = code >= 500 || code == 429
                     )
                 }
+            } catch (timeout: java.net.SocketTimeoutException) {
+                BackendConnectionState.Error(
+                    endpointUrl = normalizedUrl.trimEnd('/'),
+                    httpCode = null,
+                    summary = "Connection timed out",
+                    detail = timeout.localizedMessage ?: "Worker did not respond within ${timeoutSeconds}s.",
+                    retryable = true
+                )
             } catch (io: IOException) {
                 BackendConnectionState.Error(
                     endpointUrl = normalizedUrl.trimEnd('/'),
                     httpCode = null,
-                    summary = "Connection failed",
+                    summary = "Network failure",
                     detail = io.localizedMessage ?: io.javaClass.simpleName,
                     retryable = true
                 )

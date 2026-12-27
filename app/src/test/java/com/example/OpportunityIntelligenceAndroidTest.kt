@@ -209,6 +209,8 @@ class OpportunityIntelligenceAndroidTest {
 
         // Switch to Alerts tab
         composeRule.onNodeWithTag("opp_tab_alerts").performClick()
+        composeRule.onNodeWithTag("opp_dashboard_list")
+            .performScrollToNode(androidx.compose.ui.test.hasText("New $2.50 listing"))
         composeRule.onNodeWithText("New $2.50 listing").assertIsDisplayed()
     }
 }

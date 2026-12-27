@@ -127,10 +127,22 @@ data class MicroworkerWorkerAssistResult(
     val autoSubmitSupported: Boolean = false
 )
 
+enum class MicroworkerRestAuthStatus(val label: String) {
+    Unlinked("UNLINKED"),
+    KeyNotSet("KEY NOT SET"),
+    NotTested("NOT YET TESTED"),
+    AuthVerified("AUTH VERIFIED"),
+    AuthRejected("AUTH REJECTED"),
+    UpstreamUnavailable("UPSTREAM UNAVAILABLE"),
+    Error("ERROR")
+}
+
 data class MicroworkerUiState(
     val isLoading: Boolean = false,
     val connected: Boolean = false,
     val isConfigured: Boolean = true,
+    val restAuthStatus: MicroworkerRestAuthStatus = MicroworkerRestAuthStatus.NotTested,
+    val restRecoveryHint: String? = null,
     val readOnlyEnforced: Boolean = true,
     val financialOperationsDisabled: Boolean = true,
     val workerMarketplaceApiSupported: Boolean = false,

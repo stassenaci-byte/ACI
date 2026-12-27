@@ -254,6 +254,23 @@ fun AciAppShell(viewModel: AciViewModel) {
         }
     }
 
+    fun openIntegrations() {
+        navController.navigate(AciRoutes.ROUTE_INTEGRATIONS) { launchSingleTop = true }
+        viewModel.refreshIntegrations()
+        viewModel.refreshAiUsage()
+    }
+
+    fun openMicroworker() {
+        navController.navigate(AciRoutes.ROUTE_MICROWORKER) { launchSingleTop = true }
+        viewModel.refreshMicroworker()
+        viewModel.refreshMicroworkerMcpStatus()
+    }
+
+    fun openOpportunities() {
+        navController.navigate(AciRoutes.ROUTE_OPPORTUNITIES) { launchSingleTop = true }
+        viewModel.refreshOpportunities()
+    }
+
     val topTitle = when (currentRoute) {
         AciRoutes.ROUTE_HOME -> "ACI"
         AciRoutes.ROUTE_FILES -> stringResource(R.string.nav_files)
@@ -445,11 +462,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     navController.navigate(AciRoutes.ROUTE_TASKS) { launchSingleTop = true }
                                     viewModel.refreshWorkspaceTasks()
                                 },
-                                onNavigateToIntegrations = {
-                                    navController.navigate(AciRoutes.ROUTE_INTEGRATIONS) { launchSingleTop = true }
-                                    viewModel.refreshIntegrations()
-                                    viewModel.refreshAiUsage()
-                                },
+                                onNavigateToIntegrations = { openIntegrations() },
                                 onNavigateToIncome = {
                                     navController.navigate(AciRoutes.ROUTE_INCOME) { launchSingleTop = true }
                                     viewModel.refreshIncomeOpportunities()
@@ -458,6 +471,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
                                     viewModel.refreshAiUsage()
                                 },
+                                onNavigateToMicroworker = { openMicroworker() },
+                                onNavigateToOpportunities = { openOpportunities() },
                                 selectedProvider = selectedChatProvider,
                                 onSelectProvider = viewModel::selectChatProvider,
                                 openaiAllowedModels = aiUsage.openaiAllowedModels,
@@ -692,10 +707,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onToggleApproval = viewModel::toggleIntegrationApproval,
                                 onTestRoute = viewModel::runAiRoutePreview,
                                 onNavigateToSettings = { openSettings() },
-                                onNavigateToMicroworker = {
-                                    navController.navigate(AciRoutes.ROUTE_MICROWORKER) { launchSingleTop = true }
-                                    viewModel.refreshMicroworker()
-                                },
+                                onNavigateToMicroworker = { openMicroworker() },
+                                onNavigateToOpportunities = { openOpportunities() },
                                 aiUsage = aiUsage,
                                 isLoadingAiUsage = isLoadingAiUsage,
                                 isSavingAiSettings = isSavingAiSettings,
@@ -716,14 +729,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onApproveStatus = viewModel::approveAndMarkIncomeOpportunity,
                                 onDeleteOpportunity = viewModel::deleteIncomeOpportunity,
                                 onNavigateToSettings = { openSettings() },
-                                onNavigateToMicroworker = {
-                                    navController.navigate(AciRoutes.ROUTE_MICROWORKER) { launchSingleTop = true }
-                                    viewModel.refreshMicroworker()
-                                },
-                                onNavigateToEarningsDashboard = {
-                                    navController.navigate(AciRoutes.ROUTE_OPPORTUNITIES) { launchSingleTop = true }
-                                    viewModel.refreshOpportunities()
-                                }
+                                onNavigateToMicroworker = { openMicroworker() },
+                                onNavigateToEarningsDashboard = { openOpportunities() }
                             )
                         }
 
@@ -740,6 +747,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onProofDraftChange = viewModel::updateMicroworkerProofDraft,
                                 onToggleOwnerReviewed = viewModel::toggleMicroworkerOwnerReviewed,
                                 onNavigateToSettings = { openSettings() },
+                                onNavigateToOpportunities = { openOpportunities() },
                                 onCheckImagesForTask = { title, instructions ->
                                     viewModel.assessMicroworkerImageRequirement(title, instructions)
                                     navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
@@ -800,7 +808,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     viewModel.assessMicroworkerImageRequirement(title, instructions)
                                     navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
                                 },
-                                onNavigateToSettings = { openSettings() }
+                                onNavigateToSettings = { openSettings() },
+                                onNavigateToMicroworker = { openMicroworker() }
                             )
                         }
 

@@ -30,7 +30,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         AciSettings(
             workerBaseUrl = prefs[Keys.WORKER_BASE_URL].orEmpty(),
             timeoutSeconds = prefs[Keys.TIMEOUT_SECONDS] ?: 15,
-            autoProbeOnLaunch = prefs[Keys.AUTO_PROBE_ON_LAUNCH] ?: false,
+            autoProbeOnLaunch = prefs[Keys.AUTO_PROBE_ON_LAUNCH] ?: true,
             diagnosticLogsEnabled = prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] ?: true,
             lastActiveConversationId = prefs[Keys.LAST_ACTIVE_CONVERSATION_ID].orEmpty()
         )

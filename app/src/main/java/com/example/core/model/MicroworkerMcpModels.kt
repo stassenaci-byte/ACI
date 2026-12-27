@@ -89,6 +89,7 @@ data class MicroworkerMcpUiState(
     val developersUrl: String = "https://microworker.app/developers/",
     val negotiatedProtocolVersion: String? = null,
     val serverName: String? = null,
+    val serverVersion: String? = null,
     val lastSyncedAt: Long? = null,
     val lastError: String? = null,
     val accountSummaryJson: String? = null,

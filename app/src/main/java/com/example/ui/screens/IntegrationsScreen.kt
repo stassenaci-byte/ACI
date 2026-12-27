@@ -72,6 +72,7 @@ fun IntegrationsScreen(
     onTestRoute: (prompt: String, requiresMultimodal: Boolean) -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToMicroworker: () -> Unit = {},
+    onNavigateToOpportunities: () -> Unit = {},
     aiUsage: AiUsageSummary = AiUsageSummary(),
     isLoadingAiUsage: Boolean = false,
     isSavingAiSettings: Boolean = false,
@@ -121,6 +122,45 @@ fun IntegrationsScreen(
                                 .testTag("integrations_refresh_button")
                         ) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "Refresh integrations", tint = AciBlueBright)
+                        }
+                    }
+                }
+            }
+
+            item(key = "connected_hubs_card") {
+                AciCard(modifier = Modifier.testTag("integrations_connected_hubs_card")) {
+                    Text(
+                        text = "Connected Hubs",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Jump directly to Microworker (REST + Official Employer MCP) or worker-side Opportunities monitoring — available even while catalog sync is idle or offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onNavigateToMicroworker,
+                            colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("integrations_hub_microworker")
+                        ) {
+                            Text("Microworker (REST + MCP)")
+                        }
+                        OutlinedButton(
+                            onClick = onNavigateToOpportunities,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("integrations_hub_opportunities")
+                        ) {
+                            Text("Opportunities (Worker-Side)")
                         }
                     }
                 }
