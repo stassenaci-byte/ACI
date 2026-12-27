@@ -11,15 +11,44 @@ on:
         description: "Expected D1 database UUID in backend/wrangler.toml"
         required: true
         default: "7a4cdb16-fc7b-42cf-b7a9-f904aaf4a34c"
+      confirm_production_migration:
+        description: "Explicitly authorize applying pending additive migrations to production D1 (never drops/resets data)."
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aci-d1-migrate-production
+  cancel-in-progress: false
 
 jobs:
   apply-and-verify-d1:
-    name: Apply 0001_initial_schema.sql & Verify sqlite_master
+    name: Inspect, Apply Pending Migrations (0001–0014) & Verify Production D1
+    environment:
+      name: production
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
     steps:
+      - name: Guard — Require explicit confirmation
+        id: guard
+        working-directory: .
+        env:
+          CONFIRM_MIG: ${{ inputs.confirm_production_migration }}
+        run: |
+          if [ "${CONFIRM_MIG:-NO}" != "YES" ]; then
+            echo "::error::Stopped safely: confirm_production_migration must be set to YES."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - name: Check required GitHub Actions secrets
@@ -27,21 +56,32 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          set +x
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
             echo "::error::Missing required GitHub repository secrets: CLOUDFLARE_API_TOKEN and/or CLOUDFLARE_ACCOUNT_ID."
-            echo "Add both under GitHub -> Settings -> Secrets and variables -> Actions, then re-run this workflow."
             exit 1
           fi
           echo "Required Cloudflare secrets are configured (values not printed)."
 
-      - name: Verify wrangler.toml references exact D1 database ID
+      - name: Verify wrangler.toml target and additive migration files (0001–0014)
         env:
           DB_NAME: ${{ inputs.database_name }}
           EXPECTED_DB_ID: ${{ inputs.expected_database_id }}
         run: |
           grep -Fq "database_name = \"$DB_NAME\"" wrangler.toml
           grep -Fq "database_id = \"$EXPECTED_DB_ID\"" wrangler.toml
-          test -f migrations/0001_initial_schema.sql
+          for f in \
+            migrations/0001_initial_schema.sql \
+            migrations/0012_openai_usage_and_image_cache.sql \
+            migrations/0013_opportunity_intelligence.sql \
+            migrations/0014_microworker_mcp.sql; do
+            test -f "$f"
+          done
+          if grep -niE '^\s*(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM)\b' migrations/0012_*.sql migrations/0013_*.sql migrations/0014_*.sql; then
+            echo "::error::Destructive SQL detected in 0012–0014 migrations. Aborting."
+            exit 1
+          fi
+          echo "Verified target config and non-destructive SQL for migrations 0012–0014."
 
       - uses: actions/setup-node@v4
         with:
@@ -57,7 +97,18 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx wrangler whoami
 
-      - name: Apply existing remote D1 migration (0001_initial_schema.sql)
+      - name: Inspect existing remote D1 schema before applying migrations (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DB_NAME: ${{ inputs.database_name }}
+        run: |
+          echo "Pre-migration schema snapshot:"
+          node scripts/verify-d1-schema.mjs --remote --db "$DB_NAME" --config wrangler.toml --include-extended --include-mcp || true
+          npx wrangler d1 migrations list "$DB_NAME" --remote --config wrangler.toml
+
+      - name: Apply pending sequential remote D1 migrations
+        id: apply
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -65,9 +116,22 @@ jobs:
           DB_NAME: ${{ inputs.database_name }}
         run: npx wrangler d1 migrations apply "$DB_NAME" --remote --config wrangler.toml
 
-      - name: Verify remote D1 tables and indexes via sqlite_master
+      - name: Verify complete remote D1 schema (0001–0014 incl. MCP tables)
+        id: verify
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DB_NAME: ${{ inputs.database_name }}
-        run: node scripts/verify-d1-schema.mjs --remote --db "$DB_NAME" --config wrangler.toml
+        run: node scripts/verify-d1-schema.mjs --remote --db "$DB_NAME" --config wrangler.toml --include-extended --include-mcp
+
+      - name: Publish migration summary
+        if: always()
+        working-directory: .
+        run: |
+          {
+            echo "## ACI Production D1 Migration Summary"
+            echo "- **Database:** \`${{ inputs.database_name }}\` (\`${{ inputs.expected_database_id }}\`)"
+            echo "- **Guard:** \`${{ steps.guard.outcome }}\`"
+            echo "- **Apply Pending Migrations:** \`${{ steps.apply.outcome }}\`"
+            echo "- **Post-Migration Schema Check (0001–0014):** \`${{ steps.verify.outcome }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

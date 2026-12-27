@@ -212,6 +212,71 @@ export const EXPECTED_EXTENDED_INDEXES = [
   ...EXPECTED_ACI_0011_INDEXES,
 ];
 
+export const EXPECTED_ACI_0012_TABLES = [
+  "ai_spending_settings",
+  "ai_usage_log",
+  "image_search_cache",
+];
+
+export const EXPECTED_ACI_0012_INDEXES = [
+  "idx_ai_usage_log_owner_time",
+  "idx_ai_usage_log_owner_provider_time",
+  "idx_image_search_cache_expires",
+];
+
+export const EXPECTED_ACI_0013_TABLES = [
+  "platform_adapters_config",
+  "opportunity_monitor_settings",
+  "opportunity_monitor_runs",
+  "discovered_opportunities",
+  "opportunity_history_events",
+  "opportunity_evidence",
+  "opportunity_notifications",
+  "vision_analysis_cache",
+];
+
+export const EXPECTED_ACI_0013_INDEXES = [
+  "idx_opp_monitor_runs_owner_time",
+  "idx_discovered_opp_owner_fingerprint",
+  "idx_discovered_opp_owner_rank",
+  "idx_discovered_opp_owner_state",
+  "idx_discovered_opp_owner_platform",
+  "idx_opp_history_opp_time",
+  "idx_opp_evidence_opp",
+  "idx_opp_notifications_owner_dedupe",
+  "idx_opp_notifications_owner_unread",
+  "idx_vision_analysis_cache_expiry",
+];
+
+export const EXPECTED_ACI_0014_TABLES = [
+  "mcp_server_connections",
+  "mcp_action_confirmations",
+  "mcp_activity_log",
+];
+
+export const EXPECTED_ACI_0014_INDEXES = [
+  "idx_mcp_confirmations_owner_status",
+  "idx_mcp_activity_owner_created",
+];
+
+export const EXPECTED_MCP_MIGRATIONS = [
+  "0012_openai_usage_and_image_cache.sql",
+  "0013_opportunity_intelligence.sql",
+  "0014_microworker_mcp.sql",
+];
+
+export const EXPECTED_MCP_TABLES = [
+  ...EXPECTED_ACI_0012_TABLES,
+  ...EXPECTED_ACI_0013_TABLES,
+  ...EXPECTED_ACI_0014_TABLES,
+];
+
+export const EXPECTED_MCP_INDEXES = [
+  ...EXPECTED_ACI_0012_INDEXES,
+  ...EXPECTED_ACI_0013_INDEXES,
+  ...EXPECTED_ACI_0014_INDEXES,
+];
+
 /**
  * Verifies optional migration 0004 (autonomous self-improvement engine) tables and indexes.
  *
@@ -282,6 +347,49 @@ export function verifyExtendedSchemaRows(rows, migrationRows = []) {
     missingIndexes,
     presentMigrations,
     missingMigrations,
+  };
+}
+
+/**
+ * Verifies post-0011 migrations 0012–0014 (OpenAI/image cache, opportunity intelligence,
+ * and official Microworker MCP tables/indexes).
+ *
+ * @param {SqliteMasterRow[]} rows
+ * @param {MigrationHistoryRow[]} migrationRows
+ */
+export function verifyMcpSchemaRows(rows, migrationRows = []) {
+  const tables = new Set();
+  const indexes = new Set();
+  const migrations = new Set();
+  for (const row of rows) {
+    if (!row || typeof row.name !== "string") continue;
+    if (row.type === "table") tables.add(row.name);
+    else if (row.type === "index") indexes.add(row.name);
+  }
+  for (const row of migrationRows) {
+    if (!row || typeof row.name !== "string") continue;
+    const trimmed = row.name.trim();
+    if (trimmed.length > 0) migrations.add(trimmed);
+  }
+  const presentTables = EXPECTED_MCP_TABLES.filter((t) => tables.has(t));
+  const missingTables = EXPECTED_MCP_TABLES.filter((t) => !tables.has(t));
+  const presentIndexes = EXPECTED_MCP_INDEXES.filter((idx) => indexes.has(idx));
+  const missingIndexes = EXPECTED_MCP_INDEXES.filter((idx) => !indexes.has(idx));
+  const presentMigrations = EXPECTED_MCP_MIGRATIONS.filter((m) => migrations.has(m));
+  const missingMigrations = EXPECTED_MCP_MIGRATIONS.filter((m) => !migrations.has(m));
+  return {
+    passed:
+      missingTables.length === 0 &&
+      missingIndexes.length === 0 &&
+      missingMigrations.length === 0,
+    presentTables,
+    missingTables,
+    presentIndexes,
+    missingIndexes,
+    presentMigrations,
+    missingMigrations,
+    mcpTablesPresent: EXPECTED_ACI_0014_TABLES.filter((t) => tables.has(t)),
+    mcpTablesMissing: EXPECTED_ACI_0014_TABLES.filter((t) => !tables.has(t)),
   };
 }
 
@@ -416,6 +524,7 @@ export function runRemoteSqliteMasterVerification(options = {}) {
   }
   const remote = options.remote ?? true;
   const includeExtended = Boolean(options.includeExtended);
+  const includeMcp = Boolean(options.includeMcp);
   const execWrangler = options.execWrangler ?? defaultExecWrangler;
   const targetFlag = remote ? "--remote" : "--local";
 
@@ -469,14 +578,19 @@ export function runRemoteSqliteMasterVerification(options = {}) {
   }
 
   const core = verifySqliteMasterRows(schemaRows, migrationRows);
-  if (!includeExtended) {
+  if (!includeExtended && !includeMcp) {
     return core;
   }
-  const extended = verifyExtendedSchemaRows(schemaRows, migrationRows);
+  const extended = includeExtended ? verifyExtendedSchemaRows(schemaRows, migrationRows) : null;
+  const mcp = includeMcp ? verifyMcpSchemaRows(schemaRows, migrationRows) : null;
   return {
     ...core,
-    passed: core.passed && extended.passed,
-    extended,
+    passed:
+      core.passed &&
+      (extended ? extended.passed : true) &&
+      (mcp ? mcp.passed : true),
+    ...(extended ? { extended } : {}),
+    ...(mcp ? { mcp } : {}),
   };
 }
 
@@ -491,6 +605,7 @@ function parseArgs(argv) {
     remote: true,
     json: false,
     includeExtended: false,
+    includeMcp: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -502,6 +617,7 @@ function parseArgs(argv) {
     else if (token === "--remote") opts.remote = true;
     else if (token === "--json") opts.json = true;
     else if (token === "--include-extended") opts.includeExtended = true;
+    else if (token === "--include-mcp") opts.includeMcp = true;
   }
   if (!explicitDb && /(?:^|[\\/])wrangler\.test\.toml$/i.test(opts.config)) {
     opts.databaseName = "aci-test-db";
@@ -547,6 +663,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         }
         if (ext.missingMigrations.length > 0) {
           console.error(`Missing extended migrations: ${ext.missingMigrations.join(", ")}`);
+        }
+      }
+      if ("mcp" in report && report.mcp) {
+        const mcp = report.mcp;
+        console.log(
+          `Latest/MCP summary (0012–0014): tables=${mcp.presentTables.length}/${EXPECTED_MCP_TABLES.length}, indexes=${mcp.presentIndexes.length}/${EXPECTED_MCP_INDEXES.length}, migrations=${mcp.presentMigrations.length}/${EXPECTED_MCP_MIGRATIONS.length}`
+        );
+        if (mcp.missingTables.length > 0) {
+          console.error(`Missing 0012–0014 tables: ${mcp.missingTables.join(", ")}`);
+        }
+        if (mcp.missingIndexes.length > 0) {
+          console.error(`Missing 0012–0014 indexes: ${mcp.missingIndexes.join(", ")}`);
+        }
+        if (mcp.missingMigrations.length > 0) {
+          console.error(`Missing 0012–0014 migrations: ${mcp.missingMigrations.join(", ")}`);
         }
       }
     }

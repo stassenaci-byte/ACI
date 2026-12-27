@@ -12,6 +12,8 @@ const PROTECTED_ROUTES = [
   ["GET", "/v1/jobs"],
   ["POST", "/v1/chat/turns"],
   ["POST", "/v1/files/presign"],
+  ["GET", "/v1/updates/latest"],
+  ["GET", "/v1/mcp/microworker/status"],
 ];
 
 function sleep(ms) {
