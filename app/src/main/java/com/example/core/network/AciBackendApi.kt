@@ -1270,6 +1270,53 @@ interface AciBackendApi {
         @Path("id") id: String,
         @Body request: AddEvidenceRequestDto
     ): Response<ResponseBody>
+
+    // Official Microworker MCP (employer-side only; Streamable HTTP proxied by backend)
+    @GET("v1/mcp/microworker/status")
+    suspend fun getMicroworkerMcpStatus(): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/discover")
+    suspend fun discoverMicroworkerMcp(): Response<ResponseBody>
+
+    @GET("v1/mcp/microworker/account")
+    suspend fun getMicroworkerMcpAccount(): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/assist-draft")
+    suspend fun assistMicroworkerMcpDraft(@Body body: RequestBody): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/tasks/preview")
+    suspend fun previewMicroworkerMcpTask(@Body body: RequestBody): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/tasks/draft")
+    suspend fun createMicroworkerMcpDraft(@Body body: RequestBody): Response<ResponseBody>
+
+    @GET("v1/mcp/microworker/tasks")
+    suspend fun listMicroworkerMcpTasks(
+        @Query("page") page: Int? = null,
+        @Query("status") status: String? = null
+    ): Response<ResponseBody>
+
+    @GET("v1/mcp/microworker/proofs")
+    suspend fun listMicroworkerMcpProofs(
+        @Query("task_id") taskId: String? = null,
+        @Query("cursor") cursor: String? = null
+    ): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/proofs/analyze")
+    suspend fun analyzeMicroworkerMcpProof(@Body body: RequestBody): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/actions/prepare")
+    suspend fun prepareMicroworkerMcpAction(@Body body: RequestBody): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/actions/execute")
+    suspend fun executeMicroworkerMcpAction(
+        @Body request: McpExecuteConfirmationRequestDto
+    ): Response<ResponseBody>
+
+    @POST("v1/mcp/microworker/actions/{confirmationId}/cancel")
+    suspend fun cancelMicroworkerMcpAction(
+        @Path("confirmationId") confirmationId: String
+    ): Response<ResponseBody>
 }
 
 

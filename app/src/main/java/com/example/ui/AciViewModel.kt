@@ -288,6 +288,19 @@ class AciViewModel(
         appContextProvider = { null }
     )
 
+    private val microworkerMcpController = MicroworkerMcpController(
+        gateway = gateway,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     private val _selectedChatProvider = MutableStateFlow("auto")
     val selectedChatProvider: StateFlow<String> = _selectedChatProvider.asStateFlow()
 
@@ -311,6 +324,7 @@ class AciViewModel(
     val persistentMemoryState: StateFlow<PersistentMemoryUiState> = memoryConversationController.memoryUiState
     val knowledgeFreshnessState = knowledgeFreshnessController.state
     val microworkerState = microworkerController.state
+    val microworkerMcpState = microworkerMcpController.state
     val imageStudioState = imageStudioController.state
     val opportunityState = opportunityController.state
     val aiUsage = imageStudioController.aiUsage
@@ -1657,6 +1671,28 @@ class AciViewModel(
     fun addOpportunityEvidence(id: String, kind: String, label: String, ref: String?) =
         opportunityController.addEvidence(id, kind, label, ref)
     fun markAllOpportunityAlertsRead() = opportunityController.markAllAlertsRead()
+
+    fun refreshMicroworkerMcpStatus() = microworkerMcpController.refreshStatus()
+    fun discoverMicroworkerMcpTools() = microworkerMcpController.discoverTools()
+    fun loadMicroworkerMcpAccount() = microworkerMcpController.loadAccount()
+    fun loadMicroworkerMcpTasks() = microworkerMcpController.loadTasks()
+    fun loadMicroworkerMcpProofs() = microworkerMcpController.loadProofs()
+    fun updateMcpGoalInput(v: String) = microworkerMcpController.updateGoalInput(v)
+    fun updateMcpWorkersInput(v: String) = microworkerMcpController.updateWorkersInput(v)
+    fun updateMcpUnitRewardCentsInput(v: String) = microworkerMcpController.updateUnitRewardCentsInput(v)
+    fun buildMcpAssistedDraft() = microworkerMcpController.buildAssistedDraft()
+    fun previewMcpDraft() = microworkerMcpController.previewCurrentDraft()
+    fun saveMcpFreeDraft() = microworkerMcpController.saveFreeDraft()
+    fun updateMcpProofTaskTitle(v: String) = microworkerMcpController.updateProofTaskTitle(v)
+    fun updateMcpProofRequirements(v: String) = microworkerMcpController.updateProofRequirements(v)
+    fun updateMcpProofWorkerText(v: String) = microworkerMcpController.updateProofWorkerText(v)
+    fun updateMcpProofWorkerLinks(v: String) = microworkerMcpController.updateProofWorkerLinks(v)
+    fun analyzeMcpProofInput() = microworkerMcpController.analyzeProofInput()
+    fun prepareMcpAction(toolName: String, args: org.json.JSONObject, approvedTotalMinor: Int?) =
+        microworkerMcpController.prepareProtectedAction(toolName, args, approvedTotalMinor)
+    fun confirmMcpPendingAction(secondConfirmed: Boolean) =
+        microworkerMcpController.confirmAndExecutePendingAction(secondConfirmed)
+    fun dismissMcpPendingConfirmation() = microworkerMcpController.dismissPendingConfirmation()
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

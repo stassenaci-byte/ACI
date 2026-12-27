@@ -146,6 +146,24 @@ import {
   handleMicroworkerWallet,
 } from "./routes/microworker.js";
 import {
+  handleMcpActivity,
+  handleMcpAnalyzeProof,
+  handleMcpAssistDraft,
+  handleMcpCancelConfirmation,
+  handleMcpCreateDraftTask,
+  handleMcpDiscover,
+  handleMcpExecuteAction,
+  handleMcpGetAccount,
+  handleMcpGetTask,
+  handleMcpListProofs,
+  handleMcpListTasks,
+  handleMcpPrepareAction,
+  handleMcpPreviewTask,
+  handleMcpStatus,
+  handleMcpSuggestPrice,
+  handleMcpViewProofPicture,
+} from "./routes/microworker-mcp.js";
+import {
   handleAnalyzeImage,
   handleAssessImageRequirement,
   handleSearchImages,
@@ -297,6 +315,25 @@ export function createWorkerRouter(): Router {
   router.get("/v1/microworker/submissions", withDatabase(handleMicroworkerSubmissions));
   router.get("/v1/microworker/usage", withDatabase(handleMicroworkerUsage));
   router.post("/v1/microworker/analyze-task", withDatabase(handleMicroworkerAnalyzeTask));
+
+  // Official Microworker MCP integration (employer-side only; Streamable HTTP)
+  // Static paths precede parameterized /:taskId and /:confirmationId
+  router.get("/v1/mcp/microworker/status", withDatabase(handleMcpStatus));
+  router.post("/v1/mcp/microworker/discover", withDatabase(handleMcpDiscover));
+  router.get("/v1/mcp/microworker/account", withDatabase(handleMcpGetAccount));
+  router.post("/v1/mcp/microworker/suggest-price", withDatabase(handleMcpSuggestPrice));
+  router.post("/v1/mcp/microworker/assist-draft", withDatabase(handleMcpAssistDraft));
+  router.post("/v1/mcp/microworker/tasks/preview", withDatabase(handleMcpPreviewTask));
+  router.post("/v1/mcp/microworker/tasks/draft", withDatabase(handleMcpCreateDraftTask));
+  router.get("/v1/mcp/microworker/tasks", withDatabase(handleMcpListTasks));
+  router.get("/v1/mcp/microworker/tasks/:taskId", withDatabase(handleMcpGetTask));
+  router.get("/v1/mcp/microworker/proofs", withDatabase(handleMcpListProofs));
+  router.post("/v1/mcp/microworker/proofs/picture", withDatabase(handleMcpViewProofPicture));
+  router.post("/v1/mcp/microworker/proofs/analyze", withDatabase(handleMcpAnalyzeProof));
+  router.post("/v1/mcp/microworker/actions/prepare", withDatabase(handleMcpPrepareAction));
+  router.post("/v1/mcp/microworker/actions/execute", withDatabase(handleMcpExecuteAction));
+  router.post("/v1/mcp/microworker/actions/:confirmationId/cancel", withDatabase(handleMcpCancelConfirmation));
+  router.get("/v1/mcp/microworker/activity", withDatabase(handleMcpActivity));
 
   // Multi-platform opportunity discovery, monitoring, ranking, earnings dashboard & alerts
   // Static paths MUST precede parameterized /v1/opportunities/:id

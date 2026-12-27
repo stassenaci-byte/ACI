@@ -76,7 +76,8 @@ enum class MicroworkerTab(val label: String, val tag: String) {
     Tasks("Tasks", "tasks"),
     Subs("Subs", "subs"),
     Usage("Usage", "usage"),
-    Assist("Worker Assist", "assist")
+    Assist("Worker Assist", "assist"),
+    McpEmployer("MCP Employer", "mcp")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -95,6 +96,26 @@ fun MicroworkerScreen(
     onNavigateToSettings: () -> Unit,
     onCheckImagesForTask: (title: String, instructions: String) -> Unit = { _, _ -> },
     onSendTaskToPipeline: (title: String, instructions: String, rewardUsd: Double?, proofType: String) -> Unit = { _, _, _, _ -> },
+    mcpState: com.example.core.model.MicroworkerMcpUiState = com.example.core.model.MicroworkerMcpUiState(),
+    onMcpRefreshStatus: () -> Unit = {},
+    onMcpDiscoverTools: () -> Unit = {},
+    onMcpLoadAccount: () -> Unit = {},
+    onMcpLoadTasks: () -> Unit = {},
+    onMcpLoadProofs: () -> Unit = {},
+    onMcpGoalChange: (String) -> Unit = {},
+    onMcpWorkersChange: (String) -> Unit = {},
+    onMcpUnitRewardCentsChange: (String) -> Unit = {},
+    onMcpBuildDraft: () -> Unit = {},
+    onMcpPreviewDraft: () -> Unit = {},
+    onMcpSaveFreeDraft: () -> Unit = {},
+    onMcpPrepareAction: (toolName: String, args: org.json.JSONObject, approvedTotalMinor: Int?) -> Unit = { _, _, _ -> },
+    onMcpProofTaskTitleChange: (String) -> Unit = {},
+    onMcpProofRequirementsChange: (String) -> Unit = {},
+    onMcpProofWorkerTextChange: (String) -> Unit = {},
+    onMcpProofWorkerLinksChange: (String) -> Unit = {},
+    onMcpAnalyzeProof: () -> Unit = {},
+    onMcpConfirmPendingAction: (Boolean) -> Unit = {},
+    onMcpDismissPendingConfirmation: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -147,7 +168,34 @@ fun MicroworkerScreen(
                 }
             }
 
-            if (selectedTab == MicroworkerTab.Assist) {
+            if (selectedTab == MicroworkerTab.McpEmployer) {
+                item(key = "mw_mcp_employer") {
+                    MicroworkerMcpSection(
+                        isBackendConfigured = isBackendConfigured,
+                        state = mcpState,
+                        onRefreshStatus = onMcpRefreshStatus,
+                        onDiscoverTools = onMcpDiscoverTools,
+                        onLoadAccount = onMcpLoadAccount,
+                        onLoadTasks = onMcpLoadTasks,
+                        onLoadProofs = onMcpLoadProofs,
+                        onGoalChange = onMcpGoalChange,
+                        onWorkersChange = onMcpWorkersChange,
+                        onUnitRewardCentsChange = onMcpUnitRewardCentsChange,
+                        onBuildAssistedDraft = onMcpBuildDraft,
+                        onPreviewDraft = onMcpPreviewDraft,
+                        onSaveFreeDraft = onMcpSaveFreeDraft,
+                        onPrepareAction = onMcpPrepareAction,
+                        onProofTaskTitleChange = onMcpProofTaskTitleChange,
+                        onProofRequirementsChange = onMcpProofRequirementsChange,
+                        onProofWorkerTextChange = onMcpProofWorkerTextChange,
+                        onProofWorkerLinksChange = onMcpProofWorkerLinksChange,
+                        onAnalyzeProof = onMcpAnalyzeProof,
+                        onConfirmPendingAction = onMcpConfirmPendingAction,
+                        onDismissPendingConfirmation = onMcpDismissPendingConfirmation,
+                        onNavigateToSettings = onNavigateToSettings
+                    )
+                }
+            } else if (selectedTab == MicroworkerTab.Assist) {
                 item(key = "mw_assist") {
                     MicroworkerAssistSection(
                         state = state,
@@ -212,6 +260,7 @@ fun MicroworkerScreen(
                 }
             } else {
                 when (selectedTab) {
+                    MicroworkerTab.McpEmployer -> Unit
                     MicroworkerTab.Overview -> {
                         item(key = "mw_overview") {
                             OverviewSection(state = state, onRefresh = onRefresh)

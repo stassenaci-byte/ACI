@@ -200,6 +200,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val persistentMemoryState by viewModel.persistentMemoryState.collectAsStateWithLifecycle()
     val knowledgeFreshnessState by viewModel.knowledgeFreshnessState.collectAsStateWithLifecycle()
     val microworkerState by viewModel.microworkerState.collectAsStateWithLifecycle()
+    val microworkerMcpState by viewModel.microworkerMcpState.collectAsStateWithLifecycle()
     val imageStudioState by viewModel.imageStudioState.collectAsStateWithLifecycle()
     val opportunityState by viewModel.opportunityState.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(opportunityState.alerts) {
@@ -754,7 +755,27 @@ fun AciAppShell(viewModel: AciViewModel) {
                                         proofType = proofType
                                     )
                                     navController.navigate(AciRoutes.ROUTE_OPPORTUNITIES) { launchSingleTop = true }
-                                }
+                                },
+                                mcpState = microworkerMcpState,
+                                onMcpRefreshStatus = viewModel::refreshMicroworkerMcpStatus,
+                                onMcpDiscoverTools = viewModel::discoverMicroworkerMcpTools,
+                                onMcpLoadAccount = viewModel::loadMicroworkerMcpAccount,
+                                onMcpLoadTasks = viewModel::loadMicroworkerMcpTasks,
+                                onMcpLoadProofs = viewModel::loadMicroworkerMcpProofs,
+                                onMcpGoalChange = viewModel::updateMcpGoalInput,
+                                onMcpWorkersChange = viewModel::updateMcpWorkersInput,
+                                onMcpUnitRewardCentsChange = viewModel::updateMcpUnitRewardCentsInput,
+                                onMcpBuildDraft = viewModel::buildMcpAssistedDraft,
+                                onMcpPreviewDraft = viewModel::previewMcpDraft,
+                                onMcpSaveFreeDraft = viewModel::saveMcpFreeDraft,
+                                onMcpPrepareAction = viewModel::prepareMcpAction,
+                                onMcpProofTaskTitleChange = viewModel::updateMcpProofTaskTitle,
+                                onMcpProofRequirementsChange = viewModel::updateMcpProofRequirements,
+                                onMcpProofWorkerTextChange = viewModel::updateMcpProofWorkerText,
+                                onMcpProofWorkerLinksChange = viewModel::updateMcpProofWorkerLinks,
+                                onMcpAnalyzeProof = viewModel::analyzeMcpProofInput,
+                                onMcpConfirmPendingAction = viewModel::confirmMcpPendingAction,
+                                onMcpDismissPendingConfirmation = viewModel::dismissMcpPendingConfirmation
                             )
                         }
 
