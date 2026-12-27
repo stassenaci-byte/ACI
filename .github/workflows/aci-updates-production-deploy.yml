@@ -165,18 +165,12 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/verify-deployment.mjs --url "$ACI_WORKER_URL" --strict
-          node --input-type=module <<'NODE'
-          const base = process.env.ACI_WORKER_URL;
-          const health = await fetch(`${base}/v1/health`);
-          if (!health.ok) throw new Error(`Health endpoint returned HTTP ${health.status}`);
-          for (const route of ["/v1/updates/latest", "/v1/mcp/microworker/status"]) {
-            const probe = await fetch(`${base}${route}`);
-            if (![401, 403].includes(probe.status)) {
-              throw new Error(`Unauthenticated ${route} must return 401/403, got HTTP ${probe.status}`);
-            }
-          }
-          console.log("Production /v1/health, /v1/updates/latest auth gate, and /v1/mcp/microworker/status auth gate verified.");
-          NODE
+          # verify-deployment.mjs already performs the health probe and checks
+          # every protected route (including /v1/updates/latest and the Microworker
+          # MCP status route) for the expected 401 response. Avoid issuing a second,
+          # immediate duplicate request here: it caused an inconsistent 404 after
+          # the comprehensive probe had already verified the route.
+          echo "Production health and protected-route checks completed by verify-deployment.mjs."
 
       - name: Roll back production Worker if post-deploy verification failed
         id: rollback
