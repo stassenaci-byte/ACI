@@ -74,6 +74,7 @@ import com.example.ui.screens.IncomeScreen
 import com.example.ui.screens.IntegrationsScreen
 import com.example.ui.screens.KnowledgeScreen
 import com.example.ui.screens.MicroworkerScreen
+import com.example.ui.screens.OpportunityDashboardScreen
 import com.example.ui.screens.SelfImprovementScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageScreen
@@ -97,6 +98,7 @@ object AciRoutes {
     const val ROUTE_MICROWORKER = "microworker"
     const val ROUTE_DRAWING = "drawing"
     const val ROUTE_IMAGES = "images"
+    const val ROUTE_OPPORTUNITIES = "opportunities"
 }
 
 private data class TopLevelDestination(
@@ -159,7 +161,8 @@ fun AciAppShell(viewModel: AciViewModel) {
         currentRoute == AciRoutes.ROUTE_INCOME ||
         currentRoute == AciRoutes.ROUTE_MICROWORKER ||
         currentRoute == AciRoutes.ROUTE_DRAWING ||
-        currentRoute == AciRoutes.ROUTE_IMAGES
+        currentRoute == AciRoutes.ROUTE_IMAGES ||
+        currentRoute == AciRoutes.ROUTE_OPPORTUNITIES
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -198,6 +201,12 @@ fun AciAppShell(viewModel: AciViewModel) {
     val knowledgeFreshnessState by viewModel.knowledgeFreshnessState.collectAsStateWithLifecycle()
     val microworkerState by viewModel.microworkerState.collectAsStateWithLifecycle()
     val imageStudioState by viewModel.imageStudioState.collectAsStateWithLifecycle()
+    val opportunityState by viewModel.opportunityState.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(opportunityState.alerts) {
+        if (opportunityState.alerts.any { !it.isRead }) {
+            com.example.core.notifications.OpportunityNotifier.dispatchNewAlerts(context, opportunityState.alerts)
+        }
+    }
     val aiUsage by viewModel.aiUsage.collectAsStateWithLifecycle()
     val isLoadingAiUsage by viewModel.isLoadingAiUsage.collectAsStateWithLifecycle()
     val isSavingAiSettings by viewModel.isSavingAiSettings.collectAsStateWithLifecycle()
@@ -258,6 +267,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_MICROWORKER -> stringResource(R.string.nav_microworker)
         AciRoutes.ROUTE_DRAWING -> stringResource(R.string.nav_drawing)
         AciRoutes.ROUTE_IMAGES -> stringResource(R.string.nav_images)
+        AciRoutes.ROUTE_OPPORTUNITIES -> stringResource(R.string.nav_opportunities)
         else -> "ACI"
     }
 
@@ -708,6 +718,10 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onNavigateToMicroworker = {
                                     navController.navigate(AciRoutes.ROUTE_MICROWORKER) { launchSingleTop = true }
                                     viewModel.refreshMicroworker()
+                                },
+                                onNavigateToEarningsDashboard = {
+                                    navController.navigate(AciRoutes.ROUTE_OPPORTUNITIES) { launchSingleTop = true }
+                                    viewModel.refreshOpportunities()
                                 }
                             )
                         }
@@ -728,7 +742,44 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onCheckImagesForTask = { title, instructions ->
                                     viewModel.assessMicroworkerImageRequirement(title, instructions)
                                     navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
+                                },
+                                onSendTaskToPipeline = { title, instructions, rewardUsd, proofType ->
+                                    viewModel.importOpportunityListing(
+                                        platformKey = "microworker",
+                                        title = title,
+                                        description = instructions,
+                                        rewardUsd = rewardUsd,
+                                        regionText = "Worldwide",
+                                        sourceUrl = null,
+                                        proofType = proofType
+                                    )
+                                    navController.navigate(AciRoutes.ROUTE_OPPORTUNITIES) { launchSingleTop = true }
                                 }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_OPPORTUNITIES) {
+                            OpportunityDashboardScreen(
+                                connectionState = connectionState,
+                                state = opportunityState,
+                                onRefresh = viewModel::refreshOpportunities,
+                                onFilterChipChange = viewModel::setOpportunityFilter,
+                                onSearchQueryChange = viewModel::setOpportunitySearchQuery,
+                                onSearchSubmit = viewModel::applyOpportunitySearch,
+                                onRunMonitorNow = viewModel::runOpportunityMonitorNow,
+                                onSaveMonitorSettings = viewModel::saveOpportunityMonitorSettings,
+                                onTogglePlatformEnabled = viewModel::toggleOpportunityPlatform,
+                                onOpenDetail = viewModel::openOpportunityDetail,
+                                onCloseDetail = viewModel::closeOpportunityDetail,
+                                onImportListing = viewModel::importOpportunityListing,
+                                onUpdateWorkflow = viewModel::updateOpportunityWorkflow,
+                                onAddEvidence = viewModel::addOpportunityEvidence,
+                                onMarkAllAlertsRead = viewModel::markAllOpportunityAlertsRead,
+                                onCheckImagesForTask = { title, instructions ->
+                                    viewModel.assessMicroworkerImageRequirement(title, instructions)
+                                    navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
+                                },
+                                onNavigateToSettings = { openSettings() }
                             )
                         }
 

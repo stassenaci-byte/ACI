@@ -62,7 +62,8 @@ fun MicroworkerAssistSection(
     onProofDraftChange: (String) -> Unit,
     onToggleReviewed: (Boolean) -> Unit,
     onOpenBrowser: () -> Unit,
-    onCheckImagesClick: () -> Unit = {}
+    onCheckImagesClick: () -> Unit = {},
+    onSendToPipelineClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val proofTypes = listOf("screenshot", "text", "url", "code")
@@ -187,6 +188,15 @@ fun MicroworkerAssistSection(
                 Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.size(6.dp))
                 Text("Check Image & Search")
+            }
+            OutlinedButton(
+                onClick = onSendToPipelineClick,
+                enabled = isBackendConfigured && state.assistTitle.trim().length >= 3,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("microworker_send_to_pipeline_button")
+            ) {
+                Text("Rank & Track")
             }
         }
     }

@@ -181,6 +181,52 @@ export async function handleAnalyzeImage(ctx: RouteContext): Promise<Response> {
       ? aiSettings.preferred_openai_model
       : getConfiguredGeminiModel(ctx.env));
 
+  // Reusable 24h vision analysis cache to minimize free/paid quota usage
+  const cacheFingerprintInput = [
+    auth.owner.ownerId,
+    sourceUrl ?? `${mimeType}:${base64Data.slice(0, 512)}:${base64Data.length}`,
+    preferredProvider ?? "auto",
+    requestedModel ?? "default",
+    detail,
+    (body.prompt ?? "").trim().toLowerCase(),
+  ].join("|");
+  const digestBuf = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(cacheFingerprintInput)
+  );
+  const visionCacheKey = Array.from(new Uint8Array(digestBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const cacheNow = Date.now();
+  try {
+    const cachedRow = await ctx.env.DB
+      .prepare(
+        `SELECT provider, model, image_detail, result_json
+         FROM vision_analysis_cache
+         WHERE cache_key = ? AND owner_id = ? AND expires_at > ?
+         LIMIT 1`
+      )
+      .bind(visionCacheKey, auth.owner.ownerId, cacheNow)
+      .first<{ provider: string; model: string; image_detail: string; result_json: string }>();
+    if (cachedRow) {
+      return jsonOk({
+        source_kind: sourceKind,
+        source_url: sourceUrl,
+        provider: cachedRow.provider,
+        model: cachedRow.model,
+        image_detail: cachedRow.image_detail,
+        analysis: JSON.parse(cachedRow.result_json),
+        cached: true,
+        usage: { prompt_tokens: 0, candidates_tokens: 0, total_tokens: 0 },
+        estimated_cost_usd: 0,
+        latency_ms: 0,
+        routing_decision: { reason: "vision_cache_hit" },
+      });
+    }
+  } catch {
+    // Graceful fallback if migration 0013 is not applied yet
+  }
+
   try {
     const routed = await executeRoutedInference(
       ctx.env,
@@ -233,6 +279,36 @@ export async function handleAnalyzeImage(ctx: RouteContext): Promise<Response> {
       routed.response.usage.candidatesTokens
     );
 
+    try {
+      const storeNow = Date.now();
+      await ctx.env.DB
+        .prepare(
+          `INSERT INTO vision_analysis_cache (
+             cache_key, owner_id, provider, model, image_detail, result_json, created_at, expires_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(cache_key) DO UPDATE SET
+             provider = excluded.provider,
+             model = excluded.model,
+             image_detail = excluded.image_detail,
+             result_json = excluded.result_json,
+             created_at = excluded.created_at,
+             expires_at = excluded.expires_at`
+        )
+        .bind(
+          visionCacheKey,
+          auth.owner.ownerId,
+          routed.response.provider,
+          routed.response.model,
+          detail,
+          JSON.stringify(analysis),
+          storeNow,
+          storeNow + 24 * 60 * 60 * 1000
+        )
+        .run();
+    } catch {
+      // Cache write failure must never block vision result
+    }
+
     return jsonOk({
       source_kind: sourceKind,
       source_url: sourceUrl,
@@ -240,6 +316,7 @@ export async function handleAnalyzeImage(ctx: RouteContext): Promise<Response> {
       model: routed.response.model,
       image_detail: detail,
       analysis,
+      cached: false,
       usage: {
         prompt_tokens: routed.response.usage.promptTokens,
         candidates_tokens: routed.response.usage.candidatesTokens,

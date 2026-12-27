@@ -150,6 +150,23 @@ import {
   handleAssessImageRequirement,
   handleSearchImages,
 } from "./routes/images.js";
+import { runOpportunityMonitorCycle } from "./ai/opportunity-monitor.js";
+import {
+  handleAddOpportunityEvidence,
+  handleGetMonitorStatus,
+  handleGetOpportunityDetail,
+  handleImportOpportunity,
+  handleListOpportunities,
+  handleListOpportunityNotifications,
+  handleListOpportunityPlatforms,
+  handleMarkAllOpportunityNotificationsRead,
+  handleMarkOpportunityNotificationRead,
+  handleOpportunityDashboard,
+  handleRunOpportunityMonitorNow,
+  handleUpdateMonitorSettings,
+  handleUpdateOpportunity,
+  handleUpdateOpportunityPlatform,
+} from "./routes/opportunities.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -280,6 +297,23 @@ export function createWorkerRouter(): Router {
   router.get("/v1/microworker/submissions", withDatabase(handleMicroworkerSubmissions));
   router.get("/v1/microworker/usage", withDatabase(handleMicroworkerUsage));
   router.post("/v1/microworker/analyze-task", withDatabase(handleMicroworkerAnalyzeTask));
+
+  // Multi-platform opportunity discovery, monitoring, ranking, earnings dashboard & alerts
+  // Static paths MUST precede parameterized /v1/opportunities/:id
+  router.get("/v1/opportunities/platforms", withDatabase(handleListOpportunityPlatforms));
+  router.patch("/v1/opportunities/platforms/:platformKey", withDatabase(handleUpdateOpportunityPlatform));
+  router.get("/v1/opportunities/dashboard", withDatabase(handleOpportunityDashboard));
+  router.get("/v1/opportunities/monitor/status", withDatabase(handleGetMonitorStatus));
+  router.patch("/v1/opportunities/monitor/settings", withDatabase(handleUpdateMonitorSettings));
+  router.post("/v1/opportunities/monitor/run", withDatabase(handleRunOpportunityMonitorNow));
+  router.get("/v1/opportunities/notifications", withDatabase(handleListOpportunityNotifications));
+  router.post("/v1/opportunities/notifications/read-all", withDatabase(handleMarkAllOpportunityNotificationsRead));
+  router.post("/v1/opportunities/notifications/:id/read", withDatabase(handleMarkOpportunityNotificationRead));
+  router.post("/v1/opportunities/import", withDatabase(handleImportOpportunity));
+  router.get("/v1/opportunities", withDatabase(handleListOpportunities));
+  router.get("/v1/opportunities/:id", withDatabase(handleGetOpportunityDetail));
+  router.patch("/v1/opportunities/:id", withDatabase(handleUpdateOpportunity));
+  router.post("/v1/opportunities/:id/evidence", withDatabase(handleAddOpportunityEvidence));
   router.get("/v1/creations", withDatabase(handleListCreations));
   router.post("/v1/creations", withDatabase(handleCreateCreation));
   router.get("/v1/creations/:creationId", withDatabase(handleGetCreationDetail));
@@ -372,6 +406,17 @@ export default {
         maxTasks: 6,
         leaseOwner: "cloudflare-cron",
       });
+      try {
+        await runOpportunityMonitorCycle(env, ownerRow.id, {
+          triggerSource: "cron",
+          force: false,
+        });
+      } catch (monErr) {
+        console.error(
+          "Scheduled opportunity monitor tick failed:",
+          monErr instanceof Error ? monErr.message : "unknown"
+        );
+      }
     } catch (err) {
       console.error(
         "Scheduled ACI cron tick failed:",

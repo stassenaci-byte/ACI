@@ -1209,6 +1209,67 @@ interface AciBackendApi {
     suspend fun analyzeImage(
         @Body request: AnalyzeImageRequestDto
     ): Response<AnalyzeImageResponseDto>
+
+    @GET("v1/opportunities/platforms")
+    suspend fun listOpportunityPlatforms(): Response<OpportunityPlatformsResponseDto>
+
+    @PATCH("v1/opportunities/platforms/{platformKey}")
+    suspend fun updateOpportunityPlatform(
+        @Path("platformKey") platformKey: String,
+        @Body request: UpdatePlatformRequestDto
+    ): Response<ResponseBody>
+
+    @GET("v1/opportunities/dashboard")
+    suspend fun getOpportunityDashboard(): Response<OpportunityDashboardResponseDto>
+
+    @GET("v1/opportunities/monitor/status")
+    suspend fun getOpportunityMonitorStatus(): Response<MonitorStatusResponseDto>
+
+    @PATCH("v1/opportunities/monitor/settings")
+    suspend fun updateOpportunityMonitorSettings(
+        @Body request: UpdateMonitorSettingsRequestDto
+    ): Response<MonitorStatusResponseDto>
+
+    @POST("v1/opportunities/monitor/run")
+    suspend fun runOpportunityMonitorNow(): Response<MonitorRunCycleResponseDto>
+
+    @GET("v1/opportunities/notifications")
+    suspend fun listOpportunityNotifications(
+        @Query("unread") unreadOnly: Boolean? = null
+    ): Response<OpportunityAlertsResponseDto>
+
+    @POST("v1/opportunities/notifications/read-all")
+    suspend fun markAllOpportunityNotificationsRead(): Response<SimpleAckResponseDto>
+
+    @POST("v1/opportunities/import")
+    suspend fun importOpportunity(
+        @Body request: ImportOpportunityRequestDto
+    ): Response<OpportunityDetailResponseDto>
+
+    @GET("v1/opportunities")
+    suspend fun listDiscoveredOpportunities(
+        @Query("eligibility") eligibility: String? = null,
+        @Query("state") state: String? = null,
+        @Query("sort") sort: String = "rank",
+        @Query("q") query: String? = null
+    ): Response<OpportunityListResponseDto>
+
+    @GET("v1/opportunities/{id}")
+    suspend fun getOpportunityDetail(
+        @Path("id") id: String
+    ): Response<OpportunityDetailResponseDto>
+
+    @PATCH("v1/opportunities/{id}")
+    suspend fun updateOpportunity(
+        @Path("id") id: String,
+        @Body request: UpdateOpportunityRequestDto
+    ): Response<UpdateOpportunityResponseDto>
+
+    @POST("v1/opportunities/{id}/evidence")
+    suspend fun addOpportunityEvidence(
+        @Path("id") id: String,
+        @Body request: AddEvidenceRequestDto
+    ): Response<ResponseBody>
 }
 
 

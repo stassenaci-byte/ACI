@@ -274,6 +274,20 @@ class AciViewModel(
         }
     )
 
+    private val opportunityController = OpportunityController(
+        gateway = gateway,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        },
+        appContextProvider = { null }
+    )
+
     private val _selectedChatProvider = MutableStateFlow("auto")
     val selectedChatProvider: StateFlow<String> = _selectedChatProvider.asStateFlow()
 
@@ -298,6 +312,7 @@ class AciViewModel(
     val knowledgeFreshnessState = knowledgeFreshnessController.state
     val microworkerState = microworkerController.state
     val imageStudioState = imageStudioController.state
+    val opportunityState = opportunityController.state
     val aiUsage = imageStudioController.aiUsage
     val isLoadingAiUsage = imageStudioController.isLoadingAiUsage
     val isSavingAiSettings = imageStudioController.isSavingAiSettings
@@ -1602,6 +1617,46 @@ class AciViewModel(
     fun processLocalImage(outputDirectory: File) = imageStudioController.processLocalImage(outputDirectory)
     fun refreshAiUsage() = imageStudioController.refreshAiUsage()
     fun updateAiSpendingSettings(request: UpdateAiSettingsRequestDto) = imageStudioController.updateAiSpendingSettings(request)
+
+    fun refreshOpportunities() = opportunityController.refreshAll()
+    fun setOpportunityFilter(chip: String) = opportunityController.setFilterChip(chip)
+    fun setOpportunitySearchQuery(query: String) = opportunityController.setSearchQuery(query)
+    fun applyOpportunitySearch() = opportunityController.applySearch()
+    fun runOpportunityMonitorNow() = opportunityController.runMonitorNow()
+    fun saveOpportunityMonitorSettings(
+        enabled: Boolean,
+        intervalMinutes: Int,
+        minRewardUsd: Double,
+        notifyNamibiaOnly: Boolean,
+        notifyMinRewardUsd: Double
+    ) = opportunityController.saveMonitorSettings(
+        enabled, intervalMinutes, minRewardUsd, notifyNamibiaOnly, notifyMinRewardUsd
+    )
+    fun toggleOpportunityPlatform(platformKey: String, enabled: Boolean) =
+        opportunityController.togglePlatformEnabled(platformKey, enabled)
+    fun openOpportunityDetail(id: String) = opportunityController.openDetail(id)
+    fun closeOpportunityDetail() = opportunityController.closeDetail()
+    fun importOpportunityListing(
+        platformKey: String,
+        title: String,
+        description: String,
+        rewardUsd: Double?,
+        regionText: String?,
+        sourceUrl: String?,
+        proofType: String
+    ) = opportunityController.importPastedListing(
+        platformKey, title, description, rewardUsd, regionText, sourceUrl, proofType
+    )
+    fun updateOpportunityWorkflow(
+        id: String,
+        state: String,
+        minutes: Int?,
+        confirmedUsd: Double?,
+        notes: String?
+    ) = opportunityController.updateWorkflowState(id, state, minutes, confirmedUsd, notes)
+    fun addOpportunityEvidence(id: String, kind: String, label: String, ref: String?) =
+        opportunityController.addEvidence(id, kind, label, ref)
+    fun markAllOpportunityAlertsRead() = opportunityController.markAllAlertsRead()
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

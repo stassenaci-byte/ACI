@@ -87,6 +87,7 @@ fun IncomeScreen(
     onDeleteOpportunity: (String) -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToMicroworker: () -> Unit = {},
+    onNavigateToEarningsDashboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -179,6 +180,16 @@ fun IncomeScreen(
                             Icon(Icons.Outlined.WorkOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("Open Microworker")
+                        }
+                        OutlinedButton(
+                            onClick = onNavigateToEarningsDashboard,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("income_open_earnings_dashboard")
+                        ) {
+                            Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Earnings & Monitor")
                         }
                     }
                 }

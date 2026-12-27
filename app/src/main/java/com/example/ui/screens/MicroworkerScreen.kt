@@ -94,6 +94,7 @@ fun MicroworkerScreen(
     onToggleOwnerReviewed: (Boolean) -> Unit,
     onNavigateToSettings: () -> Unit,
     onCheckImagesForTask: (title: String, instructions: String) -> Unit = { _, _ -> },
+    onSendTaskToPipeline: (title: String, instructions: String, rewardUsd: Double?, proofType: String) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -161,6 +162,14 @@ fun MicroworkerScreen(
                         onOpenBrowser = openBrowser,
                         onCheckImagesClick = {
                             onCheckImagesForTask(state.assistTitle, state.assistInstructions)
+                        },
+                        onSendToPipelineClick = {
+                            onSendTaskToPipeline(
+                                state.assistTitle.trim(),
+                                state.assistInstructions.trim(),
+                                state.assistRewardText.toDoubleOrNull(),
+                                state.assistProofType
+                            )
                         }
                     )
                 }
