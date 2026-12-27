@@ -7,6 +7,7 @@ import {
   type IntegrationCategory,
 } from "../db/integrations.js";
 import { inspectGitHubConfig, inspectSecretStatus } from "../env.js";
+import { inspectMicroworkerConfig } from "../integrations/microworker.js";
 import { jsonError, jsonOk } from "../http/response.js";
 import type { RouteContext } from "../http/router.js";
 import { readJsonBody } from "../http/validation.js";
@@ -105,6 +106,20 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
       runtime_configured: true,
       description: "Local D1 tracker with deterministic scam/fee/eligibility checks. Never auto-applies or spends funds.",
     },
+    (() => {
+      const mw = inspectMicroworkerConfig(ctx.env);
+      return {
+        provider_key: "microworker",
+        display_name: "Microworker.app (Safe GET-Only Connector)",
+        category: "freelance" as IntegrationCategory,
+        auth_mode: "api_key_secret" as IntegrationAuthMode,
+        zero_cost_tier: true,
+        runtime_configured: mw.configured,
+        description: mw.configured
+          ? "Read-only GET connector configured via MICROWORKER_API_KEY secret. Financial actions are disabled; worker task completion happens via microworker.app browser."
+          : "Not configured: requires MICROWORKER_API_KEY Cloudflare secret. Read-only GET connector only; worker marketplace tasks require manual browser access.",
+      };
+    })(),
   ];
 }
 

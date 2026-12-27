@@ -26,6 +26,8 @@ export interface Env {
   GEMINI_API_KEY?: string;
   GITHUB_TOKEN?: string; // Legacy name retained for existing deployments.
   ACI_GH_TOKEN?: string;
+  MICROWORKER_API_KEY?: string;
+  MICROWORKER_API_BASE_URL?: string;
 
   // Optional secondary OpenAI-compatible endpoint (e.g., local Ollama/LM Studio or free-tier compatible API)
   OPENAI_COMPATIBLE_BASE_URL?: string;

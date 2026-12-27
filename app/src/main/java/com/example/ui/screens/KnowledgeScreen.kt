@@ -555,7 +555,7 @@ private fun PersistentMemoryItemCard(
                 IconButton(
                     onClick = onOpenHistory,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .size(48.dp)
                         .testTag("memory_history_button_${item.id}")
                 ) {
                     Icon(
@@ -569,7 +569,7 @@ private fun PersistentMemoryItemCard(
                     IconButton(
                         onClick = onVerify,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
                             .testTag("verify_memory_button")
                     ) {
                         Icon(
@@ -583,7 +583,7 @@ private fun PersistentMemoryItemCard(
                 IconButton(
                     onClick = onArchive,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .size(48.dp)
                         .testTag("archive_memory_button")
                 ) {
                     Icon(

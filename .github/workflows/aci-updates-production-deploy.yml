@@ -4,11 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "backend/src/ai/knowledge-freshness.ts"
-      - "backend/src/db/knowledge-freshness.ts"
       - "backend/src/routes/updates.ts"
-      - "backend/src/routes/chat.ts"
-      - "backend/src/routes/memory.ts"
       - "backend/src/index.ts"
       - "backend/src/http/router.ts"
       - "backend/src/env.ts"
@@ -34,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version-file: backend/.nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
@@ -42,7 +38,8 @@ jobs:
       - run: npm test
       - name: Verify production Worker configuration
         run: npx wrangler deploy --config wrangler.toml --dry-run
-      - name: Deploy production Worker (no D1 migrations)
+      - name: Deploy production Worker (manual approval only; no D1 migrations)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -59,6 +56,7 @@ jobs:
           fi
           npx wrangler deploy --config wrangler.toml
       - name: Verify deployed update API auth gate and health
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           ACI_WORKER_URL: https://aci.stassenaci.workers.dev
         run: |
@@ -67,22 +65,9 @@ jobs:
           const base = process.env.ACI_WORKER_URL;
           const health = await fetch(`${base}/v1/health`);
           if (!health.ok) throw new Error(`Health endpoint returned ${health.status}`);
-          let probeStatus = 0;
-          for (let attempt = 1; attempt <= 8; attempt++) {
-            const probe = await fetch(`${base}/v1/updates/latest?current_version_code=2`, {
-              headers: { "Cache-Control": "no-cache" },
-            });
-            probeStatus = probe.status;
-            if ([401, 403].includes(probeStatus)) break;
-            // Cloudflare may briefly serve the previous Worker version immediately after deploy.
-            if (probeStatus === 404 && attempt < 8) {
-              await new Promise((resolve) => setTimeout(resolve, 2000));
-              continue;
-            }
-            throw new Error(`Unauthenticated update check should be blocked, got HTTP ${probeStatus}`);
+          const probe = await fetch(`${base}/v1/updates/latest`);
+          if (![401, 403].includes(probe.status)) {
+            throw new Error(`Unauthenticated update check should be blocked, got HTTP ${probe.status}`);
           }
-          if (![401, 403].includes(probeStatus)) {
-            throw new Error(`Update API route did not become available after deployment (HTTP ${probeStatus})`);
-          }
-          console.log("Production health passed; unauthenticated update API correctly blocked.");
+          console.log("Production /v1/health passed; unauthenticated /v1/updates/latest correctly blocked.");
           NODE

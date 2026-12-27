@@ -135,6 +135,14 @@ import { listMissions } from "./db/improvements.js";
 import { runMissionSchedulerStep } from "./ai/improvement-engine.js";
 import { runDueTasksBatch } from "./ai/task-executor.js";
 import { handleListKnowledge, handleReadKnowledge, handleWriteKnowledge } from "./routes/knowledge.js";
+import {
+  handleMicroworkerAnalyzeTask,
+  handleMicroworkerMe,
+  handleMicroworkerSubmissions,
+  handleMicroworkerTasks,
+  handleMicroworkerUsage,
+  handleMicroworkerWallet,
+} from "./routes/microworker.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -250,6 +258,14 @@ export function createWorkerRouter(): Router {
   router.patch("/v1/income/opportunities/:opportunityId", withDatabase(handleUpdateIncomeOpportunity));
   router.delete("/v1/income/opportunities/:opportunityId", withDatabase(handleDeleteIncomeOpportunity));
   router.post("/v1/income/assess", withDatabase(handleAssessIncomeOpportunity));
+
+  // Microworker.app safe GET-only connector & local worker-assistance analyzer
+  router.get("/v1/microworker/me", withDatabase(handleMicroworkerMe));
+  router.get("/v1/microworker/wallet", withDatabase(handleMicroworkerWallet));
+  router.get("/v1/microworker/tasks", withDatabase(handleMicroworkerTasks));
+  router.get("/v1/microworker/submissions", withDatabase(handleMicroworkerSubmissions));
+  router.get("/v1/microworker/usage", withDatabase(handleMicroworkerUsage));
+  router.post("/v1/microworker/analyze-task", withDatabase(handleMicroworkerAnalyzeTask));
   router.get("/v1/creations", withDatabase(handleListCreations));
   router.post("/v1/creations", withDatabase(handleCreateCreation));
   router.get("/v1/creations/:creationId", withDatabase(handleGetCreationDetail));

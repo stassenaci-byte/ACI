@@ -83,49 +83,6 @@ test("dynamic UTC clock replaces any hardcoded March 2026 cutoff in /v1/ai/confi
   assert.ok(body.free_live_sources.every((s) => s.requires_key === false));
 });
 
-test("knowledge freshness remains non-fatal and reports migration 0011 as required on older D1 schemas", async () => {
-  const { env } = createTestEnv();
-  const { token } = await bootstrapOwner(env);
-  await env.DB.prepare("DROP TABLE knowledge_retrieval_logs").run();
-
-  const status = await handleWorkerRequest(
-    new Request("https://aci.example.workers.dev/v1/memory/freshness/status", {
-      headers: { Authorization: `Bearer ${token}` },
-    }),
-    env
-  );
-  assert.equal(status.status, 200);
-  const statusBody = (await status.json()) as {
-    storage_ready?: boolean;
-    storage_warning?: string | null;
-    recent_logs?: unknown[];
-    last_successful_retrieval?: unknown;
-  };
-  assert.equal(statusBody.storage_ready, false);
-  assert.match(statusBody.storage_warning ?? "", /migration 0011/i);
-  assert.deepEqual(statusBody.recent_logs, []);
-  assert.equal(statusBody.last_successful_retrieval, null);
-
-  const retrieve = await handleWorkerRequest(
-    new Request("https://aci.example.workers.dev/v1/memory/freshness/retrieve", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ query: "latest public information", persist: false }),
-    }),
-    env,
-    async () => new Response("not found", { status: 404 })
-  );
-  assert.equal(retrieve.status, 200);
-  const retrieveBody = (await retrieve.json()) as {
-    audit_log_persisted: boolean;
-    persistence_available: boolean;
-    persistence_warning: string | null;
-  };
-  assert.equal(retrieveBody.audit_log_persisted, false);
-  assert.equal(retrieveBody.persistence_available, false);
-  assert.match(retrieveBody.persistence_warning ?? "", /migration 0011/i);
-});
-
 test("all knowledge freshness endpoints reject unauthenticated callers with 401", async () => {
   const { env } = createTestEnv();
   const requests = [
@@ -414,7 +371,6 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
   const { token } = await bootstrapOwner(env);
 
   let capturedSystemInstruction = "";
-  let capturedModelContext = "";
   const mockFetch: typeof fetch = async (input, init) => {
     const url = String(input);
     if (url.includes("api.frankfurter.app")) {
@@ -426,13 +382,8 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
     if (url.includes("generativelanguage.googleapis.com")) {
       const parsed = JSON.parse(String(init?.body ?? "{}")) as {
         systemInstruction?: { parts?: Array<{ text?: string }> };
-        contents?: Array<{ parts?: Array<{ text?: string }> }>;
       };
       capturedSystemInstruction = parsed.systemInstruction?.parts?.[0]?.text ?? "";
-      capturedModelContext = (parsed.contents ?? [])
-        .flatMap((content) => content.parts ?? [])
-        .map((part) => part.text ?? "")
-        .join("\n");
       return new Response(
         JSON.stringify({
           candidates: [
@@ -476,7 +427,7 @@ test("POST /v1/chat/turns attaches live citations, dynamic UTC clock, and 4-way 
 
   assert.match(body.current_utc_time, /^\d{4}-\d{2}-\d{2}T/);
   assert.ok(capturedSystemInstruction.includes("March 2026"));
-  assert.ok(capturedModelContext.includes("1.095"), "Live retrieved value must reach model context");
+  assert.ok(capturedSystemInstruction.includes("1.095"), "Live retrieved value must reach model context");
   assert.equal(body.knowledge_attribution?.live_retrieval_attempted, true);
   assert.equal(body.knowledge_attribution?.used_live_sources, true);
   assert.ok((body.knowledge_attribution?.live_source_count ?? 0) >= 1);
@@ -526,7 +477,7 @@ test("self-improvement engine detects hardcoded March 2026 cutoff, missing fresh
     `Expected hardcoded cutoff proposal, got: ${titles.join(" | ")}`
   );
   assert.ok(
-    titles.some((t) => t.includes("knowledge freshness") || t.includes("live retrieval") || t.includes("live knowledge retrieval")),
+    titles.some((t) => t.includes("knowledge freshness") || t.includes("live knowledge retrieval") || t.includes("live retrieval")),
     `Expected missing freshness module proposal, got: ${titles.join(" | ")}`
   );
   assert.ok(

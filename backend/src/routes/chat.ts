@@ -191,7 +191,9 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
       id: s.id,
       name: s.name,
       categories: s.categories,
+      zero_cost: s.zeroCost,
       requires_key: s.requiresKey,
+      reliability_score: s.reliabilityScore,
     })),
     providers: listProviderDescriptors(ctx.env),
     router: buildRouterSummary(ctx.env),
@@ -581,24 +583,13 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
         maxItems: 4,
         extraSecrets: extraSecretList,
       });
-      try {
-        const auditSaved = await logKnowledgeRetrievalAttempts(
-          ctx.env.DB,
-          auth.owner.ownerId,
-          prompt,
-          liveRetrieval.attempts,
-          extraSecretList
-        );
-        if (!auditSaved) {
-          grounding.warnings.push(
-            "Live retrieval is available, but its audit history is not persisted until D1 migration 0011 is applied."
-          );
-        }
-      } catch {
-        grounding.warnings.push(
-          "Live retrieval is available, but its audit history is not persisted until D1 migration 0011 is applied."
-        );
-      }
+      await logKnowledgeRetrievalAttempts(
+        ctx.env.DB,
+        auth.owner.ownerId,
+        prompt,
+        liveRetrieval.attempts,
+        extraSecretList
+      );
       for (const item of liveRetrieval.items) {
         grounding.sources.push({
           sourceType: "knowledge_record",

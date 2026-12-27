@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -68,6 +69,7 @@ fun IntegrationsScreen(
     onToggleApproval: (providerKey: String, approved: Boolean) -> Unit,
     onTestRoute: (prompt: String, requiresMultimodal: Boolean) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToMicroworker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -260,7 +262,11 @@ fun IntegrationsScreen(
                 }
             } else {
                 items(state.integrations, key = { it.providerKey }) { item ->
-                    IntegrationRowCard(item = item, onToggleApproval = { approved -> onToggleApproval(item.providerKey, approved) })
+                    IntegrationRowCard(
+                        item = item,
+                        onToggleApproval = { approved -> onToggleApproval(item.providerKey, approved) },
+                        onOpenMicroworker = if (item.providerKey == "microworker") onNavigateToMicroworker else null
+                    )
                 }
                 if (state.discoveredResources.isNotEmpty()) {
                     item(key = "discover_header") {
@@ -297,7 +303,8 @@ fun IntegrationsScreen(
 @Composable
 private fun IntegrationRowCard(
     item: IntegrationCatalogItem,
-    onToggleApproval: (Boolean) -> Unit
+    onToggleApproval: (Boolean) -> Unit,
+    onOpenMicroworker: (() -> Unit)? = null
 ) {
     AciCard {
         Row(
@@ -340,6 +347,17 @@ private fun IntegrationRowCard(
                     .minimumInteractiveComponentSize()
                     .testTag("integration_approval_${item.providerKey}")
             )
+        }
+        if (onOpenMicroworker != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = onOpenMicroworker,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("integration_open_microworker")
+            ) {
+                Text("Open Microworker")
+            }
         }
     }
 }

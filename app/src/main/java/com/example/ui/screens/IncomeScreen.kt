@@ -86,6 +86,7 @@ fun IncomeScreen(
     onApproveStatus: (id: String, targetStatus: String) -> Unit,
     onDeleteOpportunity: (String) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToMicroworker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -150,20 +151,35 @@ fun IncomeScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            onClearRiskAssessment()
-                            showAddDialog = true
-                        },
-                        enabled = isConfigured,
-                        colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("income_add_button")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Add / Screen Opportunity")
+                        Button(
+                            onClick = {
+                                onClearRiskAssessment()
+                                showAddDialog = true
+                            },
+                            enabled = isConfigured,
+                            colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("income_add_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Add / Screen Opportunity")
+                        }
+                        OutlinedButton(
+                            onClick = onNavigateToMicroworker,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("income_open_microworker")
+                        ) {
+                            Icon(Icons.Outlined.WorkOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Open Microworker")
+                        }
                     }
                 }
             }

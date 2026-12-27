@@ -1151,6 +1151,33 @@ interface AciBackendApi {
     suspend fun assessIncomeOpportunity(
         @Body request: AssessIncomeRequestDto
     ): Response<AssessIncomeResponseDto>
+
+    @GET("v1/microworker/me")
+    suspend fun getMicroworkerMe(): Response<MicroworkerMeResponseDto>
+
+    @GET("v1/microworker/wallet")
+    suspend fun getMicroworkerWallet(): Response<MicroworkerWalletResponseDto>
+
+    @GET("v1/microworker/tasks")
+    suspend fun getMicroworkerTasks(
+        @Query("status") status: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("pageSize") pageSize: Int = 25
+    ): Response<MicroworkerTasksResponseDto>
+
+    @GET("v1/microworker/submissions")
+    suspend fun getMicroworkerSubmissions(
+        @Query("status") status: String? = null,
+        @Query("limit") limit: Int = 50
+    ): Response<MicroworkerSubmissionsResponseDto>
+
+    @GET("v1/microworker/usage")
+    suspend fun getMicroworkerUsage(): Response<MicroworkerUsageResponseDto>
+
+    @POST("v1/microworker/analyze-task")
+    suspend fun analyzeMicroworkerTask(
+        @Body request: MicroworkerAnalyzeTaskRequestDto
+    ): Response<MicroworkerAnalyzeTaskResponseDto>
 }
 
 

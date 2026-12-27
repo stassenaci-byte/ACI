@@ -10,7 +10,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.di.AciDependencies
 import com.example.core.model.AciSettings
 import com.example.core.model.AiConfigInfo
-import com.example.core.model.KnowledgeFreshnessUiState
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.BackgroundTask
 import com.example.core.model.ChatSourceCitation
@@ -198,20 +197,6 @@ class AciViewModel(
         onNotice = { msg -> _uiNotice.value = msg }
     )
 
-    private val knowledgeFreshnessController = KnowledgeFreshnessController(
-        gateway = gateway,
-        scope = viewModelScope,
-        sessionStore = sessionStore,
-        effectiveSettings = ::effectiveSettings,
-        onNotice = { msg -> _uiNotice.value = msg },
-        onRequireSignedOutState = {
-            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
-                _ownerAuthState.value = OwnerAuthState.SignedOut
-            }
-        },
-        onMemoryItemsChanged = { memoryConversationController.refreshMemoryItems() }
-    )
-
     private val workspaceController = AciWorkspaceController(
         container = container,
         scope = viewModelScope,
@@ -242,6 +227,36 @@ class AciViewModel(
         }
     )
 
+    private val knowledgeFreshnessController = KnowledgeFreshnessController(
+        gateway = gateway,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        },
+        onMemoryItemsChanged = {
+            refreshMemorySummary()
+            refreshMemoryItems()
+        }
+    )
+
+    private val microworkerController = MicroworkerController(
+        gateway = gateway,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
     val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
     val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
@@ -260,7 +275,8 @@ class AciViewModel(
     val conversationSearchQuery: StateFlow<String> = memoryConversationController.conversationSearchQuery
     val isLoadingConversations: StateFlow<Boolean> = memoryConversationController.isLoadingConversations
     val persistentMemoryState: StateFlow<PersistentMemoryUiState> = memoryConversationController.memoryUiState
-    val knowledgeFreshnessState: StateFlow<KnowledgeFreshnessUiState> = knowledgeFreshnessController.state
+    val knowledgeFreshnessState = knowledgeFreshnessController.state
+    val microworkerState = microworkerController.state
     val isRestoredFromCache: StateFlow<Boolean> = memoryConversationController.isRestoredFromCache
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
@@ -279,6 +295,7 @@ class AciViewModel(
                     selfImprovementController.resetOnUrlClearedOrSignOut()
                     workspaceController.resetOnUrlClearedOrSignOut()
                     knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
+                    microworkerController.resetOnUrlClearedOrSignOut()
                     _uiNotice.value = notice
                 }
             }
@@ -668,8 +685,9 @@ class AciViewModel(
                 storageController.resetOnUrlClearedOrSignOut()
                 selfImprovementController.resetOnUrlClearedOrSignOut()
                 workspaceController.resetOnUrlClearedOrSignOut()
-                memoryConversationController.resetOnSignOut()
                 knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
+                microworkerController.resetOnUrlClearedOrSignOut()
+                memoryConversationController.resetOnSignOut()
                 selfUpdateController.resetOnSignOut()
                 _activeConversationId.value = null
                 _conversationTurns.value = emptyList()
@@ -1073,22 +1091,6 @@ class AciViewModel(
     fun archiveMemoryItem(item: PersistentMemoryItem) =
         memoryConversationController.archiveMemoryItem(item)
 
-    fun refreshKnowledgeFreshness() = knowledgeFreshnessController.refreshStatus()
-
-    fun updateKnowledgeLiveQuery(query: String) = knowledgeFreshnessController.updateLiveQuery(query)
-
-    fun runKnowledgeLiveRetrieval() = knowledgeFreshnessController.runLiveRetrieval()
-
-    fun refreshOutdatedKnowledge() = knowledgeFreshnessController.refreshOutdated()
-
-    fun loadKnowledgeItemVersions(itemId: String, title: String) =
-        knowledgeFreshnessController.loadVersions(itemId, title)
-
-    fun dismissKnowledgeItemVersions() = knowledgeFreshnessController.dismissVersions()
-
-    fun cancelImprovementMission(missionId: String, reason: String? = null) =
-        selfImprovementController.cancelMission(missionId, reason)
-
     fun saveWorkerUrl(rawUrl: String, runProbeAfterSave: Boolean = true) {
         viewModelScope.launch {
             val trimmed = rawUrl.trim()
@@ -1102,6 +1104,7 @@ class AciViewModel(
                 selfImprovementController.resetOnUrlClearedOrSignOut()
                 workspaceController.resetOnUrlClearedOrSignOut()
                 knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
+                microworkerController.resetOnUrlClearedOrSignOut()
                 _uiNotice.value = "Cleared backend endpoint URL."
             } else if (runProbeAfterSave) {
                 probeBackendHealth(overrideUrl = trimmed)
@@ -1374,6 +1377,23 @@ class AciViewModel(
 
     fun stepImprovementMission(missionId: String) = selfImprovementController.stepMission(missionId)
 
+    fun cancelImprovementMission(missionId: String, reason: String? = null) =
+        selfImprovementController.cancelMission(missionId, reason)
+
+    fun refreshKnowledgeFreshness() = knowledgeFreshnessController.refreshStatus()
+
+    fun updateKnowledgeLiveQuery(query: String) = knowledgeFreshnessController.updateLiveQuery(query)
+
+    fun runKnowledgeLiveRetrieval(queryOverride: String? = null) =
+        knowledgeFreshnessController.runLiveRetrieval(queryOverride)
+
+    fun refreshOutdatedKnowledge() = knowledgeFreshnessController.refreshOutdated()
+
+    fun loadKnowledgeItemVersions(itemId: String, title: String) =
+        knowledgeFreshnessController.loadVersions(itemId, title)
+
+    fun dismissKnowledgeItemVersions() = knowledgeFreshnessController.dismissVersions()
+
     fun updateImprovementLearningQuery(query: String) = selfImprovementController.updateLearningQuery(query)
 
     fun searchImprovementLearning() = selfImprovementController.searchLearning()
@@ -1497,6 +1517,22 @@ class AciViewModel(
         workspaceController.approveAndMarkOpportunity(id, targetStatus)
 
     fun deleteIncomeOpportunity(id: String) = workspaceController.deleteOpportunity(id)
+
+    fun refreshMicroworker() = microworkerController.refreshAll()
+
+    fun updateMicroworkerAssistTitle(value: String) = microworkerController.updateAssistTitle(value)
+
+    fun updateMicroworkerAssistReward(value: String) = microworkerController.updateAssistRewardText(value)
+
+    fun updateMicroworkerAssistProofType(value: String) = microworkerController.updateAssistProofType(value)
+
+    fun updateMicroworkerAssistInstructions(value: String) = microworkerController.updateAssistInstructions(value)
+
+    fun analyzeMicroworkerPastedTask() = microworkerController.analyzePastedTask()
+
+    fun updateMicroworkerProofDraft(value: String) = microworkerController.updateProofDraft(value)
+
+    fun toggleMicroworkerOwnerReviewed(checked: Boolean) = microworkerController.toggleOwnerReviewedDraft(checked)
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

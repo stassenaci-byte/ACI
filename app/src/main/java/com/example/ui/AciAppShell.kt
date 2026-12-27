@@ -72,6 +72,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncomeScreen
 import com.example.ui.screens.IntegrationsScreen
 import com.example.ui.screens.KnowledgeScreen
+import com.example.ui.screens.MicroworkerScreen
 import com.example.ui.screens.SelfImprovementScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageScreen
@@ -92,6 +93,7 @@ object AciRoutes {
     const val ROUTE_TASKS = "tasks"
     const val ROUTE_INTEGRATIONS = "integrations"
     const val ROUTE_INCOME = "income"
+    const val ROUTE_MICROWORKER = "microworker"
     const val ROUTE_DRAWING = "drawing"
 }
 
@@ -153,6 +155,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         currentRoute == AciRoutes.ROUTE_TASKS ||
         currentRoute == AciRoutes.ROUTE_INTEGRATIONS ||
         currentRoute == AciRoutes.ROUTE_INCOME ||
+        currentRoute == AciRoutes.ROUTE_MICROWORKER ||
         currentRoute == AciRoutes.ROUTE_DRAWING
 
     val context = LocalContext.current
@@ -190,6 +193,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val isLoadingConversations by viewModel.isLoadingConversations.collectAsStateWithLifecycle()
     val persistentMemoryState by viewModel.persistentMemoryState.collectAsStateWithLifecycle()
     val knowledgeFreshnessState by viewModel.knowledgeFreshnessState.collectAsStateWithLifecycle()
+    val microworkerState by viewModel.microworkerState.collectAsStateWithLifecycle()
     val isRestoredFromCache by viewModel.isRestoredFromCache.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
@@ -242,6 +246,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_TASKS -> stringResource(R.string.nav_tasks)
         AciRoutes.ROUTE_INTEGRATIONS -> stringResource(R.string.nav_integrations)
         AciRoutes.ROUTE_INCOME -> stringResource(R.string.nav_income)
+        AciRoutes.ROUTE_MICROWORKER -> stringResource(R.string.nav_microworker)
         AciRoutes.ROUTE_DRAWING -> stringResource(R.string.nav_drawing)
         else -> "ACI"
     }
@@ -655,7 +660,11 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onRefresh = viewModel::refreshIntegrations,
                                 onToggleApproval = viewModel::toggleIntegrationApproval,
                                 onTestRoute = viewModel::runAiRoutePreview,
-                                onNavigateToSettings = { openSettings() }
+                                onNavigateToSettings = { openSettings() },
+                                onNavigateToMicroworker = {
+                                    navController.navigate(AciRoutes.ROUTE_MICROWORKER) { launchSingleTop = true }
+                                    viewModel.refreshMicroworker()
+                                }
                             )
                         }
 
@@ -669,6 +678,26 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onClearRiskAssessment = viewModel::clearIncomeRiskAssessment,
                                 onApproveStatus = viewModel::approveAndMarkIncomeOpportunity,
                                 onDeleteOpportunity = viewModel::deleteIncomeOpportunity,
+                                onNavigateToSettings = { openSettings() },
+                                onNavigateToMicroworker = {
+                                    navController.navigate(AciRoutes.ROUTE_MICROWORKER) { launchSingleTop = true }
+                                    viewModel.refreshMicroworker()
+                                }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_MICROWORKER) {
+                            MicroworkerScreen(
+                                connectionState = connectionState,
+                                state = microworkerState,
+                                onRefresh = viewModel::refreshMicroworker,
+                                onAssistTitleChange = viewModel::updateMicroworkerAssistTitle,
+                                onAssistRewardChange = viewModel::updateMicroworkerAssistReward,
+                                onAssistProofTypeChange = viewModel::updateMicroworkerAssistProofType,
+                                onAssistInstructionsChange = viewModel::updateMicroworkerAssistInstructions,
+                                onAnalyzePastedTask = viewModel::analyzeMicroworkerPastedTask,
+                                onProofDraftChange = viewModel::updateMicroworkerProofDraft,
+                                onToggleOwnerReviewed = viewModel::toggleMicroworkerOwnerReviewed,
                                 onNavigateToSettings = { openSettings() }
                             )
                         }

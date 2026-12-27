@@ -1,9 +1,14 @@
 package com.example
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -104,10 +109,18 @@ class KnowledgeFreshnessAndroidTest {
             )
         )
 
+        val connected = BackendConnectionState.Connected(
+            endpointUrl = "https://aci.example.workers.dev",
+            latencyMs = 42L,
+            workerVersion = "0.1.0",
+            d1Ready = true,
+            r2Ready = false,
+            checkedAtMillis = 1798124400000L
+        )
         composeRule.setContent {
             AciTheme {
                 KnowledgeScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
+                    connectionState = connected,
                     memoryState = MemoryTelemetryState(),
                     stagedFileCount = 0,
                     sessionTurnCount = 2,
@@ -121,20 +134,21 @@ class KnowledgeFreshnessAndroidTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("knowledge_utc_clock").assertIsDisplayed()
+        composeRule.onNodeWithTag("knowledge_utc_clock").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("2026-12-24T15:00:00Z").assertIsDisplayed()
         composeRule.onNodeWithText("CURRENT 4").assertIsDisplayed()
         composeRule.onNodeWithText("OUTDATED 1").assertIsDisplayed()
         composeRule.onNodeWithText("CONFLICT 1").assertIsDisplayed()
-        composeRule.onNodeWithText("1 EUR = 1.095 USD").assertIsDisplayed()
-        composeRule.onNodeWithText("Recent Retrieval Warnings (1)").assertIsDisplayed()
-
         composeRule.onNodeWithTag("knowledge_live_retrieve_button")
+            .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.onNodeWithTag("knowledge_refresh_outdated_button")
+            .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
+        composeRule.onNodeWithText("1 EUR = 1.095 USD").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Recent Retrieval Warnings (1)").performScrollTo().assertIsDisplayed()
         composeRule.waitForIdle()
 
         assertTrue(retrievedClicked)
@@ -173,10 +187,19 @@ class KnowledgeFreshnessAndroidTest {
             )
         )
 
+        val connected = BackendConnectionState.Connected(
+            endpointUrl = "https://aci.example.workers.dev",
+            latencyMs = 42L,
+            workerVersion = "0.1.0",
+            d1Ready = true,
+            r2Ready = false,
+            checkedAtMillis = 1798124400000L
+        )
         composeRule.setContent {
+            var activeVersionTitle by remember { mutableStateOf<String?>(item.title) }
             AciTheme {
                 KnowledgeScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
+                    connectionState = connected,
                     memoryState = MemoryTelemetryState(),
                     stagedFileCount = 0,
                     sessionTurnCount = 0,
@@ -184,20 +207,24 @@ class KnowledgeFreshnessAndroidTest {
                     onNavigateToSettings = {},
                     persistentMemoryState = PersistentMemoryUiState(items = listOf(item)),
                     knowledgeFreshnessState = KnowledgeFreshnessUiState(
-                        activeVersionTitle = item.title,
+                        activeVersionTitle = activeVersionTitle,
                         activeVersions = versions
                     ),
-                    onOpenMemoryVersions = { openedItemId = it.id }
+                    onOpenMemoryVersions = { openedItemId = it.id },
+                    onDismissMemoryVersions = { activeVersionTitle = null }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Revision history · TypeScript latest release").assertIsDisplayed()
-        composeRule.onNodeWithText("TypeScript 5.8.0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Revision History: TypeScript latest release").assertIsDisplayed()
+        composeRule.onNodeWithText("TypeScript 5.8.0").assertIsDisplayed()
         composeRule.onNodeWithText("Close").performClick()
+        composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("memory_history_button_mem-42").performScrollTo()
+        composeRule.onNode(
+            hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        ).performScrollToNode(hasTestTag("memory_history_button_mem-42"))
         composeRule.onNodeWithTag("memory_history_button_mem-42")
             .assertHeightIsAtLeast(48.dp)
             .performClick()
@@ -209,19 +236,27 @@ class KnowledgeFreshnessAndroidTest {
         var recordedDecision: Triple<String, String, String?>? = null
         var cancelledMissionId: String? = null
 
+        val connected = BackendConnectionState.Connected(
+            endpointUrl = "https://aci.example.workers.dev",
+            latencyMs = 42L,
+            workerVersion = "0.1.0",
+            d1Ready = true,
+            r2Ready = false,
+            checkedAtMillis = 1798124400000L
+        )
         val proposal = ImprovementProposalItem(
             id = "prop-99",
             title = "Remove hardcoded cutoff date",
             category = "reliability",
-            status = "awaiting_approval",
-            severity = "low",
+            severity = "high",
             riskLevel = "low",
+            status = "awaiting_approval",
             problemDescription = "Static cutoff text found.",
             proposedSolution = "Inject dynamic UTC clock.",
-            expectedBenefits = "Avoid stale date behavior.",
+            expectedBenefits = "Always uses current system UTC date.",
             riskAssessment = "Low risk additive fix.",
-            effortEstimate = "small",
-            acceptanceCriteria = "UTC clock is dynamic.",
+            effortEstimate = "XS",
+            acceptanceCriteria = "No static cutoff remains.",
             verificationMethod = "Unit tests",
             priorityScore = 90,
             impactScore = 88
@@ -246,26 +281,26 @@ class KnowledgeFreshnessAndroidTest {
             title = "Continuous freshness check",
             objective = "Monitor live retrieval health",
             status = "active",
-            priority = 1,
+            priority = 80,
             concurrencyLimit = 1,
             maxRetries = 2,
             activeTaskCount = 1,
             updatedAtMillis = 1798124400000L
         )
 
-        val selectedDetail = mutableStateOf<ImprovementProposalDetail?>(detail)
         composeRule.setContent {
+            var activeDetail by remember { mutableStateOf<ImprovementProposalDetail?>(detail) }
             AciTheme {
                 SelfImprovementScreen(
-                    connectionState = BackendConnectionState.Connected("https://aci.example.workers.dev", latencyMs = 120, workerVersion = "test", d1Ready = true, r2Ready = false, checkedAtMillis = 1798124400000L),
+                    connectionState = connected,
                     state = SelfImprovementUiState(
-                        selectedDetail = selectedDetail.value,
+                        selectedDetail = activeDetail,
                         missions = listOf(mission)
                     ),
                     onRefresh = {},
                     onRunAnalysis = {},
                     onOpenProposal = {},
-                    onDismissProposal = { selectedDetail.value = null },
+                    onDismissProposal = { activeDetail = null },
                     onPlanProposal = {},
                     onDecideProposal = { id, decision, note ->
                         recordedDecision = Triple(id, decision, note)
@@ -283,7 +318,9 @@ class KnowledgeFreshnessAndroidTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("https://github.com/stassenaci-byte/ACI/pull/12").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("https://github.com/stassenaci-byte/ACI/pull/12")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("si_request_changes_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("si_revision_note_input")
@@ -298,9 +335,8 @@ class KnowledgeFreshnessAndroidTest {
         assertEquals("request_changes", recordedDecision?.second)
         assertEquals("Add edge-case test for empty API response", recordedDecision?.third)
 
-        // Dismiss the proposal dialog and reuse the same composition for mission controls.
+        // Dismiss dialog via state callback to verify Mission cancel button
         composeRule.onNodeWithText("Close").performClick()
-        composeRule.waitForIdle()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("si_tab_missions").performClick()
         composeRule.waitForIdle()
