@@ -3,6 +3,7 @@ name: ACI Opportunity Test Deploy
 on:
   push:
     branches:
+      - main
       - aci-opportunity-monitor-android-ci-fix
     paths:
       - "backend/**"
