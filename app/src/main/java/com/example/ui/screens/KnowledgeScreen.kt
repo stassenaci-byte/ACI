@@ -866,14 +866,19 @@ private fun KnowledgeIntelligenceCard(
                 Button(
                     onClick = onRunLiveRetrieval,
                     enabled = !state.isRetrieving && state.liveQuery.isNotBlank(),
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("knowledge_live_retrieve_button")
                 ) {
                     Text(if (state.isRetrieving) "Retrieving…" else "Retrieve live")
                 }
                 TextButton(
                     onClick = onRefreshOutdated,
                     enabled = !state.isRefreshingOutdated,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("knowledge_refresh_outdated_button")
                 ) {
                     Text(if (state.isRefreshingOutdated) "Refreshing…" else "Refresh outdated")
                 }
