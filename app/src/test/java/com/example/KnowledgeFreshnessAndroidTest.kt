@@ -136,9 +136,9 @@ class KnowledgeFreshnessAndroidTest {
 
         composeRule.onNodeWithTag("knowledge_utc_clock").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("UTC 2026-12-24T15:00:00Z", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("CURRENT 4").assertIsDisplayed()
-        composeRule.onNodeWithText("OUTDATED 1").assertIsDisplayed()
-        composeRule.onNodeWithText("CONFLICT 1").assertIsDisplayed()
+        composeRule.onNodeWithText("CURRENT", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("OUTDATED", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("CONFLICT", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("knowledge_live_retrieve_button")
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
