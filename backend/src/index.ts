@@ -135,6 +135,7 @@ import { listMissions } from "./db/improvements.js";
 import { runMissionSchedulerStep } from "./ai/improvement-engine.js";
 import { runDueTasksBatch } from "./ai/task-executor.js";
 import { handleListKnowledge, handleReadKnowledge, handleWriteKnowledge } from "./routes/knowledge.js";
+import { handleMicroworkerRead } from "./routes/microworker.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -268,6 +269,9 @@ export function createWorkerRouter(): Router {
   router.delete("/v1/memory/items/:itemId", withDatabase(handleArchiveMemoryItem));
   router.post("/v1/memory/retrieve", withDatabase(handleRetrieveMemoryContext));
   router.get("/v1/memory/evaluations", withDatabase(handleListResponseEvaluations));
+
+  // Microworker employer-account read connector (owner authenticated; GET only)
+  router.get("/v1/microworker/:resource", handleMicroworkerRead);
 
   // Autonomous Storage Manager & Resilience
   router.get("/v1/storage/status", withDatabase(handleStorageStatus));
