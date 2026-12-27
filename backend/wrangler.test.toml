@@ -25,10 +25,11 @@ database_name = "aci-test-db"
 database_id = "4a51965d-eae0-4413-b360-a07f778849f9"
 migrations_dir = "migrations"
 
-# Test-only conservative Cron Trigger for resuming active self-improvement missions.
-# Never enabled in production wrangler.toml / wrangler.storage.toml.
+# Test-only Cron Trigger for active self-improvement tasks and due opportunity-monitor cycles.
+# The monitor enforces its own per-owner interval (default 60 minutes), so this tick is a safe scheduler check.
+# Never enabled in production wrangler.toml / wrangler.storage.toml without a separate production rollout.
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["*/15 * * * *"]
 
 # Optional isolated test R2 buckets — uncomment all three ONLY after activating R2 in Cloudflare
 # and creating these exact test-only buckets.
