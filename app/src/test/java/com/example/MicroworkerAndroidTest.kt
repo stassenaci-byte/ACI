@@ -374,7 +374,7 @@ class MicroworkerAndroidTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("CONNECTED").assertIsDisplayed()
+        composeRule.onNodeWithText("AUTH VERIFIED").assertIsDisplayed()
         composeRule.onNodeWithText("GET-ONLY · FINANCE DISABLED").assertIsDisplayed()
         composeRule.onNodeWithTag("microworker_refresh_button").assertHeightIsAtLeast(48.dp)
 
