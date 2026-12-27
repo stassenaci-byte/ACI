@@ -44,7 +44,7 @@ test("aci-updates-production-deploy.yml enforces environment approval, read-only
   assert.match(yaml, /--include-mcp/);
   assert.match(yaml, /wrangler rollback/);
   assert.match(yaml, /\/v1\/updates\/latest/);
-  assert.match(yaml, /\/v1\/mcp\/microworker\/status/);
+  assert.match(yaml, /verify-deployment\.mjs --url "\$ACI_WORKER_URL" --strict/);
 
   // Status guard must prevent silent green when skipped or failed
   assert.match(yaml, /deployment-status-guard:/);
