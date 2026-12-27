@@ -1,0 +1,551 @@
+export type ImageLicenseFilter = "all" | "commercial" | "public_domain";
+export type ImageSourceFilter = "all" | "openverse" | "wikimedia";
+
+export interface ImageSearchCandidate {
+  id: string;
+  title: string;
+  thumbnail_url: string;
+  original_url: string;
+  source_page_url: string;
+  source_name: string;
+  provider: "openverse" | "wikimedia";
+  creator: string | null;
+  license: string;
+  license_url: string | null;
+  attribution: string;
+  width: number | null;
+  height: number | null;
+  tags: string[];
+  commercial_friendly: boolean;
+  relevance_score: number;
+}
+
+export interface ImageSearchResult {
+  query: string;
+  license_filter: ImageLicenseFilter;
+  source_filter: ImageSourceFilter;
+  cached: boolean;
+  cache_age_seconds: number;
+  providers_queried: string[];
+  warnings: string[];
+  candidates: ImageSearchCandidate[];
+  fetched_at: number;
+}
+
+const IMAGE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const FETCH_TIMEOUT_MS = 10_000;
+const MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
+
+const PRIVATE_HOST_PATTERNS = [
+  /^localhost$/i,
+  /\.local$/i,
+  /\.internal$/i,
+  /^127\./,
+  /^10\./,
+  /^192\.168\./,
+  /^169\.254\./,
+  /^172\.(1[6-9]|2\d|3[0-1])\./,
+  /^0\./,
+  /^\[?::1\]?$/,
+  /^\[?fe80:/i,
+  /^\[?fc00:/i,
+  /^\[?fd/i,
+];
+
+export function isSafeHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || !host.includes(".")) {
+      if (!host.includes(":")) return null;
+    }
+    if (PRIVATE_HOST_PATTERNS.some((re) => re.test(host))) return null;
+    if (host === "metadata.google.internal") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function isCommercialLicense(license: string): boolean {
+  const lower = license.trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.includes("-nc") || lower.includes("noncommercial") || lower.includes("non-commercial")) {
+    return false;
+  }
+  return (
+    lower.includes("cc0") ||
+    lower.includes("pdm") ||
+    lower.includes("public domain") ||
+    lower.includes("by") ||
+    lower === "public_domain"
+  );
+}
+
+function isPublicDomainLicense(license: string): boolean {
+  const lower = license.trim().toLowerCase();
+  return lower.includes("cc0") || lower.includes("pdm") || lower.includes("public domain");
+}
+
+function matchesLicenseFilter(license: string, filter: ImageLicenseFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "public_domain") return isPublicDomainLicense(license);
+  return isCommercialLicense(license);
+}
+
+function computeRelevanceScore(
+  query: string,
+  title: string,
+  tags: string[],
+  width: number | null,
+  height: number | null,
+  license: string
+): number {
+  const qTokens = query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+  const titleLower = title.toLowerCase();
+  const tagText = tags.join(" ").toLowerCase();
+  let score = 10;
+
+  for (const token of qTokens) {
+    if (titleLower.includes(token)) score += 20;
+    if (tagText.includes(token)) score += 8;
+  }
+
+  if (width && height) {
+    const area = width * height;
+    if (area >= 800 * 600) score += 12;
+    else if (area >= 400 * 300) score += 6;
+    const ratio = width / Math.max(1, height);
+    if (ratio >= 0.5 && ratio <= 2.4) score += 4;
+  }
+
+  if (isPublicDomainLicense(license)) score += 10;
+  else if (isCommercialLicense(license)) score += 6;
+
+  return score;
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs = FETCH_TIMEOUT_MS
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetchImpl(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "ACI-Android/1.0 (+https://github.com/stassenaci-byte/ACI)",
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return await resp.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface OpenverseResult {
+  id?: string;
+  title?: string;
+  url?: string;
+  thumbnail?: string;
+  foreign_landing_url?: string;
+  creator?: string | null;
+  license?: string;
+  license_version?: string | null;
+  license_url?: string | null;
+  attribution?: string | null;
+  width?: number | null;
+  height?: number | null;
+  source?: string | null;
+  provider?: string | null;
+  tags?: Array<{ name?: string }>;
+}
+
+async function searchOpenverse(
+  query: string,
+  limit: number,
+  licenseFilter: ImageLicenseFilter,
+  fetchImpl: typeof fetch
+): Promise<ImageSearchCandidate[]> {
+  const params = new URLSearchParams({
+    q: query,
+    page_size: String(Math.min(20, Math.max(6, limit * 2))),
+    mature: "false",
+  });
+  if (licenseFilter === "commercial") {
+    params.set("license_type", "commercial");
+  } else if (licenseFilter === "public_domain") {
+    params.set("license", "cc0,pdm");
+  }
+
+  const endpoint = `https://api.openverse.org/v1/images/?${params.toString()}`;
+  const json = (await fetchJsonWithTimeout(endpoint, fetchImpl)) as {
+    results?: OpenverseResult[];
+  };
+  const results = Array.isArray(json?.results) ? json.results : [];
+  const out: ImageSearchCandidate[] = [];
+
+  for (const item of results) {
+    const originalUrl = isSafeHttpsUrl(item.url);
+    const thumbUrl = isSafeHttpsUrl(item.thumbnail) ?? originalUrl;
+    const sourcePage = isSafeHttpsUrl(item.foreign_landing_url) ?? originalUrl;
+    if (!originalUrl || !thumbUrl || !sourcePage) continue;
+
+    const licenseBase = (item.license ?? "unknown").toUpperCase();
+    const license = item.license_version ? `${licenseBase} ${item.license_version}` : licenseBase;
+    if (!matchesLicenseFilter(license, licenseFilter)) continue;
+
+    const title = (item.title?.trim() || query).slice(0, 140);
+    const tags = Array.isArray(item.tags)
+      ? item.tags
+          .map((t) => (typeof t?.name === "string" ? t.name.trim() : ""))
+          .filter(Boolean)
+          .slice(0, 6)
+      : [];
+    const width = typeof item.width === "number" && item.width > 0 ? Math.round(item.width) : null;
+    const height = typeof item.height === "number" && item.height > 0 ? Math.round(item.height) : null;
+    const creator = item.creator?.trim() || null;
+    const attribution =
+      item.attribution?.trim().slice(0, 260) ||
+      `${title}${creator ? ` by ${creator}` : ""} (${license}) via ${item.source || "Openverse"}`;
+
+    out.push({
+      id: `ov_${item.id ?? crypto.randomUUID()}`,
+      title,
+      thumbnail_url: thumbUrl,
+      original_url: originalUrl,
+      source_page_url: sourcePage,
+      source_name: (item.source || item.provider || "Openverse").slice(0, 60),
+      provider: "openverse",
+      creator,
+      license,
+      license_url: isSafeHttpsUrl(item.license_url),
+      attribution,
+      width,
+      height,
+      tags,
+      commercial_friendly: isCommercialLicense(license),
+      relevance_score: computeRelevanceScore(query, title, tags, width, height, license),
+    });
+  }
+
+  return out;
+}
+
+interface WikimediaPage {
+  pageid?: number;
+  title?: string;
+  imageinfo?: Array<{
+    url?: string;
+    thumburl?: string;
+    descriptionurl?: string;
+    width?: number;
+    height?: number;
+    extmetadata?: {
+      LicenseShortName?: { value?: string };
+      LicenseUrl?: { value?: string };
+      Artist?: { value?: string };
+      ImageDescription?: { value?: string };
+    };
+  }>;
+}
+
+function stripHtmlTags(raw: string | undefined): string {
+  if (!raw) return "";
+  return raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function searchWikimediaCommons(
+  query: string,
+  limit: number,
+  licenseFilter: ImageLicenseFilter,
+  fetchImpl: typeof fetch
+): Promise<ImageSearchCandidate[]> {
+  const params = new URLSearchParams({
+    action: "query",
+    format: "json",
+    generator: "search",
+    gsrnamespace: "6",
+    gsrlimit: String(Math.min(20, Math.max(6, limit * 2))),
+    gsrsearch: `${query} filetype:bitmap`,
+    prop: "imageinfo",
+    iiprop: "url|size|extmetadata",
+    iiurlwidth: "480",
+    origin: "*",
+  });
+
+  const endpoint = `https://commons.wikimedia.org/w/api.php?${params.toString()}`;
+  const json = (await fetchJsonWithTimeout(endpoint, fetchImpl)) as {
+    error?: { code?: string; info?: string };
+    query?: { pages?: Record<string, WikimediaPage> };
+  };
+
+  if (json?.error) {
+    throw new Error(json.error.code || json.error.info || "Wikimedia error");
+  }
+
+  const pages = Object.values(json?.query?.pages ?? {});
+  const out: ImageSearchCandidate[] = [];
+
+  for (const page of pages) {
+    const info = page.imageinfo?.[0];
+    if (!info) continue;
+    const originalUrl = isSafeHttpsUrl(info.url);
+    const thumbUrl = isSafeHttpsUrl(info.thumburl) ?? originalUrl;
+    const sourcePage = isSafeHttpsUrl(info.descriptionurl) ?? originalUrl;
+    if (!originalUrl || !thumbUrl || !sourcePage) continue;
+
+    const meta = info.extmetadata ?? {};
+    const license = stripHtmlTags(meta.LicenseShortName?.value) || "Wikimedia Commons";
+    if (!matchesLicenseFilter(license, licenseFilter)) continue;
+
+    const title = (page.title?.replace(/^File:/i, "").trim() || query).slice(0, 140);
+    const creator = stripHtmlTags(meta.Artist?.value).slice(0, 100) || null;
+    const width = typeof info.width === "number" && info.width > 0 ? Math.round(info.width) : null;
+    const height = typeof info.height === "number" && info.height > 0 ? Math.round(info.height) : null;
+
+    out.push({
+      id: `wm_${page.pageid ?? crypto.randomUUID()}`,
+      title,
+      thumbnail_url: thumbUrl,
+      original_url: originalUrl,
+      source_page_url: sourcePage,
+      source_name: "Wikimedia Commons",
+      provider: "wikimedia",
+      creator,
+      license,
+      license_url: isSafeHttpsUrl(meta.LicenseUrl?.value),
+      attribution: `${title}${creator ? ` by ${creator}` : ""} (${license}) via Wikimedia Commons`,
+      width,
+      height,
+      tags: [],
+      commercial_friendly: isCommercialLicense(license),
+      relevance_score: computeRelevanceScore(query, title, [], width, height, license),
+    });
+  }
+
+  return out;
+}
+
+function buildCacheKey(query: string, license: ImageLicenseFilter, source: ImageSourceFilter): string {
+  const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
+  return `${source}:${license}:${normalized}`;
+}
+
+export async function searchPublicImages(
+  db: D1Database | undefined,
+  options: {
+    query: string;
+    limit?: number;
+    license?: ImageLicenseFilter;
+    source?: ImageSourceFilter;
+    bypassCache?: boolean;
+    nowMs?: number;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<ImageSearchResult> {
+  const query = options.query.trim().slice(0, 160);
+  const limit = Math.min(12, Math.max(1, Math.round(options.limit ?? 8)));
+  const licenseFilter: ImageLicenseFilter = options.license ?? "all";
+  const sourceFilter: ImageSourceFilter = options.source ?? "all";
+  const nowMs = options.nowMs ?? Date.now();
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const cacheKey = buildCacheKey(query, licenseFilter, sourceFilter);
+
+  if (!options.bypassCache && db && typeof db.prepare === "function") {
+    const cachedRow = await db
+      .prepare(
+        `SELECT results_json, source_id, fetched_at, expires_at
+         FROM image_search_cache
+         WHERE cache_key = ? AND expires_at > ?
+         LIMIT 1`
+      )
+      .bind(cacheKey, nowMs)
+      .first<{ results_json: string; source_id: string; fetched_at: number; expires_at: number }>();
+
+    if (cachedRow) {
+      try {
+        const parsed = JSON.parse(cachedRow.results_json) as ImageSearchCandidate[];
+        if (Array.isArray(parsed)) {
+          return {
+            query,
+            license_filter: licenseFilter,
+            source_filter: sourceFilter,
+            cached: true,
+            cache_age_seconds: Math.max(0, Math.round((nowMs - cachedRow.fetched_at) / 1000)),
+            providers_queried: cachedRow.source_id.split(",").filter(Boolean),
+            warnings: [],
+            candidates: parsed.slice(0, limit),
+            fetched_at: cachedRow.fetched_at,
+          };
+        }
+      } catch {
+        // Corrupt cache entry ignored; refetch live.
+      }
+    }
+  }
+
+  const warnings: string[] = [];
+  const providersQueried: string[] = [];
+  let candidates: ImageSearchCandidate[] = [];
+
+  const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "openverse";
+  const shouldTryWikimedia = sourceFilter === "all" || sourceFilter === "wikimedia";
+
+  if (shouldTryOpenverse) {
+    providersQueried.push("openverse");
+    try {
+      const ov = await searchOpenverse(query, limit, licenseFilter, fetchImpl);
+      candidates = candidates.concat(ov);
+    } catch (err) {
+      warnings.push(
+        `Openverse search unavailable (${err instanceof Error ? err.message : "network error"}).`
+      );
+    }
+  }
+
+  // Query Wikimedia Commons when explicitly requested or when Openverse returned few results.
+  if (shouldTryWikimedia && (sourceFilter === "wikimedia" || candidates.length < Math.min(limit, 4))) {
+    providersQueried.push("wikimedia");
+    try {
+      const wm = await searchWikimediaCommons(query, limit, licenseFilter, fetchImpl);
+      candidates = candidates.concat(wm);
+    } catch (err) {
+      warnings.push(
+        `Wikimedia Commons fallback unavailable (${err instanceof Error ? err.message : "rate limited"}).`
+      );
+    }
+  }
+
+  // Deduplicate by original URL and sort by relevance.
+  const seen = new Set<string>();
+  const deduped: ImageSearchCandidate[] = [];
+  for (const c of candidates) {
+    const key = c.original_url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(c);
+  }
+  deduped.sort((a, b) => b.relevance_score - a.relevance_score);
+  const topCandidates = deduped.slice(0, 12);
+
+  if (topCandidates.length > 0 && db && typeof db.prepare === "function") {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO image_search_cache (
+             cache_key, query_normalized, license_filter, source_id, results_json, total_count, fetched_at, expires_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(cache_key) DO UPDATE SET
+             source_id = excluded.source_id,
+             results_json = excluded.results_json,
+             total_count = excluded.total_count,
+             fetched_at = excluded.fetched_at,
+             expires_at = excluded.expires_at`
+        )
+        .bind(
+          cacheKey,
+          query.trim().toLowerCase().replace(/\s+/g, " "),
+          licenseFilter,
+          providersQueried.join(","),
+          JSON.stringify(topCandidates),
+          topCandidates.length,
+          nowMs,
+          nowMs + IMAGE_CACHE_TTL_MS
+        )
+        .run();
+    } catch {
+      // Cache write failure is non-fatal.
+    }
+  }
+
+  return {
+    query,
+    license_filter: licenseFilter,
+    source_filter: sourceFilter,
+    cached: false,
+    cache_age_seconds: 0,
+    providers_queried: providersQueried,
+    warnings,
+    candidates: topCandidates.slice(0, limit),
+    fetched_at: nowMs,
+  };
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function fetchSafeImageAsBase64(
+  rawUrl: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ base64: string; mimeType: string; byteSize: number; safeUrl: string }> {
+  const safeUrl = isSafeHttpsUrl(rawUrl);
+  if (!safeUrl) {
+    throw new Error("Only safe public HTTPS image URLs are allowed.");
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const resp = await fetchImpl(safeUrl, {
+      method: "GET",
+      redirect: "follow",
+      headers: {
+        Accept: "image/jpeg,image/png,image/webp,image/gif,image/*",
+        "User-Agent": "ACI-Android/1.0 (+https://github.com/stassenaci-byte/ACI)",
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`Image fetch failed with HTTP ${resp.status}.`);
+    }
+    if (resp.url && !isSafeHttpsUrl(resp.url)) {
+      throw new Error("Redirected image URL failed safety verification.");
+    }
+    const contentType = (resp.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!contentType.startsWith("image/")) {
+      throw new Error(`URL did not return an image (content-type: ${contentType || "unknown"}).`);
+    }
+    const declaredLength = Number(resp.headers.get("content-length") ?? 0);
+    if (declaredLength > MAX_DOWNLOAD_BYTES) {
+      throw new Error("Image exceeds the 4 MB vision analysis safety limit.");
+    }
+    const buf = await resp.arrayBuffer();
+    if (buf.byteLength === 0) {
+      throw new Error("Image response was empty.");
+    }
+    if (buf.byteLength > MAX_DOWNLOAD_BYTES) {
+      throw new Error("Image exceeds the 4 MB vision analysis safety limit.");
+    }
+    return {
+      base64: arrayBufferToBase64(buf),
+      mimeType: contentType,
+      byteSize: buf.byteLength,
+      safeUrl: resp.url && isSafeHttpsUrl(resp.url) ? resp.url : safeUrl,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

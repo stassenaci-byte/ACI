@@ -69,6 +69,7 @@ import com.example.ui.screens.CreationsScreen
 import com.example.ui.screens.DrawingStudioScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ImageStudioScreen
 import com.example.ui.screens.IncomeScreen
 import com.example.ui.screens.IntegrationsScreen
 import com.example.ui.screens.KnowledgeScreen
@@ -95,6 +96,7 @@ object AciRoutes {
     const val ROUTE_INCOME = "income"
     const val ROUTE_MICROWORKER = "microworker"
     const val ROUTE_DRAWING = "drawing"
+    const val ROUTE_IMAGES = "images"
 }
 
 private data class TopLevelDestination(
@@ -156,7 +158,8 @@ fun AciAppShell(viewModel: AciViewModel) {
         currentRoute == AciRoutes.ROUTE_INTEGRATIONS ||
         currentRoute == AciRoutes.ROUTE_INCOME ||
         currentRoute == AciRoutes.ROUTE_MICROWORKER ||
-        currentRoute == AciRoutes.ROUTE_DRAWING
+        currentRoute == AciRoutes.ROUTE_DRAWING ||
+        currentRoute == AciRoutes.ROUTE_IMAGES
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -194,6 +197,12 @@ fun AciAppShell(viewModel: AciViewModel) {
     val persistentMemoryState by viewModel.persistentMemoryState.collectAsStateWithLifecycle()
     val knowledgeFreshnessState by viewModel.knowledgeFreshnessState.collectAsStateWithLifecycle()
     val microworkerState by viewModel.microworkerState.collectAsStateWithLifecycle()
+    val imageStudioState by viewModel.imageStudioState.collectAsStateWithLifecycle()
+    val aiUsage by viewModel.aiUsage.collectAsStateWithLifecycle()
+    val isLoadingAiUsage by viewModel.isLoadingAiUsage.collectAsStateWithLifecycle()
+    val isSavingAiSettings by viewModel.isSavingAiSettings.collectAsStateWithLifecycle()
+    val aiUsageError by viewModel.aiUsageError.collectAsStateWithLifecycle()
+    val selectedChatProvider by viewModel.selectedChatProvider.collectAsStateWithLifecycle()
     val isRestoredFromCache by viewModel.isRestoredFromCache.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val pendingOAuthUrl by viewModel.pendingOAuthUrl.collectAsStateWithLifecycle()
@@ -248,6 +257,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_INCOME -> stringResource(R.string.nav_income)
         AciRoutes.ROUTE_MICROWORKER -> stringResource(R.string.nav_microworker)
         AciRoutes.ROUTE_DRAWING -> stringResource(R.string.nav_drawing)
+        AciRoutes.ROUTE_IMAGES -> stringResource(R.string.nav_images)
         else -> "ACI"
     }
 
@@ -427,11 +437,21 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onNavigateToIntegrations = {
                                     navController.navigate(AciRoutes.ROUTE_INTEGRATIONS) { launchSingleTop = true }
                                     viewModel.refreshIntegrations()
+                                    viewModel.refreshAiUsage()
                                 },
                                 onNavigateToIncome = {
                                     navController.navigate(AciRoutes.ROUTE_INCOME) { launchSingleTop = true }
                                     viewModel.refreshIncomeOpportunities()
-                                }
+                                },
+                                onNavigateToImages = {
+                                    navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
+                                    viewModel.refreshAiUsage()
+                                },
+                                selectedProvider = selectedChatProvider,
+                                onSelectProvider = viewModel::selectChatProvider,
+                                openaiAllowedModels = aiUsage.openaiAllowedModels,
+                                openaiPaidEnabled = aiUsage.settings.openaiPaidEnabled,
+                                openaiConfigured = aiUsage.openaiConfigured
                             )
                         }
 
@@ -664,7 +684,13 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onNavigateToMicroworker = {
                                     navController.navigate(AciRoutes.ROUTE_MICROWORKER) { launchSingleTop = true }
                                     viewModel.refreshMicroworker()
-                                }
+                                },
+                                aiUsage = aiUsage,
+                                isLoadingAiUsage = isLoadingAiUsage,
+                                isSavingAiSettings = isSavingAiSettings,
+                                aiUsageError = aiUsageError,
+                                onRefreshAiUsage = viewModel::refreshAiUsage,
+                                onSaveAiSettings = viewModel::updateAiSpendingSettings
                             )
                         }
 
@@ -698,6 +724,42 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onAnalyzePastedTask = viewModel::analyzeMicroworkerPastedTask,
                                 onProofDraftChange = viewModel::updateMicroworkerProofDraft,
                                 onToggleOwnerReviewed = viewModel::toggleMicroworkerOwnerReviewed,
+                                onNavigateToSettings = { openSettings() },
+                                onCheckImagesForTask = { title, instructions ->
+                                    viewModel.assessMicroworkerImageRequirement(title, instructions)
+                                    navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
+                                }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_IMAGES) {
+                            ImageStudioScreen(
+                                connectionState = connectionState,
+                                state = imageStudioState,
+                                openaiPaidEnabled = aiUsage.settings.openaiPaidEnabled,
+                                openaiConfigured = aiUsage.openaiConfigured,
+                                onSearchQueryChange = viewModel::updateImageSearchQuery,
+                                onLicenseFilterChange = viewModel::updateImageLicenseFilter,
+                                onSearchSubmit = viewModel::searchPublicImages,
+                                onToggleCompare = viewModel::toggleCompareImage,
+                                onSelectCandidate = viewModel::selectImageCandidate,
+                                onPickedLocalImage = viewModel::setPickedLocalImage,
+                                onClearRequirement = viewModel::clearImageRequirementAssessment,
+                                onVisionProviderChange = viewModel::updateVisionProvider,
+                                onVisionDetailChange = viewModel::updateVisionDetail,
+                                onVisionPromptChange = viewModel::updateVisionPrompt,
+                                onAnalyzeActiveImage = viewModel::analyzeActiveImage,
+                                onCropPresetChange = viewModel::updateImageCropPreset,
+                                onMaxDimensionChange = viewModel::updateImageMaxDimension,
+                                onRotate90 = viewModel::rotateImage90,
+                                onToggleFlipHorizontal = viewModel::toggleImageFlipHorizontal,
+                                onOutputFormatChange = viewModel::updateImageOutputFormat,
+                                onOutputQualityChange = viewModel::updateImageOutputQuality,
+                                onProcessLocalImage = viewModel::processLocalImage,
+                                onAttachCandidateToChat = { candidate ->
+                                    viewModel.attachImageCandidateToPrompt(candidate)
+                                    navigateTopLevel(AciRoutes.ROUTE_HOME)
+                                },
                                 onNavigateToSettings = { openSettings() }
                             )
                         }

@@ -213,7 +213,7 @@ test("provider-independent AI registry exposes honest status and rejects unconfi
   );
   assert.equal(res.status, 200);
   const body = (await res.json()) as { providers: Array<{ id: string; configured: boolean }> };
-  assert.equal(body.providers.length, 3);
+  assert.equal(body.providers.length, 4);
 });
 
 test("persistent tasks enforce owner auth, approval checkpoint, retry cap, cancel, and history", async () => {

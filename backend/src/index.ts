@@ -11,9 +11,11 @@ import {
   handleChatTurn,
   handleDeleteConversation,
   handleGetAiConfig,
+  handleGetAiUsage,
   handleGetConversationTurns,
   handleListConversations,
   handleRouteAiTask,
+  handleUpdateAiSettings,
   handleUpdateConversation,
 } from "./routes/chat.js";
 import {
@@ -143,6 +145,11 @@ import {
   handleMicroworkerUsage,
   handleMicroworkerWallet,
 } from "./routes/microworker.js";
+import {
+  handleAnalyzeImage,
+  handleAssessImageRequirement,
+  handleSearchImages,
+} from "./routes/images.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -212,9 +219,16 @@ export function createWorkerRouter(): Router {
   router.get("/v1/drive/slots/:slotIndex/sync", withDatabase(handleGetDriveSyncStatus));
   router.get("/v1/drive/slots/:slotIndex/index", withDatabase(handleQueryDriveIndex));
 
-  // Server-side Gemini AI configuration & grounded chat runtime
+  // Server-side AI configuration, spending safeguards & grounded chat runtime
   router.get("/v1/ai/config", withDatabase(handleGetAiConfig));
+  router.get("/v1/ai/usage", withDatabase(handleGetAiUsage));
+  router.patch("/v1/ai/settings", withDatabase(handleUpdateAiSettings));
   router.post("/v1/ai/route", withDatabase(handleRouteAiTask));
+
+  // Fast licensed image retrieval, Microworker requirement check & on-demand vision analysis
+  router.get("/v1/images/search", withDatabase(handleSearchImages));
+  router.post("/v1/images/assess-requirement", withDatabase(handleAssessImageRequirement));
+  router.post("/v1/images/analyze", withDatabase(handleAnalyzeImage));
   router.get("/v1/chat/conversations", withDatabase(handleListConversations));
   router.patch("/v1/chat/conversations/:conversationId", withDatabase(handleUpdateConversation));
   router.delete("/v1/chat/conversations/:conversationId", withDatabase(handleDeleteConversation));

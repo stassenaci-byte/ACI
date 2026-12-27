@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,7 +61,8 @@ fun MicroworkerAssistSection(
     onAnalyzeClick: () -> Unit,
     onProofDraftChange: (String) -> Unit,
     onToggleReviewed: (Boolean) -> Unit,
-    onOpenBrowser: () -> Unit
+    onOpenBrowser: () -> Unit,
+    onCheckImagesClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val proofTypes = listOf("screenshot", "text", "url", "code")
@@ -174,6 +176,17 @@ fun MicroworkerAssistSection(
                 Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.size(6.dp))
                 Text("Open microworker.app")
+            }
+            OutlinedButton(
+                onClick = onCheckImagesClick,
+                enabled = isBackendConfigured,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("microworker_check_images_button")
+            ) {
+                Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("Check Image & Search")
             }
         }
     }

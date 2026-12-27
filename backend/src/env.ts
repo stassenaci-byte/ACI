@@ -1,4 +1,11 @@
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
+export const DEFAULT_OPENAI_ALLOWED_MODELS: ReadonlyArray<string> = [
+  "gpt-4o-mini",
+  "gpt-4.1-mini",
+  "gpt-4.1-nano",
+  "gpt-4o",
+];
 
 export interface Env {
   DB: D1Database;
@@ -12,6 +19,13 @@ export interface Env {
   GOOGLE_OAUTH_REDIRECT_URI?: string;
   GEMINI_MODEL?: string;
   GEMINI_ALLOWED_MODELS?: string;
+  OPENAI_MODEL?: string;
+  OPENAI_ALLOWED_MODELS?: string;
+  OPENAI_ALLOW_PAID_USAGE?: string;
+  OPENAI_DAILY_REQUEST_LIMIT?: string;
+  OPENAI_DAILY_TOKEN_LIMIT?: string;
+  OPENAI_DAILY_COST_LIMIT_USD?: string;
+  OPENAI_MONTHLY_COST_LIMIT_USD?: string;
   GITHUB_REPO?: string;
   GITHUB_BASE_BRANCH?: string;
   GITHUB_KNOWLEDGE_BRANCH?: string;
@@ -24,6 +38,7 @@ export interface Env {
   GOOGLE_OAUTH_CLIENT_SECRET?: string;
   ACI_BOOTSTRAP_SECRET?: string;
   GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
   GITHUB_TOKEN?: string; // Legacy name retained for existing deployments.
   ACI_GH_TOKEN?: string;
   MICROWORKER_API_KEY?: string;
@@ -46,6 +61,7 @@ export interface SecretStatus {
   googleOAuthConfigured: boolean;
   bootstrapSecretConfigured: boolean;
   geminiConfigured: boolean;
+  openaiConfigured: boolean;
 }
 
 export function inspectSecretStatus(env: Env): SecretStatus {
@@ -60,13 +76,60 @@ export function inspectSecretStatus(env: Env): SecretStatus {
   );
   const hasBootstrap = Boolean(env.ACI_BOOTSTRAP_SECRET && env.ACI_BOOTSTRAP_SECRET.trim().length > 0);
   const hasGemini = Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 0);
+  const hasOpenAi = Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim().length > 0);
 
   return {
     tokenEncryptionConfigured: hasEncryptionKey,
     googleOAuthConfigured: hasOAuth,
     bootstrapSecretConfigured: hasBootstrap,
     geminiConfigured: hasGemini,
+    openaiConfigured: hasOpenAi,
   };
+}
+
+export function getConfiguredOpenAiModel(env: Env): string {
+  const configured = env.OPENAI_MODEL?.trim();
+  return configured && configured.length > 0 ? configured : DEFAULT_OPENAI_MODEL;
+}
+
+export function getAllowedOpenAiModels(env: Env): string[] {
+  const defaultModel = getConfiguredOpenAiModel(env);
+  const rawList = env.OPENAI_ALLOWED_MODELS?.trim();
+  if (!rawList) {
+    return Array.from(new Set([defaultModel, ...DEFAULT_OPENAI_ALLOWED_MODELS]));
+  }
+  const parsed = rawList
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0);
+  if (!parsed.includes(defaultModel)) {
+    parsed.unshift(defaultModel);
+  }
+  return Array.from(new Set(parsed));
+}
+
+export function isOpenAiPaidUsageEnvBlocked(env: Env): boolean {
+  const flag = env.OPENAI_ALLOW_PAID_USAGE?.trim().toLowerCase();
+  return flag === "false" || flag === "0" || flag === "no";
+}
+
+export function inspectOpenAiConfig(env: Env): {
+  configured: boolean;
+  defaultModel: string;
+  allowedModels: string[];
+  paidUsageEnvBlocked: boolean;
+  note: string;
+} {
+  const configured = Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim().length > 0);
+  const defaultModel = getConfiguredOpenAiModel(env);
+  const allowedModels = getAllowedOpenAiModels(env);
+  const paidUsageEnvBlocked = isOpenAiPaidUsageEnvBlocked(env);
+  const note = !configured
+    ? "Not configured: set OPENAI_API_KEY via wrangler secret put OPENAI_API_KEY. Paid API — spending safeguards stay OFF until explicitly enabled."
+    : paidUsageEnvBlocked
+      ? `Configured (default: ${defaultModel}), but OPENAI_ALLOW_PAID_USAGE=false blocks paid requests on this deployment.`
+      : `Configured via OPENAI_API_KEY Worker secret (default: ${defaultModel}). Paid API — requires explicit owner opt-in and enforces spending limits.`;
+  return { configured, defaultModel, allowedModels, paidUsageEnvBlocked, note };
 }
 
 export function getConfiguredGeminiModel(env: Env): string {

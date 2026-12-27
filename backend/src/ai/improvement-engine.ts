@@ -169,7 +169,7 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
     matchPaths: [
       "backend/src/ai/knowledge-freshness.ts",
       "backend/src/db/knowledge-freshness.ts",
-      "backend/migrations/0011_knowledge_freshness.sql",
+      "backend/migrations/0011_knowledge_freshness_and_retrieval.sql",
     ],
     testPaths: [
       "backend/test/knowledge_freshness.test.ts",

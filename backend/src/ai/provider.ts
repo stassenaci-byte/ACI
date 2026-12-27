@@ -2,7 +2,12 @@ export type InferenceRole = "user" | "model";
 
 export type InferencePart =
   | { type: "text"; text: string }
-  | { type: "inline_binary"; mimeType: string; dataBase64: string };
+  | {
+      type: "inline_binary";
+      mimeType: string;
+      dataBase64: string;
+      imageDetail?: "low" | "high" | "auto";
+    };
 
 export interface InferenceMessage {
   role: InferenceRole;
@@ -57,6 +62,8 @@ export type ProviderErrorCode =
   | "AI_TIMEOUT"
   | "AI_BAD_REQUEST"
   | "AI_CONTENT_BLOCKED"
+  | "AI_PAID_USAGE_DISABLED"
+  | "AI_SPENDING_LIMIT_REACHED"
   | "AI_UPSTREAM_ERROR";
 
 export class ProviderError extends Error {

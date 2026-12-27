@@ -36,6 +36,9 @@ data class AiConfigResponse(
     @Json(name = "allowed_models") val allowedModels: List<String> = emptyList(),
     @Json(name = "streaming_supported") val streamingSupported: Boolean = true,
     @Json(name = "structured_output_supported") val structuredOutputSupported: Boolean = true,
+    val openai: AiOpenAiConfigDto? = null,
+    @Json(name = "ai_settings") val aiSettings: AiSpendingSettingsDto? = null,
+    @Json(name = "usage_today") val usageToday: AiUsageTotalsDto? = null,
     val providers: List<AiProviderDescriptorDto> = emptyList()
 )
 
@@ -70,6 +73,7 @@ data class ChatTurnRequest(
     @Json(name = "client_message_id") val clientMessageId: String? = null,
     @Json(name = "auto_retrieve_memory") val autoRetrieveMemory: Boolean = true,
     val model: String? = null,
+    @Json(name = "preferred_provider") val preferredProvider: String? = null,
     @Json(name = "system_instruction") val systemInstruction: String? = null,
     @Json(name = "response_mode") val responseMode: String? = null,
     @Json(name = "drive_context") val driveContext: ChatDriveContextDto? = null,
@@ -1178,6 +1182,33 @@ interface AciBackendApi {
     suspend fun analyzeMicroworkerTask(
         @Body request: MicroworkerAnalyzeTaskRequestDto
     ): Response<MicroworkerAnalyzeTaskResponseDto>
+
+    @GET("v1/ai/usage")
+    suspend fun getAiUsage(): Response<AiUsageSummaryResponseDto>
+
+    @PATCH("v1/ai/settings")
+    suspend fun updateAiSettings(
+        @Body request: UpdateAiSettingsRequestDto
+    ): Response<UpdateAiSettingsResponseDto>
+
+    @GET("v1/images/search")
+    suspend fun searchImages(
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 8,
+        @Query("license") license: String = "all",
+        @Query("source") source: String = "all",
+        @Query("no_cache") noCache: Boolean? = null
+    ): Response<ImageSearchResponseDto>
+
+    @POST("v1/images/assess-requirement")
+    suspend fun assessImageRequirement(
+        @Body request: AssessImageRequirementRequestDto
+    ): Response<AssessImageRequirementResponseDto>
+
+    @POST("v1/images/analyze")
+    suspend fun analyzeImage(
+        @Body request: AnalyzeImageRequestDto
+    ): Response<AnalyzeImageResponseDto>
 }
 
 

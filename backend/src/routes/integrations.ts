@@ -29,6 +29,7 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
   const github = inspectGitHubConfig(ctx.env);
   const providers = listProviderDescriptors(ctx.env);
   const gemini = providers.find((p) => p.id === "gemini");
+  const openai = providers.find((p) => p.id === "openai");
   const workersAi = providers.find((p) => p.id === "workers_ai");
   const openaiCompatible = providers.find((p) => p.id === "openai_compatible");
   const r2Bound =
@@ -45,6 +46,17 @@ function buildIntegrationCatalog(ctx: RouteContext): CatalogEntry[] {
       zero_cost_tier: true,
       runtime_configured: Boolean(gemini?.configured),
       description: `Default model: ${gemini?.default_model ?? "unset"}. Accessed server-side via GEMINI_API_KEY secret.`,
+    },
+    {
+      provider_key: "openai",
+      display_name: "OpenAI API (Paid — Safeguards Enforced)",
+      category: "ai_provider",
+      auth_mode: "api_key_secret",
+      zero_cost_tier: false,
+      runtime_configured: Boolean(openai?.configured),
+      description:
+        openai?.note ??
+        "Optional paid OpenAI API via server-side OPENAI_API_KEY secret. Disabled by default with daily/monthly spending limits.",
     },
     {
       provider_key: "workers_ai",

@@ -37,6 +37,7 @@ export async function handleHealthCheck(ctx: RouteContext): Promise<Response> {
           google_oauth_configured: secrets.googleOAuthConfigured,
           bootstrap_secret_configured: secrets.bootstrapSecretConfigured,
           gemini_configured: secrets.geminiConfigured,
+          openai_configured: secrets.openaiConfigured,
         },
         ai: {
           provider: "gemini",

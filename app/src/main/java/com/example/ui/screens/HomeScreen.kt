@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -62,6 +64,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -178,7 +181,13 @@ fun HomeScreen(
     onRetryTurn: (ConversationTurn) -> Unit = {},
     onNavigateToTasks: () -> Unit = {},
     onNavigateToIntegrations: () -> Unit = {},
-    onNavigateToIncome: () -> Unit = {}
+    onNavigateToIncome: () -> Unit = {},
+    onNavigateToImages: () -> Unit = {},
+    selectedProvider: String = "auto",
+    onSelectProvider: (String) -> Unit = {},
+    openaiAllowedModels: List<String> = emptyList(),
+    openaiPaidEnabled: Boolean = false,
+    openaiConfigured: Boolean = false
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
     var showModelDialog by remember { mutableStateOf(false) }
@@ -296,7 +305,11 @@ fun HomeScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = selectedModel,
+                                    text = when (selectedProvider) {
+                                        "openai" -> "OpenAI · $selectedModel"
+                                        "gemini" -> "Gemini · $selectedModel"
+                                        else -> selectedModel
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
@@ -307,6 +320,18 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(
+                                onClick = onNavigateToImages,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_images_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ImageSearch,
+                                    contentDescription = "Image retrieval and vision",
+                                    tint = AciBlueBright
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     onRefreshConversations(null)
@@ -663,13 +688,49 @@ fun HomeScreen(
     }
 
     if (showModelDialog) {
+        val visibleModels = if (selectedProvider == "openai") {
+            openaiAllowedModels.ifEmpty { listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o") }
+        } else {
+            aiConfig.allowedModels
+        }
         AlertDialog(
             onDismissRequest = { showModelDialog = false },
             containerColor = CharcoalElevated,
-            title = { Text("Select Gemini Model") },
+            title = { Text("Select AI Provider & Model") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    aiConfig.allowedModels.forEach { model ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("auto" to "Auto", "gemini" to "Gemini", "openai" to "OpenAI (Paid)").forEach { (key, label) ->
+                            FilterChip(
+                                selected = selectedProvider == key,
+                                onClick = {
+                                    onSelectProvider(key)
+                                    val defaultForProvider = if (key == "openai") {
+                                        openaiAllowedModels.firstOrNull() ?: "gpt-4o-mini"
+                                    } else {
+                                        aiConfig.defaultModel
+                                    }
+                                    onSelectModel(defaultForProvider)
+                                },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("provider_chip_$key")
+                            )
+                        }
+                    }
+                    if (selectedProvider == "openai" && (!openaiConfigured || !openaiPaidEnabled)) {
+                        Text(
+                            text = if (!openaiConfigured) {
+                                "OPENAI_API_KEY is not configured on the Worker yet."
+                            } else {
+                                "Paid OpenAI usage is OFF. Enable it in Integrations before sending OpenAI turns."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusWarning
+                        )
+                    }
+                    visibleModels.forEach { model ->
                         val isSelected = model == selectedModel
                         Surface(
                             color = if (isSelected) AciBlueContainer else CharcoalSurface,

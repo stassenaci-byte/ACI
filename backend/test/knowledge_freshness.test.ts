@@ -449,7 +449,7 @@ test("self-improvement engine detects hardcoded March 2026 cutoff, missing fresh
     { sourceId: "hacker_news_algolia", sourceUrl: "https://hn.algolia.com", status: "succeeded", resultCount: 1, httpStatus: 200, errorMessage: null, latencyMs: 80, retrievedAt: now },
   ]);
 
-  const stats = await getRecentRetrievalFailureStats(env.DB, ownerId, 24);
+  const stats = await getRecentRetrievalFailureStats(env.DB, ownerId, 24 * 60 * 60 * 1000);
   assert.equal(stats.total, 4);
   assert.equal(stats.failed, 3);
 

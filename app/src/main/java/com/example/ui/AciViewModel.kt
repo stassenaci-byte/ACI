@@ -32,11 +32,15 @@ import com.example.core.model.TurnEvalSummary
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
 import com.example.core.model.AciTaskItem
+import com.example.core.model.ImageCropPreset
+import com.example.core.model.ImageSearchCandidate
+import com.example.core.model.LocalImageOutputFormat
 import com.example.core.network.BackendApiException
 import com.example.core.network.ChatDriveContextDto
 import com.example.core.network.ChatSaveAsCreationDto
 import com.example.core.network.ChatSaveToDriveDto
 import com.example.core.network.ChatTurnRequest
+import com.example.core.network.UpdateAiSettingsRequestDto
 import com.example.core.network.createWorkspaceCreation
 import com.example.core.network.publishCreationToDrive
 import com.example.core.network.sendGroundedChatTurn
@@ -257,6 +261,22 @@ class AciViewModel(
         }
     )
 
+    private val imageStudioController = ImageStudioController(
+        gateway = gateway,
+        scope = viewModelScope,
+        sessionStore = sessionStore,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
+    private val _selectedChatProvider = MutableStateFlow("auto")
+    val selectedChatProvider: StateFlow<String> = _selectedChatProvider.asStateFlow()
+
     val driveSlots: StateFlow<List<DriveAccountSlot>> = connector.driveSlots
     val driveBrowserState: StateFlow<DriveBrowserState> = connector.driveBrowserState
     val aiConfig: StateFlow<AiConfigInfo> = connector.aiConfig
@@ -277,6 +297,11 @@ class AciViewModel(
     val persistentMemoryState: StateFlow<PersistentMemoryUiState> = memoryConversationController.memoryUiState
     val knowledgeFreshnessState = knowledgeFreshnessController.state
     val microworkerState = microworkerController.state
+    val imageStudioState = imageStudioController.state
+    val aiUsage = imageStudioController.aiUsage
+    val isLoadingAiUsage = imageStudioController.isLoadingAiUsage
+    val isSavingAiSettings = imageStudioController.isSavingAiSettings
+    val aiUsageError = imageStudioController.aiUsageError
     val isRestoredFromCache: StateFlow<Boolean> = memoryConversationController.isRestoredFromCache
 
     private val _activeConversationId = MutableStateFlow<String?>(null)
@@ -296,6 +321,7 @@ class AciViewModel(
                     workspaceController.resetOnUrlClearedOrSignOut()
                     knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
                     microworkerController.resetOnUrlClearedOrSignOut()
+                    imageStudioController.resetOnUrlClearedOrSignOut()
                     _uiNotice.value = notice
                 }
             }
@@ -687,6 +713,7 @@ class AciViewModel(
                 workspaceController.resetOnUrlClearedOrSignOut()
                 knowledgeFreshnessController.resetOnUrlClearedOrSignOut()
                 microworkerController.resetOnUrlClearedOrSignOut()
+                imageStudioController.resetOnUrlClearedOrSignOut()
                 memoryConversationController.resetOnSignOut()
                 selfUpdateController.resetOnSignOut()
                 _activeConversationId.value = null
@@ -915,6 +942,7 @@ class AciViewModel(
                         clientMessageId = clientMessageId,
                         autoRetrieveMemory = true,
                         model = selectedModel,
+                        preferredProvider = _selectedChatProvider.value.takeUnless { it == "auto" },
                         driveContext = driveCtx,
                         saveAsCreation = saveAsCreationDto,
                         saveToDrive = saveToDriveDto
@@ -1533,6 +1561,47 @@ class AciViewModel(
     fun updateMicroworkerProofDraft(value: String) = microworkerController.updateProofDraft(value)
 
     fun toggleMicroworkerOwnerReviewed(checked: Boolean) = microworkerController.toggleOwnerReviewedDraft(checked)
+
+    fun selectChatProvider(provider: String) {
+        _selectedChatProvider.value = if (provider in setOf("auto", "gemini", "openai")) provider else "auto"
+    }
+
+    fun attachImageCandidateToPrompt(candidate: ImageSearchCandidate) {
+        val ref = buildString {
+            append("[Reference image: ").append(candidate.title.ifBlank { "Untitled" })
+            append(" | License: ").append(candidate.license)
+            if (candidate.sourceName.isNotBlank()) append(" | Source: ").append(candidate.sourceName)
+            if (candidate.attribution.isNotBlank()) append(" | Attribution: ").append(candidate.attribution)
+            append(" | URL: ").append(candidate.originalUrl)
+            append("]")
+        }
+        _promptDraft.update { cur -> if (cur.isBlank()) ref else "$cur\n$ref" }
+        _uiNotice.value = "Attached image reference to chat prompt."
+    }
+
+    fun updateImageSearchQuery(query: String) = imageStudioController.updateSearchQuery(query)
+    fun updateImageLicenseFilter(license: String) = imageStudioController.updateLicenseFilter(license)
+    fun searchPublicImages(bypassCache: Boolean = false) = imageStudioController.searchImages(bypassCache)
+    fun toggleCompareImage(candidateId: String) = imageStudioController.toggleCompareCandidate(candidateId)
+    fun selectImageCandidate(candidate: ImageSearchCandidate) = imageStudioController.selectCandidateForInspect(candidate)
+    fun setPickedLocalImage(uriString: String, name: String, mime: String, bytes: ByteArray) =
+        imageStudioController.setPickedLocalImage(uriString, name, mime, bytes)
+    fun assessMicroworkerImageRequirement(title: String, instructions: String, imageHint: String? = null) =
+        imageStudioController.assessMicroworkerImageRequirement(title, instructions, imageHint)
+    fun clearImageRequirementAssessment() = imageStudioController.clearRequirementAssessment()
+    fun updateVisionProvider(choice: String) = imageStudioController.updateVisionProvider(choice)
+    fun updateVisionDetail(detail: String) = imageStudioController.updateVisionDetail(detail)
+    fun updateVisionPrompt(prompt: String) = imageStudioController.updateVisionPrompt(prompt)
+    fun analyzeActiveImage() = imageStudioController.analyzeActiveImage()
+    fun updateImageCropPreset(preset: ImageCropPreset) = imageStudioController.updateCropPreset(preset)
+    fun updateImageMaxDimension(px: Int) = imageStudioController.updateMaxDimension(px)
+    fun rotateImage90() = imageStudioController.rotate90()
+    fun toggleImageFlipHorizontal() = imageStudioController.toggleFlipHorizontal()
+    fun updateImageOutputFormat(format: LocalImageOutputFormat) = imageStudioController.updateOutputFormat(format)
+    fun updateImageOutputQuality(quality: Int) = imageStudioController.updateOutputQuality(quality)
+    fun processLocalImage(outputDirectory: File) = imageStudioController.processLocalImage(outputDirectory)
+    fun refreshAiUsage() = imageStudioController.refreshAiUsage()
+    fun updateAiSpendingSettings(request: UpdateAiSettingsRequestDto) = imageStudioController.updateAiSpendingSettings(request)
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

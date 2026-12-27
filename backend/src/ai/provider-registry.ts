@@ -1,10 +1,12 @@
 import {
   getAllowedGeminiModels,
   getConfiguredGeminiModel,
+  inspectOpenAiConfig,
   inspectSecretStatus,
   type Env,
 } from "../env.js";
 import { GeminiProvider } from "./gemini.js";
+import { OpenAiProvider } from "./openai.js";
 import {
   inspectOpenAiCompatibleConfig,
   OpenAiCompatibleProvider,
@@ -27,6 +29,7 @@ export interface ProviderDescriptor {
 
 export function listProviderDescriptors(env: Env): ProviderDescriptor[] {
   const secrets = inspectSecretStatus(env);
+  const openAi = inspectOpenAiConfig(env);
   const oai = inspectOpenAiCompatibleConfig(env);
   const workersAi = inspectWorkersAiConfig(env);
 
@@ -44,6 +47,18 @@ export function listProviderDescriptors(env: Env): ProviderDescriptor[] {
       note: secrets.geminiConfigured
         ? "Configured via GEMINI_API_KEY Worker secret."
         : "Not configured: set GEMINI_API_KEY via wrangler secret put GEMINI_API_KEY.",
+    },
+    {
+      id: "openai",
+      display_name: "OpenAI API",
+      configured: openAi.configured,
+      zero_cost_compatible: false,
+      default_model: openAi.defaultModel,
+      allowed_models: openAi.allowedModels,
+      streaming_supported: true,
+      structured_output_supported: true,
+      multimodal_supported: true,
+      note: openAi.note,
     },
     {
       id: "workers_ai",
@@ -84,6 +99,9 @@ export function resolveInferenceProvider(
   if (normalized === "gemini") {
     return new GeminiProvider(env);
   }
+  if (normalized === "openai") {
+    return new OpenAiProvider(env);
+  }
   if (normalized === "workers_ai") {
     return new WorkersAiProvider(env);
   }
@@ -93,6 +111,6 @@ export function resolveInferenceProvider(
   throw new ProviderError(
     503,
     "AI_NOT_CONFIGURED",
-    `AI provider "${normalized}" is not configured on this deployment. Available provider adapters: gemini, workers_ai, openai_compatible.`
+    `AI provider "${normalized}" is not configured on this deployment. Available provider adapters: gemini, openai, workers_ai, openai_compatible.`
   );
 }

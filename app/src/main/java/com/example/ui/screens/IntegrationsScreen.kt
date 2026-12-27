@@ -44,8 +44,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.device.DeviceCapabilityInspector
+import com.example.core.model.AiUsageSummary
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.IntegrationCatalogItem
+import com.example.core.network.UpdateAiSettingsRequestDto
 import com.example.ui.WorkspaceUiState
 import com.example.ui.components.AciCard
 import com.example.ui.components.HonestStateCard
@@ -70,6 +72,12 @@ fun IntegrationsScreen(
     onTestRoute: (prompt: String, requiresMultimodal: Boolean) -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToMicroworker: () -> Unit = {},
+    aiUsage: AiUsageSummary = AiUsageSummary(),
+    isLoadingAiUsage: Boolean = false,
+    isSavingAiSettings: Boolean = false,
+    aiUsageError: String? = null,
+    onRefreshAiUsage: () -> Unit = {},
+    onSaveAiSettings: (UpdateAiSettingsRequestDto) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -155,6 +163,18 @@ fun IntegrationsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            item(key = "openai_safeguards_card") {
+                OpenAiSafeguardsCard(
+                    usage = aiUsage,
+                    isLoading = isLoadingAiUsage,
+                    isSaving = isSavingAiSettings,
+                    errorMessage = aiUsageError,
+                    isBackendConfigured = isConfigured,
+                    onRefresh = onRefreshAiUsage,
+                    onSave = onSaveAiSettings
+                )
             }
 
             item(key = "ai_router_card") {

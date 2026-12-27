@@ -1,6 +1,11 @@
 import type { Env } from "../env.js";
 import { createTask } from "../db/tasks.js";
 import {
+  assertOpenAiBudgetAllowed,
+  recordAiUsageEvent,
+  type VisionDetailLevel,
+} from "../db/ai-usage.js";
+import {
   classifyPromptTaskType,
   recordProviderFailure,
   recordProviderSuccess,
@@ -46,7 +51,10 @@ export interface RoutedInferenceOptions {
   requiresMultimodal?: boolean;
   requiresJson?: boolean;
   preferLowCost?: boolean;
+  allowPaidProviders?: boolean;
   preferredProviderId?: string | null;
+  imageDetail?: VisionDetailLevel | null;
+  operation?: "chat" | "vision" | "image_analyze";
   queueOnOutage?: boolean;
   nowMs?: number;
   fetchImpl?: typeof fetch;
@@ -147,6 +155,7 @@ export function resolveEffectiveRoutingDecision(
     requiresMultimodal: hasBinary,
     requiresJson,
     preferLowCost: options.preferLowCost,
+    allowPaidProviders: options.allowPaidProviders,
     preferredProviderId: options.preferredProviderId,
     availableProviders: listProviderDescriptors(env),
     nowMs: options.nowMs,
@@ -209,10 +218,15 @@ export async function executeRoutedInference(
     const entry = candidateEntries[i];
     if (!entry) continue;
     const descriptor = descriptorMap.get(entry.provider_id);
-    const effectiveModel =
-      i === 0 && req.model?.trim()
-        ? req.model.trim()
-        : descriptor?.default_model ?? entry.model ?? "";
+    const normalizedPreferred = options.preferredProviderId?.trim().toLowerCase() || null;
+    const canUseRequestedModel =
+      Boolean(req.model?.trim()) &&
+      (normalizedPreferred
+        ? entry.provider_id === normalizedPreferred
+        : i === 0);
+    const effectiveModel = canUseRequestedModel
+      ? req.model!.trim()
+      : descriptor?.default_model ?? entry.model ?? "";
 
     const provider = resolveInferenceProvider(env, entry.provider_id);
     const attemptReq: InferenceRequest = {
@@ -221,11 +235,35 @@ export async function executeRoutedInference(
     };
 
     try {
+      if (
+        entry.provider_id === "openai" &&
+        env.DB &&
+        typeof env.DB.prepare === "function" &&
+        options.ownerId
+      ) {
+        await assertOpenAiBudgetAllowed(env.DB, options.ownerId, env, nowMs);
+      }
+
       const response = await provider.generate(attemptReq, {
         fetchImpl: options.fetchImpl,
         signal: options.signal,
       });
       recordProviderSuccess(response.provider);
+      if (env.DB && typeof env.DB.prepare === "function" && options.ownerId) {
+        await recordAiUsageEvent(env.DB, {
+          ownerId: options.ownerId,
+          provider: response.provider,
+          model: response.model,
+          operation: options.operation ?? "chat",
+          promptTokens: response.usage.promptTokens,
+          completionTokens: response.usage.candidatesTokens,
+          totalTokens: response.usage.totalTokens,
+          imageDetail: options.imageDetail ?? null,
+          status: "ok",
+          latencyMs: response.latencyMs,
+          nowMs,
+        }).catch(() => undefined);
+      }
       attempted.push({
         provider_id: entry.provider_id,
         model: response.model,
@@ -254,22 +292,54 @@ export async function executeRoutedInference(
       const retryAfterSeconds =
         err instanceof ProviderError ? err.options?.retryAfterSeconds : undefined;
 
-      if (err instanceof ProviderError && err.code !== "AI_NOT_CONFIGURED") {
+      const isBudgetBlock =
+        errorCode === "AI_PAID_USAGE_DISABLED" || errorCode === "AI_SPENDING_LIMIT_REACHED";
+
+      if (
+        err instanceof ProviderError &&
+        err.code !== "AI_NOT_CONFIGURED" &&
+        !isBudgetBlock
+      ) {
         recordProviderFailure(entry.provider_id, err.code, {
           retryAfterSeconds,
           nowMs,
         });
       }
 
+      if (
+        !isBudgetBlock &&
+        env.DB &&
+        typeof env.DB.prepare === "function" &&
+        options.ownerId
+      ) {
+        await recordAiUsageEvent(env.DB, {
+          ownerId: options.ownerId,
+          provider: entry.provider_id,
+          model: effectiveModel || "unknown",
+          operation: options.operation ?? "chat",
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          imageDetail: options.imageDetail ?? null,
+          status: "error",
+          errorCode,
+          latencyMs: 0,
+          nowMs,
+        }).catch(() => undefined);
+      }
+
       attempted.push({
         provider_id: entry.provider_id,
         model: effectiveModel || null,
-        outcome: "failed",
+        outcome: isBudgetBlock ? "skipped" : "failed",
         error_code: errorCode,
         error_message: errorMessage.slice(0, 240),
       });
 
-      if (!isFailoverEligibleError(err)) {
+      const canFailoverFromBudget =
+        isBudgetBlock &&
+        options.preferredProviderId?.trim().toLowerCase() !== entry.provider_id;
+      if (!isFailoverEligibleError(err) && !canFailoverFromBudget) {
         throw err;
       }
     }
@@ -312,11 +382,12 @@ export interface PreparedRoutedStream {
   stream: AsyncGenerator<InferenceStreamEvent>;
 }
 
-export function prepareRoutedStream(
+export async function prepareRoutedStream(
   env: Env,
   req: InferenceRequest,
   options: RoutedInferenceOptions
-): PreparedRoutedStream {
+): Promise<PreparedRoutedStream> {
+  const nowMs = options.nowMs ?? Date.now();
   const { taskType, decision } = resolveEffectiveRoutingDecision(env, req, options);
   const descriptors = listProviderDescriptors(env);
   const descriptorMap = new Map(descriptors.map((d) => [d.id, d]));
@@ -347,9 +418,19 @@ export function prepareRoutedStream(
     });
   }
 
+  if (
+    streamingCandidate.provider_id === "openai" &&
+    env.DB &&
+    typeof env.DB.prepare === "function" &&
+    options.ownerId
+  ) {
+    await assertOpenAiBudgetAllowed(env.DB, options.ownerId, env, nowMs);
+  }
+
   const descriptor = descriptorMap.get(streamingCandidate.provider_id);
   const effectiveModel =
-    req.model?.trim() && streamingCandidate.provider_id === "gemini"
+    req.model?.trim() &&
+    (streamingCandidate.provider_id === "gemini" || streamingCandidate.provider_id === "openai")
       ? req.model.trim()
       : descriptor?.default_model ?? streamingCandidate.model ?? "";
 

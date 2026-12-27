@@ -93,6 +93,7 @@ fun MicroworkerScreen(
     onProofDraftChange: (String) -> Unit,
     onToggleOwnerReviewed: (Boolean) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onCheckImagesForTask: (title: String, instructions: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -157,7 +158,10 @@ fun MicroworkerScreen(
                         onAnalyzeClick = onAnalyzePastedTask,
                         onProofDraftChange = onProofDraftChange,
                         onToggleReviewed = onToggleOwnerReviewed,
-                        onOpenBrowser = openBrowser
+                        onOpenBrowser = openBrowser,
+                        onCheckImagesClick = {
+                            onCheckImagesForTask(state.assistTitle, state.assistInstructions)
+                        }
                     )
                 }
             } else if (!isBackendConfigured) {

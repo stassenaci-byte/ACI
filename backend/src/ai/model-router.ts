@@ -157,6 +157,10 @@ function scoreProviderForTask(
   if (provider.id === "gemini") {
     score += taskType === "multimodal" || taskType === "document" || taskType === "reasoning" ? 25 : 20;
   }
+  // Paid OpenAI API is never silently preferred over zero-cost providers when preferLowCost=true
+  if (provider.id === "openai") {
+    score += preferLowCost ? -15 : 18;
+  }
   // Secondary OpenAI-compatible adapters serve as automatic failover or explicit owner-preferred routes
   if (provider.id === "openai_compatible") {
     score += taskType === "coding" || taskType === "fast_qa" ? 12 : 5;
@@ -173,6 +177,7 @@ export function selectRouteForTask(input: {
   requiresMultimodal?: boolean;
   requiresJson?: boolean;
   preferLowCost?: boolean;
+  allowPaidProviders?: boolean;
   preferredProviderId?: string | null;
   availableProviders: ProviderDescriptor[];
   nowMs?: number;
@@ -205,6 +210,14 @@ export function selectRouteForTask(input: {
       candidates.push({ provider, score: -1000, eligible: false, status: "not_configured" });
       continue;
     }
+    if (
+      !provider.zero_cost_compatible &&
+      input.allowPaidProviders === false &&
+      preferredId !== provider.id
+    ) {
+      candidates.push({ provider, score: -700, eligible: false, status: "paid_disabled" });
+      continue;
+    }
     if (requiresMultimodal && !provider.multimodal_supported) {
       candidates.push({ provider, score: -500, eligible: false, status: "unsupported_multimodal" });
       continue;
@@ -216,7 +229,7 @@ export function selectRouteForTask(input: {
 
     let score = scoreProviderForTask(provider, input.taskType, requiresMultimodal, requiresJson, preferLowCost);
     if (preferredId && provider.id === preferredId) {
-      score += 50;
+      score += 100;
     }
     candidates.push({ provider, score, eligible: true, status: "ready" });
   }

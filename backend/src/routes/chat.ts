@@ -56,9 +56,18 @@ import { upsertProceduralPolicy } from "../db/knowledge.js";
 import { DriveApiError } from "../drive/client.js";
 import { DriveAuthExpiredError, OAuthValidationError } from "../drive/oauth.js";
 import {
+  getAiSpendingSettings,
+  getAiUsageSummary,
+  recordAiUsageEvent,
+  updateAiSpendingSettings,
+  type VisionDetailLevel,
+} from "../db/ai-usage.js";
+import {
   getAllowedGeminiModels,
+  getAllowedOpenAiModels,
   getConfiguredGeminiModel,
   getGitHubToken,
+  inspectOpenAiConfig,
   inspectSecretStatus,
 } from "../env.js";
 import { jsonError, jsonOk } from "../http/response.js";
@@ -176,6 +185,8 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
   const clock = getTrustedSystemTime();
+  const openAiInfo = inspectOpenAiConfig(ctx.env);
+  const usageSummary = await getAiUsageSummary(ctx.env.DB, auth.owner.ownerId, ctx.env, clock.epochMs);
 
   return jsonOk({
     provider: "gemini",
@@ -195,9 +206,58 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
       requires_key: s.requiresKey,
       reliability_score: s.reliabilityScore,
     })),
+    openai: {
+      configured: openAiInfo.configured,
+      paid_enabled: usageSummary.settings.openai_paid_enabled,
+      env_blocked: openAiInfo.paidUsageEnvBlocked,
+      default_model: openAiInfo.defaultModel,
+      allowed_models: openAiInfo.allowedModels,
+      note: openAiInfo.note,
+    },
+    ai_settings: usageSummary.settings,
+    usage_today: usageSummary.today,
     providers: listProviderDescriptors(ctx.env),
     router: buildRouterSummary(ctx.env),
   });
+}
+
+export async function handleGetAiUsage(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const summary = await getAiUsageSummary(ctx.env.DB, auth.owner.ownerId, ctx.env);
+  const openAiInfo = inspectOpenAiConfig(ctx.env);
+  return jsonOk({
+    ...summary,
+    openai_configured: openAiInfo.configured,
+    openai_allowed_models: openAiInfo.allowedModels,
+  });
+}
+
+export async function handleUpdateAiSettings(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{
+    openai_paid_enabled?: boolean;
+    daily_request_limit?: number;
+    daily_token_limit?: number;
+    daily_cost_limit_usd?: number;
+    monthly_cost_limit_usd?: number;
+    vision_default_detail?: VisionDetailLevel;
+    preferred_provider?: string;
+    preferred_openai_model?: string;
+  }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  try {
+    const settings = await updateAiSpendingSettings(ctx.env.DB, auth.owner.ownerId, ctx.env, parsed.data);
+    const usage = await getAiUsageSummary(ctx.env.DB, auth.owner.ownerId, ctx.env);
+    return jsonOk({ settings, usage });
+  } catch (err) {
+    const mapped = mapChatError(err);
+    if (mapped) return mapped;
+    throw err;
+  }
 }
 
 const VALID_ROUTING_TASKS = new Set<RoutingTaskType>([
@@ -434,15 +494,28 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     }
   }
 
-  const requestedModel = body.model?.trim() || getConfiguredGeminiModel(ctx.env);
-  const allowedModels = getAllowedGeminiModels(ctx.env);
   const preferredProvider = body.preferred_provider?.trim().toLowerCase() || null;
+  const aiSettings = await getAiSpendingSettings(ctx.env.DB, auth.owner.ownerId, ctx.env);
+  const requestedModel =
+    body.model?.trim() ||
+    (preferredProvider === "openai"
+      ? aiSettings.preferred_openai_model
+      : getConfiguredGeminiModel(ctx.env));
+  const allowedGeminiModels = getAllowedGeminiModels(ctx.env);
+  const allowedOpenAiModels = getAllowedOpenAiModels(ctx.env);
   const shouldValidateGeminiModel = !preferredProvider || preferredProvider === "gemini";
-  if (shouldValidateGeminiModel && !allowedModels.includes(requestedModel)) {
+  if (shouldValidateGeminiModel && !allowedGeminiModels.includes(requestedModel)) {
     return jsonError(
       400,
       "AI_MODEL_NOT_ALLOWED",
-      `Model "${requestedModel}" is not allowed. Allowed models: ${allowedModels.join(", ")}.`
+      `Model "${requestedModel}" is not allowed. Allowed models: ${allowedGeminiModels.join(", ")}.`
+    );
+  }
+  if (preferredProvider === "openai" && !allowedOpenAiModels.includes(requestedModel)) {
+    return jsonError(
+      400,
+      "AI_MODEL_NOT_ALLOWED",
+      `OpenAI model "${requestedModel}" is not allowed. Allowed models: ${allowedOpenAiModels.join(", ")}.`
     );
   }
   const rawTaskType = body.task_type?.trim().toLowerCase() ?? "";
@@ -558,6 +631,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     const autoRetrieve = body.auto_retrieve_memory !== false;
     const extraSecretList = [
       ctx.env.GEMINI_API_KEY,
+      ctx.env.OPENAI_API_KEY,
       getGitHubToken(ctx.env),
       ctx.env.TOKEN_ENCRYPTION_KEY,
       ctx.env.GOOGLE_OAUTH_CLIENT_SECRET,
@@ -653,10 +727,11 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
 
     // 4a. Streaming SSE response mode
     if (body.stream === true) {
-      const prepared = prepareRoutedStream(ctx.env, inferenceReq, {
+      const prepared = await prepareRoutedStream(ctx.env, inferenceReq, {
         ownerId: auth.owner.ownerId,
         promptText: prompt,
         taskType: validatedTaskType,
+        allowPaidProviders: aiSettings.openai_paid_enabled,
         preferredProviderId: preferredProvider,
         queueOnOutage: Boolean(body.queue_on_outage),
         fetchImpl: ctx.fetchImpl,
@@ -717,6 +792,17 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                 sendEvent("delta", { text: evt.text });
               } else if (evt.type === "done") {
                 recordProviderSuccess(evt.response.provider);
+                await recordAiUsageEvent(ctx.env.DB, {
+                  ownerId: auth.owner.ownerId,
+                  provider: evt.response.provider,
+                  model: evt.response.model,
+                  operation: "chat",
+                  promptTokens: evt.response.usage.promptTokens,
+                  completionTokens: evt.response.usage.candidatesTokens,
+                  totalTokens: evt.response.usage.totalTokens,
+                  status: "ok",
+                  latencyMs: evt.response.latencyMs,
+                }).catch(() => undefined);
                 const assistantTurnId = crypto.randomUUID();
                 const doneAt = Math.max(Date.now(), now + 1);
                 await insertChatTurn(ctx.env.DB, {
@@ -781,8 +867,20 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                 retryAfterSeconds: err.options?.retryAfterSeconds,
               });
             }
-            const message = err instanceof Error ? err.message : "Streaming error";
             const code = err instanceof ProviderError ? err.code : "AI_STREAM_ERROR";
+            await recordAiUsageEvent(ctx.env.DB, {
+              ownerId: auth.owner.ownerId,
+              provider: prepared.providerId,
+              model: prepared.model,
+              operation: "chat",
+              promptTokens: 0,
+              completionTokens: 0,
+              totalTokens: 0,
+              status: "error",
+              errorCode: code,
+              latencyMs: 0,
+            }).catch(() => undefined);
+            const message = err instanceof Error ? err.message : "Streaming error";
             sendEvent("error", { code, message });
           } finally {
             controller.close();
@@ -805,6 +903,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       ownerId: auth.owner.ownerId,
       promptText: prompt,
       taskType: validatedTaskType,
+      allowPaidProviders: aiSettings.openai_paid_enabled,
       preferredProviderId: preferredProvider,
       queueOnOutage: Boolean(body.queue_on_outage),
       fetchImpl: ctx.fetchImpl,
