@@ -191,7 +191,8 @@ export class GitHubClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
     try {
-      const res = await this.fetchImpl(url.toString(), {
+      const fetchRequest = this.fetchImpl;
+      const res = await fetchRequest(url.toString(), {
         method: init?.method ?? "GET",
         headers: {
           Accept: "application/vnd.github+json",
@@ -237,7 +238,8 @@ export class GitHubClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
     try {
-      const res = await this.fetchImpl(url.toString(), {
+      const fetchRequest = this.fetchImpl;
+      const res = await fetchRequest(url.toString(), {
         method: init?.method ?? "GET",
         headers: {
           Accept: init?.accept ?? "application/vnd.github+json",
