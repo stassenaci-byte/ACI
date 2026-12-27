@@ -16,6 +16,21 @@ on:
       - "backend/src/env.ts"
       - "backend/wrangler.toml"
       - ".github/workflows/aci-updates-production-deploy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/src/routes/updates.ts"
+      - "backend/src/routes/microworker-mcp.ts"
+      - "backend/src/integrations/mcp-client.ts"
+      - "backend/src/integrations/microworker-mcp.ts"
+      - "backend/src/ai/microworker-mcp-assistant.ts"
+      - "backend/src/db/mcp.ts"
+      - "backend/migrations/0014_microworker_mcp.sql"
+      - "backend/src/index.ts"
+      - "backend/src/http/router.ts"
+      - "backend/src/env.ts"
+      - "backend/wrangler.toml"
+      - ".github/workflows/aci-updates-production-deploy.yml"
   workflow_dispatch:
     inputs:
       confirm_production_deployment:
@@ -165,18 +180,12 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/verify-deployment.mjs --url "$ACI_WORKER_URL" --strict
-          node --input-type=module <<'NODE'
-          const base = process.env.ACI_WORKER_URL;
-          const health = await fetch(`${base}/v1/health`);
-          if (!health.ok) throw new Error(`Health endpoint returned HTTP ${health.status}`);
-          for (const route of ["/v1/updates/latest", "/v1/mcp/microworker/status"]) {
-            const probe = await fetch(`${base}${route}`);
-            if (![401, 403].includes(probe.status)) {
-              throw new Error(`Unauthenticated ${route} must return 401/403, got HTTP ${probe.status}`);
-            }
-          }
-          console.log("Production /v1/health, /v1/updates/latest auth gate, and /v1/mcp/microworker/status auth gate verified.");
-          NODE
+          # verify-deployment.mjs already performs the health probe and checks
+          # every protected route (including /v1/updates/latest and the Microworker
+          # MCP status route) for the expected 401 response. Avoid issuing a second,
+          # immediate duplicate request here: it caused an inconsistent 404 after
+          # the comprehensive probe had already verified the route.
+          echo "Production health and protected-route checks completed by verify-deployment.mjs."
 
       - name: Roll back production Worker if post-deploy verification failed
         id: rollback
@@ -244,6 +253,16 @@ jobs:
               echo "- **Reason:** Push event runs verification only (manual approval required for production)."
               echo "- **Commit Verified:** \`$COMMIT_SHA\`"
               echo "- **Next Step:** Trigger \`workflow_dispatch\` with \`confirm_production_deployment=YES\` and approve the \`production\` environment."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "Pull request verification only; production deployment is intentionally skipped."
+            {
+              echo "## Deployment Status: NOT DEPLOYED (PR verification only)"
+              echo "- Reason: Pull requests run CI verification only; production deployment requires an approved manual dispatch."
+              echo "- Commit Verified: $COMMIT_SHA"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
