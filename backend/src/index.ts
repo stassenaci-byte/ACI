@@ -271,7 +271,7 @@ export function createWorkerRouter(): Router {
   router.get("/v1/memory/evaluations", withDatabase(handleListResponseEvaluations));
 
   // Microworker employer-account read connector (owner authenticated; GET only)
-  router.get("/v1/microworker/:resource", handleMicroworkerRead);
+  router.get("/v1/microworker/:resource", withDatabase(handleMicroworkerRead));
 
   // Autonomous Storage Manager & Resilience
   router.get("/v1/storage/status", withDatabase(handleStorageStatus));
