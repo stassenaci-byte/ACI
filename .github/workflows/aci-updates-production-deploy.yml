@@ -16,6 +16,21 @@ on:
       - "backend/src/env.ts"
       - "backend/wrangler.toml"
       - ".github/workflows/aci-updates-production-deploy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/src/routes/updates.ts"
+      - "backend/src/routes/microworker-mcp.ts"
+      - "backend/src/integrations/mcp-client.ts"
+      - "backend/src/integrations/microworker-mcp.ts"
+      - "backend/src/ai/microworker-mcp-assistant.ts"
+      - "backend/src/db/mcp.ts"
+      - "backend/migrations/0014_microworker_mcp.sql"
+      - "backend/src/index.ts"
+      - "backend/src/http/router.ts"
+      - "backend/src/env.ts"
+      - "backend/wrangler.toml"
+      - ".github/workflows/aci-updates-production-deploy.yml"
   workflow_dispatch:
     inputs:
       confirm_production_deployment:
@@ -238,6 +253,16 @@ jobs:
               echo "- **Reason:** Push event runs verification only (manual approval required for production)."
               echo "- **Commit Verified:** \`$COMMIT_SHA\`"
               echo "- **Next Step:** Trigger \`workflow_dispatch\` with \`confirm_production_deployment=YES\` and approve the \`production\` environment."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "Pull request verification only; production deployment is intentionally skipped."
+            {
+              echo "## Deployment Status: NOT DEPLOYED (PR verification only)"
+              echo "- Reason: Pull requests run CI verification only; production deployment requires an approved manual dispatch."
+              echo "- Commit Verified: $COMMIT_SHA"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
