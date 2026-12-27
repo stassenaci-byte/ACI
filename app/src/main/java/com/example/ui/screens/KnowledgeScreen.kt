@@ -849,6 +849,32 @@ private fun KnowledgeIntelligenceCard(
                         }
                     }
                 }
+                val retrievalWarnings = status.recentLogs.filter {
+                    !it.status.equals("success", ignoreCase = true) &&
+                        !it.status.equals("succeeded", ignoreCase = true)
+                }
+                if (retrievalWarnings.isNotEmpty()) {
+                    Text(
+                        text = "Recent Retrieval Warnings (${retrievalWarnings.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StatusWarning
+                    )
+                    retrievalWarnings.take(5).forEach { log ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = log.query,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "${log.sourceId} · ${log.status}" +
+                                    (log.errorMessage?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusWarning
+                            )
+                        }
+                    }
+                }
             }
 
             OutlinedTextField(
@@ -866,14 +892,19 @@ private fun KnowledgeIntelligenceCard(
                 Button(
                     onClick = onRunLiveRetrieval,
                     enabled = !state.isRetrieving && state.liveQuery.isNotBlank(),
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("knowledge_live_retrieve_button")
                 ) {
                     Text(if (state.isRetrieving) "Retrieving…" else "Retrieve live")
                 }
                 TextButton(
                     onClick = onRefreshOutdated,
                     enabled = !state.isRefreshingOutdated,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("knowledge_refresh_outdated_button")
                 ) {
                     Text(if (state.isRefreshingOutdated) "Refreshing…" else "Refresh outdated")
                 }
