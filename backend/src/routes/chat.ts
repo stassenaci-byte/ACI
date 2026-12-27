@@ -34,6 +34,13 @@ import {
 } from "../ai/knowledge-freshness.js";
 import { logKnowledgeRetrievalAttempts } from "../db/knowledge-freshness.js";
 import {
+  buildCapabilitySummary,
+  buildDynamicAciSystemInstruction,
+  buildDynamicCapabilitySnapshot,
+  LEGACY_DEFAULT_SYSTEM_INSTRUCTION,
+} from "../ai/capability-registry.js";
+import { routeAndExecuteChatTools } from "../ai/chat-tool-router.js";
+import {
   listEvaluationsForConversation,
   recordAndLinkResponseEvaluation,
 } from "../ai/self-evaluator.js";
@@ -84,8 +91,7 @@ import {
   R2ValidationError,
 } from "../storage/r2.js";
 
-const DEFAULT_SYSTEM_INSTRUCTION =
-  "You are ACI's personal workspace intelligence engine. Be concise, accurate, and grounded in the user's connected Google Drive sources, personal memory, and live retrieved sources when provided. Clearly distinguish directly observed content, live-verified facts with retrieval dates, general learned knowledge, and unverified claims.";
+// Dynamic identity is built per turn via buildDynamicAciSystemInstruction(capabilitySnapshot).
 
 interface ChatTurnBody extends Record<string, unknown> {
   prompt?: string;
@@ -181,12 +187,22 @@ function mapChatError(err: unknown): Response | null {
   return null;
 }
 
+export async function handleGetCapabilities(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const snapshot = await buildDynamicCapabilitySnapshot(ctx.env, auth.owner.ownerId);
+  return jsonOk(snapshot);
+}
+
 export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
   const clock = getTrustedSystemTime();
   const openAiInfo = inspectOpenAiConfig(ctx.env);
   const usageSummary = await getAiUsageSummary(ctx.env.DB, auth.owner.ownerId, ctx.env, clock.epochMs);
+  const capabilitySnapshot = await buildDynamicCapabilitySnapshot(ctx.env, auth.owner.ownerId, {
+    nowMs: clock.epochMs,
+  });
 
   return jsonOk({
     provider: "gemini",
@@ -218,6 +234,7 @@ export async function handleGetAiConfig(ctx: RouteContext): Promise<Response> {
     usage_today: usageSummary.today,
     providers: listProviderDescriptors(ctx.env),
     router: buildRouterSummary(ctx.env),
+    capabilities_summary: buildCapabilitySummary(capabilitySnapshot),
   });
 }
 
@@ -587,17 +604,28 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       return jsonError(404, "CONVERSATION_NOT_FOUND", "Referenced conversation_id does not exist.");
     }
 
-    const effectiveSystemInstruction =
-      body.system_instruction?.trim() ||
-      conversation?.system_instruction ||
-      DEFAULT_SYSTEM_INSTRUCTION;
+    // Probe live capabilities before building system instruction so ACI always reflects actual state.
+    const capabilitySnapshot = await buildDynamicCapabilitySnapshot(ctx.env, auth.owner.ownerId, {
+      nowMs: now,
+    });
+    const capabilitySummary = buildCapabilitySummary(capabilitySnapshot);
+
+    const requestedCustomInstruction = body.system_instruction?.trim() || null;
+    const storedCustomInstruction =
+      conversation?.system_instruction?.trim() &&
+      conversation.system_instruction.trim() !== LEGACY_DEFAULT_SYSTEM_INSTRUCTION
+        ? conversation.system_instruction.trim()
+        : null;
+    const effectiveSystemInstruction = buildDynamicAciSystemInstruction(capabilitySnapshot, {
+      customInstruction: requestedCustomInstruction ?? storedCustomInstruction,
+    });
 
     if (!conversation) {
       conversation = await createChatConversation(ctx.env.DB, {
         id: crypto.randomUUID(),
         ownerId: auth.owner.ownerId,
         title: prompt.slice(0, 80),
-        systemInstruction: effectiveSystemInstruction,
+        systemInstruction: requestedCustomInstruction,
         defaultModel: requestedModel,
         now,
       });
@@ -607,7 +635,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
         auth.owner.ownerId,
         conversation.id,
         {
-          systemInstruction: body.system_instruction?.trim() ?? null,
+          systemInstruction: requestedCustomInstruction,
           defaultModel: requestedModel,
         },
         now
@@ -677,6 +705,23 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       }
     }
 
+    // 3c. Deterministic read-only tool routing (image search, neural image-gen honesty,
+    // Microworker employer MCP vs worker-side boundary, capability self-inspection).
+    const toolRouting = await routeAndExecuteChatTools({
+      env: ctx.env,
+      ownerId: auth.owner.ownerId,
+      prompt,
+      snapshot: capabilitySnapshot,
+      fetchImpl: ctx.fetchImpl,
+      nowMs: clock.epochMs,
+    });
+    for (const src of toolRouting.groundingSources) {
+      grounding.sources.push(src);
+    }
+    for (const w of toolRouting.warnings) {
+      grounding.warnings.push(w);
+    }
+
     const knowledgeAwareInstruction = buildKnowledgeAwareSystemInstruction({
       baseInstruction: effectiveSystemInstruction,
       nowMs: clock.epochMs,
@@ -686,6 +731,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     });
 
     const userParts: InferencePart[] = [...grounding.contextParts];
+    if (toolRouting.verifiedContextBlock) {
+      userParts.push({ type: "text", text: toolRouting.verifiedContextBlock });
+    }
     if (liveRetrieval) {
       const liveBlock = formatLiveRetrievalContextBlock(liveRetrieval);
       if (liveBlock) {
@@ -784,6 +832,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
               excerpt_preview: s.excerptPreview ?? null,
             })),
             warnings: grounding.warnings,
+            retrieved_images: toolRouting.retrievedImages,
+            tool_invocations: toolRouting.toolInvocations,
+            capabilities_summary: capabilitySummary,
           });
 
           try {
@@ -858,6 +909,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                   routing_decision: prepared.routing,
                   current_utc_time: clock.isoUtc,
                   knowledge_attribution: knowledgeAttribution,
+                  retrieved_images: toolRouting.retrievedImages,
+                  tool_invocations: toolRouting.toolInvocations,
+                  capabilities_summary: capabilitySummary,
                 });
               }
             }
@@ -1151,6 +1205,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       current_utc_time: clock.isoUtc,
       knowledge_attribution: knowledgeAttribution,
       routing_decision: routed.routing,
+      retrieved_images: toolRouting.retrievedImages,
+      tool_invocations: toolRouting.toolInvocations,
+      capabilities_summary: capabilitySummary,
     });
   } catch (err) {
     const mapped = mapChatError(err);

@@ -12,6 +12,7 @@ import {
   handleDeleteConversation,
   handleGetAiConfig,
   handleGetAiUsage,
+  handleGetCapabilities,
   handleGetConversationTurns,
   handleListConversations,
   handleRouteAiTask,
@@ -254,7 +255,8 @@ export function createWorkerRouter(): Router {
   router.get("/v1/drive/slots/:slotIndex/sync", withDatabase(handleGetDriveSyncStatus));
   router.get("/v1/drive/slots/:slotIndex/index", withDatabase(handleQueryDriveIndex));
 
-  // Server-side AI configuration, spending safeguards & grounded chat runtime
+  // Live dynamic capability registry & server-side AI configuration / grounded chat runtime
+  router.get("/v1/capabilities", withDatabase(handleGetCapabilities));
   router.get("/v1/ai/config", withDatabase(handleGetAiConfig));
   router.get("/v1/ai/usage", withDatabase(handleGetAiUsage));
   router.patch("/v1/ai/settings", withDatabase(handleUpdateAiSettings));

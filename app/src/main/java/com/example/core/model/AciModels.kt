@@ -148,6 +148,24 @@ data class PersistentMemoryItem(
     val syncedWithCloud: Boolean = true
 )
 
+data class ChatRetrievedImage(
+    val id: String,
+    val title: String,
+    val thumbnailUrl: String,
+    val originalUrl: String,
+    val sourcePageUrl: String,
+    val provider: String,
+    val license: String,
+    val attribution: String
+)
+
+data class ChatToolInvocation(
+    val tool: String,
+    val status: String,
+    val summary: String,
+    val errorCode: String? = null
+)
+
 data class ConversationTurn(
     val id: String,
     val role: TurnRole,
@@ -165,7 +183,9 @@ data class ConversationTurn(
     val warnings: List<String> = emptyList(),
     val savedToDriveFileName: String? = null,
     val evaluation: TurnEvalSummary? = null,
-    val retrievedMemoryCount: Int = 0
+    val retrievedMemoryCount: Int = 0,
+    val retrievedImages: List<ChatRetrievedImage> = emptyList(),
+    val toolInvocations: List<ChatToolInvocation> = emptyList()
 )
 
 enum class CreationCategory(val label: String) {

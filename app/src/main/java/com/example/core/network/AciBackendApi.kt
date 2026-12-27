@@ -121,6 +121,31 @@ data class SelfEvaluationDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class ChatRetrievedImageDto(
+    val id: String,
+    val title: String,
+    @Json(name = "thumbnail_url") val thumbnailUrl: String,
+    @Json(name = "original_url") val originalUrl: String,
+    @Json(name = "source_page_url") val sourcePageUrl: String,
+    @Json(name = "source_name") val sourceName: String = "",
+    val provider: String = "",
+    val creator: String? = null,
+    val license: String = "",
+    val attribution: String = "",
+    val width: Int? = null,
+    val height: Int? = null,
+    @Json(name = "commercial_friendly") val commercialFriendly: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatToolInvocationDto(
+    val tool: String,
+    val status: String,
+    val summary: String,
+    @Json(name = "error_code") val errorCode: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class ChatTurnResponse(
     @Json(name = "turn_id") val turnId: String,
     val reply: String,
@@ -137,7 +162,9 @@ data class ChatTurnResponse(
     @Json(name = "saved_drive_file") val savedDriveFile: SavedDriveFileSummaryDto? = null,
     @Json(name = "self_evaluation") val selfEvaluation: SelfEvaluationDto? = null,
     @Json(name = "retrieved_memory_count") val retrievedMemoryCount: Int = 0,
-    @Json(name = "quarantined_memory_count") val quarantinedMemoryCount: Int = 0
+    @Json(name = "quarantined_memory_count") val quarantinedMemoryCount: Int = 0,
+    @Json(name = "retrieved_images") val retrievedImages: List<ChatRetrievedImageDto> = emptyList(),
+    @Json(name = "tool_invocations") val toolInvocations: List<ChatToolInvocationDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)

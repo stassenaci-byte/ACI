@@ -93,12 +93,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.audio.AciTtsPlayer
 import com.example.core.audio.rememberAciTtsPlayer
@@ -1439,6 +1441,91 @@ private fun ConversationTurnCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (turn.retrievedImages.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_retrieved_images_row")
+                    ) {
+                        items(turn.retrievedImages, key = { it.id }) { img ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .widthIn(min = 160.dp, max = 180.dp)
+                                    .clickable {
+                                        if (img.sourcePageUrl.startsWith("https://")) {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(img.sourcePageUrl))
+                                                )
+                                            }
+                                        }
+                                    }
+                                    .testTag("chat_retrieved_image_card")
+                            ) {
+                                Column {
+                                    AsyncImage(
+                                        model = img.thumbnailUrl.ifBlank { img.originalUrl },
+                                        contentDescription = img.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(104.dp)
+                                    )
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = img.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${img.provider.uppercase()} · ${img.license}".trim(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (img.attribution.isNotBlank()) {
+                                            Text(
+                                                text = img.attribution,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (turn.toolInvocations.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("chat_tool_invocations_row")
+                    ) {
+                        turn.toolInvocations.forEach { inv ->
+                            val isWarning = inv.status != "ok"
+                            StatusPill(
+                                label = "${inv.tool} · ${inv.status}",
+                                dotColor = if (isWarning) StatusWarning else AciBlueBright,
+                                containerColor = if (isWarning) StatusWarningContainer else AciBlueContainer,
+                                contentColor = if (isWarning) StatusWarning else AciBlueBright
+                            )
+                        }
+                    }
                 }
 
                 if (turn.sources.isNotEmpty()) {

@@ -1034,7 +1034,27 @@ class AciViewModel(
                                 linkedProposalId = ev.linkedProposalId
                             )
                         },
-                        retrievedMemoryCount = response.retrievedMemoryCount
+                        retrievedMemoryCount = response.retrievedMemoryCount,
+                        retrievedImages = response.retrievedImages.map { img ->
+                            com.example.core.model.ChatRetrievedImage(
+                                id = img.id,
+                                title = img.title,
+                                thumbnailUrl = img.thumbnailUrl,
+                                originalUrl = img.originalUrl,
+                                sourcePageUrl = img.sourcePageUrl,
+                                provider = img.provider,
+                                license = img.license,
+                                attribution = img.attribution
+                            )
+                        },
+                        toolInvocations = response.toolInvocations.map { inv ->
+                            com.example.core.model.ChatToolInvocation(
+                                tool = inv.tool,
+                                status = inv.status,
+                                summary = inv.summary,
+                                errorCode = inv.errorCode
+                            )
+                        }
                     )
 
                     localChatRepo?.saveLocalTurn(resolvedConvId, deliveredUserTurn)
