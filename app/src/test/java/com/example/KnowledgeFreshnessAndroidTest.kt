@@ -135,7 +135,7 @@ class KnowledgeFreshnessAndroidTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("knowledge_utc_clock").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("2026-12-24T15:00:00Z").assertIsDisplayed()
+        composeRule.onNodeWithText("UTC 2026-12-24T15:00:00Z", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("CURRENT 4").assertIsDisplayed()
         composeRule.onNodeWithText("OUTDATED 1").assertIsDisplayed()
         composeRule.onNodeWithText("CONFLICT 1").assertIsDisplayed()
