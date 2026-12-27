@@ -1515,11 +1515,18 @@ private fun ConversationTurnCard(
                         }
                         IconButton(
                             onClick = {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                clipboard?.setPrimaryClip(
-                                    ClipData.newPlainText("ACI Response", turn.content)
-                                )
-                                Toast.makeText(context, "Response copied", Toast.LENGTH_SHORT).show()
+                                val copied = runCatching {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                        ?: error("Clipboard service unavailable")
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("ACI Response", turn.content)
+                                    )
+                                }.isSuccess
+                                Toast.makeText(
+                                    context,
+                                    if (copied) "Response copied" else "Could not access clipboard",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -1544,11 +1551,18 @@ private fun ConversationTurnCard(
                         .combinedClickable(
                             onClick = {},
                             onLongClick = {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                clipboard?.setPrimaryClip(
-                                    ClipData.newPlainText("ACI Response", turn.content)
-                                )
-                                Toast.makeText(context, "Response copied", Toast.LENGTH_SHORT).show()
+                                val copied = runCatching {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                        ?: error("Clipboard service unavailable")
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("ACI Response", turn.content)
+                                    )
+                                }.isSuccess
+                                Toast.makeText(
+                                    context,
+                                    if (copied) "Response copied" else "Could not access clipboard",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         )
                         .testTag("response_text")

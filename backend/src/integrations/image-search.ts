@@ -511,7 +511,8 @@ export async function fetchSafeImageAsBase64(
   try {
     const resp = await fetchImpl(safeUrl, {
       method: "GET",
-      redirect: "follow",
+      // Reject redirects so a provider URL cannot redirect the Worker to a private host.
+      redirect: "error",
       headers: {
         Accept: "image/jpeg,image/png,image/webp,image/gif,image/*",
         "User-Agent": "ACI-Android/1.0 (+https://github.com/stassenaci-byte/ACI)",
