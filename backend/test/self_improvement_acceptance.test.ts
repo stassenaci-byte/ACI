@@ -244,8 +244,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         }), { status: 200 });
       }
 
-      const prFilesMatch = path.match(/^\\/pulls\\/(\\d+)\\/files$/);
-      if (prFilesMatch && method === "GET") {
+      if (path.includes("/pulls/") && path.endsWith("/files") && method === "GET") {
         return new Response(JSON.stringify([{ filename: "backend/src/helper.ts" }]), { status: 200 });
       }
 
