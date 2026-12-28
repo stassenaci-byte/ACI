@@ -1139,57 +1139,13 @@ export async function recoverExpiredTaskLeases(
       last_error: string | null;
     }>();
 
-  const res = await db
-    .prepare(
-      `UPDATE improvement_tasks
-       SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
-           lease_owner = NULL,
-           locked_until = NULL,
-           next_retry_at = NULL,
-           last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
-           checkpoint_json = CASE WHEN attempt_count >= max_attempts THEN COALESCE(checkpoint_json, ?) ELSE checkpoint_json END,
-           updated_at = ?
-       WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
-    )
-    .bind(
-      JSON.stringify({ stage: "lease_recovery", exhausted: true, recovered_at: now }),
-      now,
-      ownerId,
-      now
-    )
-    .run();
+  let recoveredCount = 0;
+  const affectedMissions = new Set<string>();
 
   for (const task of expired.results) {
-    if (task.attempt_count >= task.max_attempts) continue;
-    await db
-      .prepare(
-        `UPDATE improvement_tasks
-         SET next_retry_at = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status = 'retry_scheduled'`
-      )
-      .bind(now + getImprovementTaskRetryDelayMs(task.attempt_count), now, task.id, ownerId)
-      .run();
-  }
-
-  const affectedMissions = new Set(expired.results.map((row) => row.mission_id));
-  for (const missionId of affectedMissions) {
-    await db
-      .prepare(
-        `UPDATE improvement_missions
-         SET active_task_count = (
-           SELECT COUNT(*) FROM improvement_tasks
-           WHERE owner_id = ? AND mission_id = ? AND status = 'running'
-         ), updated_at = ?
-         WHERE owner_id = ? AND id = ?`
-      )
-      .bind(ownerId, missionId, now, ownerId, missionId)
-      .run();
-  }
-
-  for (const task of expired.results) {
-    if (task.attempt_count < task.max_attempts) continue;
+    const exhausted = task.attempt_count >= task.max_attempts;
     const failure = sanitizeSecretText(
-      task.last_error ?? "Lease expired before completion; retry limit exhausted.",
+      task.last_error ?? "Lease expired before completion; recovered from checkpoint."
     );
     const evidence = {
       mission_id: task.mission_id,
@@ -1199,6 +1155,35 @@ export async function recoverExpiredTaskLeases(
       max_attempts: task.max_attempts,
       recovered_at: now,
     };
+    const updated = await db
+      .prepare(
+        `UPDATE improvement_tasks
+         SET status = ?, lease_owner = NULL, locked_until = NULL,
+             next_retry_at = ?, last_error = COALESCE(last_error, ?),
+             checkpoint_json = CASE WHEN ? = 1 THEN COALESCE(checkpoint_json, ?) ELSE checkpoint_json END,
+             updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND locked_until IS NOT NULL AND locked_until < ?`
+      )
+      .bind(
+        exhausted ? "failed_exhausted" : "retry_scheduled",
+        exhausted ? null : now + getImprovementTaskRetryDelayMs(task.attempt_count),
+        failure,
+        exhausted ? 1 : 0,
+        JSON.stringify({ stage: "lease_recovery", exhausted: true, recovered_at: now }),
+        now,
+        task.id,
+        ownerId,
+        now
+      )
+      .run();
+
+    // Only the worker that wins the conditional state transition may record recovery.
+    if (Number(updated.meta?.changes ?? 0) !== 1) continue;
+    recoveredCount += 1;
+    affectedMissions.add(task.mission_id);
+
+    if (!exhausted) continue;
     await Promise.allSettled([
       insertLearningRecord(db, {
         ownerId,
@@ -1233,7 +1218,21 @@ export async function recoverExpiredTaskLeases(
     ]);
   }
 
-  return Number(res.meta?.changes ?? 0);
+  for (const missionId of affectedMissions) {
+    await db
+      .prepare(
+        `UPDATE improvement_missions
+         SET active_task_count = (
+           SELECT COUNT(*) FROM improvement_tasks
+           WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+         ), updated_at = ?
+         WHERE owner_id = ? AND id = ?`
+      )
+      .bind(ownerId, missionId, now, ownerId, missionId)
+      .run();
+  }
+
+  return recoveredCount;
 }
 
 export async function claimNextRunnableTask(
