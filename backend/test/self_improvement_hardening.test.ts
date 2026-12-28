@@ -384,7 +384,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
     if (s.checkRunsForbidden) {
-      assert.ok(result.failingStepSummary.includes("Administration: Read"));
+      assert.ok(result.failingStepSummary.includes("Checks: Read"));
       assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
     if (s.jobsForbidden) {
