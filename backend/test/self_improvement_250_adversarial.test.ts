@@ -247,6 +247,18 @@ test("4. failure root-cause classifier covers all 9 categories and repair loop s
     assert.equal(res.codeFixable, c.fixable, `category=${c.expected} codeFixable mismatch`);
   }
 
+  // Missing/unrecognized diagnostics must never default to a repairable app-code failure.
+  for (const unknown of [
+    { suiteName: "ci", failureLogText: "" },
+    { suiteName: "unknown_job", failureLogText: "Process exited unexpectedly" },
+  ]) {
+    const result = classifyFailureRootCause(unknown);
+    assert.equal(result.codeFixable, false);
+    assert.equal(result.confidence, 0.1);
+    assert.deepEqual(result.matchedSignals, []);
+    assert.match(result.recommendedAction, /Insufficient diagnostic evidence/i);
+  }
+
   // Now verify repair loop refuses to waste retries on a 403 permissions CI failure
   const { env } = createTestEnv();
   env.GITHUB_REPO = "stassenaci-byte/ACI";
