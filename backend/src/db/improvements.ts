@@ -820,6 +820,78 @@ export async function setMissionStatus(
   return getMissionById(db, ownerId, missionId);
 }
 
+export async function reconcileMissionLifecycle(
+  db: D1Database,
+  ownerId: string,
+  missionId: string,
+  now = Date.now()
+): Promise<MissionDto | null> {
+  const mission = await getMissionById(db, ownerId, missionId);
+  if (!mission || mission.status !== "active") return mission;
+
+  const counts = await db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total_count,
+         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
+         SUM(CASE WHEN status IN ('queued', 'running', 'retry_scheduled') THEN 1 ELSE 0 END) AS pending_count,
+         SUM(CASE WHEN status = 'awaiting_approval' THEN 1 ELSE 0 END) AS approval_count,
+         SUM(CASE WHEN status = 'failed_exhausted' THEN 1 ELSE 0 END) AS failed_count
+       FROM improvement_tasks
+       WHERE owner_id = ? AND mission_id = ?`
+    )
+    .bind(ownerId, missionId)
+    .first<{
+      total_count: number;
+      completed_count: number | null;
+      pending_count: number | null;
+      approval_count: number | null;
+      failed_count: number | null;
+    }>();
+
+  if (!counts || Number(counts.total_count ?? 0) === 0 || Number(counts.pending_count ?? 0) > 0) {
+    return mission;
+  }
+
+  const approvalCount = Number(counts.approval_count ?? 0);
+  const failedCount = Number(counts.failed_count ?? 0);
+  const completedCount = Number(counts.completed_count ?? 0);
+  const totalCount = Number(counts.total_count ?? 0);
+
+  if (approvalCount > 0) {
+    return setMissionStatus(
+      db,
+      ownerId,
+      missionId,
+      "awaiting_approval",
+      "Mission is waiting for an explicit owner decision.",
+      now
+    );
+  }
+  if (failedCount > 0) {
+    return setMissionStatus(
+      db,
+      ownerId,
+      missionId,
+      "failed",
+      `Mission stopped: ${failedCount} task(s) exhausted their retry limits.`,
+      now
+    );
+  }
+  if (completedCount === totalCount) {
+    return setMissionStatus(
+      db,
+      ownerId,
+      missionId,
+      "completed",
+      "All mission tasks completed.",
+      now
+    );
+  }
+
+  return mission;
+}
+
 export async function decrementMissionActiveCount(
   db: D1Database,
   ownerId: string,
