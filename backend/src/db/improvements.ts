@@ -1093,6 +1093,8 @@ export async function recoverExpiredTaskLeases(
       )
       .bind(ownerId, missionId, now, ownerId, missionId)
       .run();
+    // A lease that exhausted its retry budget must also close the parent mission.
+    await reconcileMissionLifecycle(db, ownerId, missionId, now);
   }
 
   return recovered;
