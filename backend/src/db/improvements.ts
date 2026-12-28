@@ -1947,7 +1947,12 @@ export async function releaseApprovedProposalTasks(
       )
       .bind(now, String(m.id), ownerId)
       .run();
-    if (Number(activated.meta?.changes ?? 0) === 1) releasedMissions += 1;
+    if (Number(activated.meta?.changes ?? 0) !== 1) {
+      // Another approval request already activated this mission. Only the
+      // request that wins the conditional transition may create follow-up work.
+      continue;
+    }
+    releasedMissions += 1;
 
     // Only enqueue generate_code if no runnable/paused generate_code/submit_pr/verify/repair task exists
     const existingNext = await db
