@@ -23,13 +23,15 @@ function item(overrides: Partial<MemoryItemDto> = {}): MemoryItemDto {
 }
 
 test("compaction preserves source provenance and verification status", () => {
-  const a = item({ id: "source-a" });
+  const a = item({ id: "source-a", source_url: "https://example.org/source-a", freshness_status: "current_verified", retrieved_at: 1_800_000_000_000 });
   const b = item({ id: "source-b", title: "Another fact", content: "The worker records scheduled task outcomes." });
   const result = compactMemoryEvidence([a, b]);
   assert.equal(result.sourceIds.length, 2);
   assert.match(result.content, /source_id=source-a/);
   assert.match(result.content, /source_id=source-b/);
   assert.match(result.content, /verification=corroborated/);
+  assert.match(result.content, /source_url=https:\/\/example.org\/source-a/);
+  assert.match(result.content, /freshness=current_verified/);
   assert.match(result.content, /not independently verified truth/);
 });
 
