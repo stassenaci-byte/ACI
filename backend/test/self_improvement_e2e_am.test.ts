@@ -98,6 +98,23 @@ function makeMockGitHubFetch(state: {
       return json({ ref: `refs/heads/${branch}`, object: { sha, type: "commit" } });
     }
 
+    // Complete repository tree for fail-closed source inspection.
+    const treeMatch = path.match(/^\\/repos\\/example\\/aci\\/git\\/trees\\/([^/]+)$/);
+    if (treeMatch && method === "GET") {
+      return json({
+        sha: treeMatch[1],
+        truncated: false,
+        tree: [
+          {
+            path: "backend/src/util/calc.ts",
+            type: "blob",
+            sha: "file-calc-source",
+            size: (state.files.get("backend/src/util/calc.ts") ?? "").length,
+          },
+        ],
+      });
+    }
+
     // Create branch ref
     if (path === "/repos/example/aci/git/refs" && method === "POST") {
       const body = JSON.parse(String(init?.body ?? "{}")) as { ref: string; sha: string };
