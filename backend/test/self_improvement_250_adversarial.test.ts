@@ -259,6 +259,17 @@ test("4. failure root-cause classifier covers all 9 categories and repair loop s
     assert.match(result.recommendedAction, /Insufficient diagnostic evidence/i);
   }
 
+  // Conflicting repairable categories must also fail closed rather than
+  // allowing rule order to select an arbitrary repair strategy.
+  const ambiguous = classifyFailureRootCause({
+    suiteName: "mixed_build",
+    failureLogText: "error TS2339: Property 'x' does not exist; ERR_MODULE_NOT_FOUND: Cannot find module './missing.js'",
+  });
+  assert.equal(ambiguous.codeFixable, false);
+  assert.equal(ambiguous.confidence, 0.1);
+  assert.match(ambiguous.recommendedAction, /Conflicting failure signatures/i);
+  assert.deepEqual(new Set(ambiguous.matchedSignals), new Set(["ts_compile_error", "missing_module_or_dep"]));
+
   // Now verify repair loop refuses to waste retries on a 403 permissions CI failure
   const { env } = createTestEnv();
   env.GITHUB_REPO = "stassenaci-byte/ACI";
