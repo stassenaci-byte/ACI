@@ -108,6 +108,17 @@ Treat this as reproducible research, not a marketing claim. Establish baselines 
 
 Record source data and rights, representation size, reconstruction fidelity, temporal stability, perceptual quality, editability, random access, encode/decode time, memory, compute, energy/cost and hardware/model versions. Test held-out scenes. A tiny file cannot recreate arbitrary missing visual information without stored data, shared assets, learned priors or generated content. Quantify exactly what is stored, assumed or generated. The approximately 1 MB film concept remains a hypothesis to investigate, not a presumed result.
 
+## 12. Phase B implementation baseline
+
+The first Cognitive Core implementation now exists in:
+- `backend/src/ai/cognitive-core.ts`: versioned goal/plan/step/engine contracts; dependency and cycle validation; bounded step count; owner-approval gates; cancellation; per-step provenance; checkpoint callbacks.
+- `backend/src/ai/cognitive-chat.ts`: adapter that routes standard non-streaming chat turns through the Core while preserving existing provider routing and original provider errors.
+- `backend/test/cognitive_core.test.ts`: multi-engine dependency delegation, provenance, cycle rejection, unavailable-engine blocking, approval gate, cancellation and step-limit tests.
+
+**Scope boundary:** This is the first orchestration spine, not yet durable cross-request resume, a full specialist engine registry, multi-model reasoning, or unattended code modification. The chat adapter currently invokes the existing routed-inference engine as one step. The generic planner test proves two-engine cooperation, but that two-engine test is not evidence that two production specialist engines are already connected.
+
+Acceptance before merge: backend typecheck and complete backend test suite green on the latest PR head; inspect any Android workflow result; no production deploy or database migration is part of this phase.
+
 ## 11. Delivery roadmap and acceptance gates
 
 The initial source-level baseline is recorded in [ACI Phase A Capability Evidence Audit](ACI_PHASE_A_CAPABILITY_EVIDENCE_AUDIT.md). It is explicitly not a live production/device audit; update it only with traceable source, test, workflow, runtime and device evidence.
