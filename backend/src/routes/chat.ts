@@ -855,6 +855,19 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                   retrievedMemoryCount: retrievedMemory.items.length,
                 });
                 if (preflight.flags.includes("possible_secret_echo")) {
+                  recordProviderSuccess(evt.response.provider);
+                  await recordAiUsageEvent(ctx.env.DB, {
+                    ownerId: auth.owner.ownerId,
+                    provider: evt.response.provider,
+                    model: evt.response.model,
+                    operation: "chat",
+                    promptTokens: evt.response.usage.promptTokens,
+                    completionTokens: evt.response.usage.candidatesTokens,
+                    totalTokens: evt.response.usage.totalTokens,
+                    status: "error",
+                    errorCode: "AI_RESPONSE_SAFETY_BLOCKED",
+                    latencyMs: evt.response.latencyMs,
+                  }).catch(() => undefined);
                   sendEvent("error", {
                     code: "AI_RESPONSE_SAFETY_BLOCKED",
                     message: "The generated response matched a credential-like secret pattern and was blocked before delivery.",
