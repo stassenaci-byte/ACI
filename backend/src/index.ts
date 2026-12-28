@@ -120,6 +120,7 @@ import {
   handleGetProposalDetail,
   handleGitHubCheck,
   handleImprovementsAnalyze,
+  handleStartAutonomousMission,
   handleImprovementsStatus,
   handleListCapabilities,
   handleListMissions,
@@ -382,6 +383,7 @@ export function createWorkerRouter(): Router {
   // Autonomous Self-Improvement Engine (owner-authenticated)
   router.get("/v1/improvements/status", withDatabase(handleImprovementsStatus));
   router.post("/v1/improvements/analyze", withDatabase(handleImprovementsAnalyze));
+  router.post("/v1/improvements/missions/start", withDatabase(handleStartAutonomousMission));
   router.get("/v1/improvements/capabilities", withDatabase(handleListCapabilities));
   router.get("/v1/improvements/proposals", withDatabase(handleListProposals));
   router.post("/v1/improvements/proposals", withDatabase(handleCreateProposal));
