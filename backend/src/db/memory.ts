@@ -459,7 +459,15 @@ export async function updateMemoryItem(
       : existing.confidence;
   const nextStatus = updates.verificationStatus ?? existing.verification_status;
   const nextFingerprint = await fingerprintMemory(nextTitle, nextContent);
-  if (updates.archived !== true) {
+  const nextTags = updates.tags !== undefined ? normalizeTags(updates.tags) : existing.tags;
+  const nextArchivedAt =
+    updates.archived === true
+      ? existing.archived_at ?? now
+      : updates.archived === false
+        ? null
+        : existing.archived_at;
+
+  if (nextArchivedAt === null) {
     const duplicate = await db
       .prepare(
         `SELECT id FROM memory_items
@@ -470,13 +478,6 @@ export async function updateMemoryItem(
       .first<{ id: string }>();
     if (duplicate) throw new DuplicateActiveMemoryError();
   }
-  const nextTags = updates.tags !== undefined ? normalizeTags(updates.tags) : existing.tags;
-  const nextArchivedAt =
-    updates.archived === true
-      ? existing.archived_at ?? now
-      : updates.archived === false
-        ? null
-        : existing.archived_at;
 
   const changed =
     nextType !== existing.memory_type ||
@@ -537,7 +538,7 @@ export async function updateMemoryItem(
       )
       .run();
   } catch (error) {
-    if (updates.archived !== true) {
+    if (nextArchivedAt === null) {
       const duplicate = await db
         .prepare(
           `SELECT id FROM memory_items
