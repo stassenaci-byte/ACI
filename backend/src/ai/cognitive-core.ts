@@ -59,7 +59,7 @@ export interface CognitiveStepEvidence {
   stepId: string;
   engineId: string;
   engineVersion: string;
-  status: "completed" | "failed" | "blocked" | "cancelled";
+  status: "running" | "completed" | "failed" | "blocked" | "cancelled";
   startedAt: string;
   completedAt: string;
   output?: unknown;
@@ -229,7 +229,7 @@ export async function executeCognitivePlan(
         stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
         status: "completed", startedAt, completedAt: new Date(now()).toISOString(), output,
       });
-      await options.onCheckpoint?.(snapshot(plan.goal.id, "completed", evidence, outputs));
+      await options.onCheckpoint?.(snapshot(plan.goal.id, "running", evidence, outputs));
     } catch (error) {
       evidence.push({
         stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
