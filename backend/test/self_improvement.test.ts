@@ -12,6 +12,7 @@ import {
   claimNextRunnableTask,
   createMission,
   enqueueImprovementTask,
+  getMissionById,
   recoverExpiredTaskLeases,
   reconcileMissionLifecycle,
   upsertProposalDeduplicated,
@@ -377,11 +378,7 @@ test("mission lifecycle reconciles completed, exhausted, approval, and retry sta
     .run();
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 200);
   assert.equal(recovered, 1);
-  const failedMission = await (await import("../src/db/improvements.js")).getMissionById(
-    env.DB,
-    ownerId,
-    exhaustedMission.id
-  );
+  const failedMission = await getMissionById(env.DB, ownerId, exhaustedMission.id);
   assert.equal(failedMission?.status, "failed");
 });
 
