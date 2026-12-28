@@ -73,36 +73,67 @@ export async function recoverExpiredTaskLeases(
 
   let recovered = 0;
   for (const row of expired.results) {
-    await db
-      .prepare("DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ?")
-      .bind(row.task_id, ownerId)
-      .run();
-
     const task = await getTaskById(db, ownerId, row.task_id);
     if (task && task.status === "running") {
-      await db
+      const nextRetry = task.retry_count + 1;
+      const canRetry = task.retry_count < task.max_retries;
+      const nextStatus = canRetry ? "pending" : "failed";
+      const nextRunAt = canRetry ? now + computeRetryBackoffMs(task.retry_count) : null;
+      const update = await db
         .prepare(
           `UPDATE aci_tasks
-           SET status = 'pending',
-               last_error = 'Recovered from expired execution lease.',
+           SET status = ?,
+               retry_count = ?,
+               next_run_at = ?,
+               last_error = ?,
                updated_at = ?
-           WHERE id = ? AND owner_id = ?`
+           WHERE id = ? AND owner_id = ? AND status = 'running'
+             AND EXISTS (
+               SELECT 1 FROM aci_task_leases
+               WHERE task_id = ? AND owner_id = ? AND leased_until <= ?
+             )`
         )
-        .bind(now, task.id, ownerId)
+        .bind(
+          nextStatus,
+          nextRetry,
+          nextRunAt,
+          canRetry
+            ? "Recovered after execution lease expired; bounded retry scheduled."
+            : "Execution lease expired and retry limit was exhausted.",
+          now,
+          task.id,
+          ownerId,
+          task.id,
+          ownerId,
+          now
+        )
         .run();
 
-      await recordTaskEvent(db, {
-        ownerId,
-        taskId: task.id,
-        eventType: "retried",
-        actor: "task-executor",
-        fromStatus: "running",
-        toStatus: "pending",
-        detail: "Stuck running lease expired; automatically returned to pending queue.",
-        now,
-      });
-      recovered++;
+      if ((update.meta?.changes ?? 0) > 0) {
+        await recordTaskEvent(db, {
+          ownerId,
+          taskId: task.id,
+          eventType: canRetry ? "retried" : "failed",
+          actor: "task-executor",
+          fromStatus: "running",
+          toStatus: nextStatus,
+          detail: canRetry
+            ? `Expired execution lease recovered; retry ${nextRetry}/${task.max_retries} scheduled with backoff.`
+            : `Expired execution lease recovered; retry limit ${task.max_retries} exhausted. Task stopped.`,
+          now,
+        });
+        recovered++;
+      }
     }
+
+    // Delete only the expired lease. If another worker already reclaimed it,
+    // its renewed leased_until value protects it from this cleanup.
+    await db
+      .prepare(
+        "DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ? AND leased_until <= ?"
+      )
+      .bind(row.task_id, ownerId, now)
+      .run();
   }
   return recovered;
 }
@@ -367,6 +398,7 @@ export async function executeTaskById(
              verification_evidence = ?,
              linked_creation_id = ?,
              last_error = NULL,
+             next_run_at = NULL,
              completed_at = ?,
              updated_at = ?
          WHERE id = ? AND owner_id = ?`

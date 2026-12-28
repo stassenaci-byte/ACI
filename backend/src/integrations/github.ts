@@ -135,6 +135,9 @@ function mapGitHubError(status: number, bodyText: string, token: string): GitHub
   if (status === 401) {
     return new GitHubIntegrationError(401, "GITHUB_UNAUTHORIZED", `GitHub authentication failed: ${message}`);
   }
+  if (status === 429) {
+    return new GitHubIntegrationError(429, "GITHUB_RATE_LIMITED", `GitHub rate limit reached: ${message}`);
+  }
   if (status === 403) {
     const isRateLimit = message.toLowerCase().includes("rate limit");
     return new GitHubIntegrationError(
