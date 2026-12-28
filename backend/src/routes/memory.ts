@@ -19,6 +19,7 @@ import {
 import {
   archiveMemoryItem,
   createMemoryItem,
+  DuplicateActiveMemoryError,
   getMemoryItemById,
   getMemoryItemCounts,
   listMemoryItems,
@@ -213,7 +214,9 @@ export async function handleUpdateMemoryItem(ctx: RouteContext): Promise<Respons
     return jsonError(400, "INVALID_VERIFICATION_STATUS", "Invalid verification_status.");
   }
 
-  const updated = await updateMemoryItem(ctx.env.DB, auth.owner.ownerId, itemId, {
+  let updated;
+  try {
+    updated = await updateMemoryItem(ctx.env.DB, auth.owner.ownerId, itemId, {
     memoryType: body.memory_type as MemoryType | undefined,
     title: typeof body.title === "string" ? body.title : undefined,
     content: typeof body.content === "string" ? body.content : undefined,
@@ -222,8 +225,14 @@ export async function handleUpdateMemoryItem(ctx: RouteContext): Promise<Respons
     verificationStatus: body.verification_status as MemoryVerificationStatus | undefined,
     tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
     archived: typeof body.archived === "boolean" ? body.archived : undefined,
-    extraSecrets: extraSecrets(ctx.env),
-  });
+      extraSecrets: extraSecrets(ctx.env),
+    });
+  } catch (error) {
+    if (error instanceof DuplicateActiveMemoryError) {
+      return jsonError(409, "DUPLICATE_ACTIVE_MEMORY", error.message);
+    }
+    throw error;
+  }
 
   if (!updated) return jsonError(404, "MEMORY_NOT_FOUND", "Memory item not found.");
   return jsonOk({ item: updated });
