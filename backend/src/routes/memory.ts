@@ -158,7 +158,7 @@ export async function handleCreateMemoryItem(ctx: RouteContext): Promise<Respons
     return jsonError(400, "INVALID_VERIFICATION_STATUS", "Invalid verification_status.");
   }
 
-  const item = await createMemoryItem(ctx.env.DB, {
+  const result = await createMemoryItem(ctx.env.DB, {
     ownerId: auth.owner.ownerId,
     memoryType,
     title,
@@ -171,7 +171,14 @@ export async function handleCreateMemoryItem(ctx: RouteContext): Promise<Respons
     extraSecrets: extraSecrets(ctx.env),
   });
 
-  return jsonOk({ item }, 201);
+  return jsonOk(
+    {
+      item: result.item,
+      duplicate: result.duplicate,
+      existing_memory_id: result.duplicate ? result.item.id : null,
+    },
+    result.duplicate ? 200 : 201
+  );
 }
 
 interface UpdateMemoryBody extends Record<string, unknown> {
