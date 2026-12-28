@@ -199,18 +199,19 @@ export async function ownsLiveTaskLease(
   return Boolean(row?.owned);
 }
 
-function startTaskLeaseHeartbeat(
+export function startTaskLeaseHeartbeat(
   db: D1Database,
   ownerId: string,
   taskId: string,
-  leaseOwner: string
+  leaseOwner: string,
+  intervalMs = Math.floor(DEFAULT_LEASE_MS / 3)
 ): { stop: () => Promise<void> } {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const heartbeat = (async () => {
     while (!stopped) {
       await new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, Math.floor(DEFAULT_LEASE_MS / 3));
+        timer = setTimeout(resolve, intervalMs);
       });
       if (stopped) break;
       const now = Date.now();
