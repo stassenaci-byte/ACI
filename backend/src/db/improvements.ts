@@ -37,7 +37,7 @@ export type ProposalStatus =
   | "failed"
   | "blocked";
 
-export type MissionStatus = "active" | "paused" | "completed" | "failed" | "awaiting_approval";
+export type MissionStatus = "active" | "paused" | "completed" | "failed" | "awaiting_approval" | "cancelled";
 export type TaskType = "analyze" | "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn";
 export type TaskStatus =
   | "queued"
