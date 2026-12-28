@@ -2069,7 +2069,7 @@ export async function runMissionSchedulerStep(
              WHERE id = ? AND owner_id = ?`
           )
           .bind(
-            now + 60_000,
+            now + getImprovementTaskRetryDelayMs(task.attempt_count),
             JSON.stringify({ stage: "repair", outcome: repair.outcome, diagnosis: repair.diagnosis }),
             now,
             task.id,
