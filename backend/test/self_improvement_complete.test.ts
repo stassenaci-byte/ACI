@@ -94,6 +94,10 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
     "Task batch metrics must be persisted for monitoring"
   );
   assert.ok(
+    events.some((event) => event.event_type === "scheduler_mission_step_report"),
+    "Mission outcome telemetry must be persisted."
+  );
+  assert.ok(
     events.some((event) =>
       event.event_type === "scheduler_tick_completed" ||
       event.event_type === "scheduler_tick_completed_with_errors"
