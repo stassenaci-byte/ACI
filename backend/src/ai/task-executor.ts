@@ -169,7 +169,7 @@ async function claimTaskLease(
   return (updated.meta?.changes ?? 0) > 0;
 }
 
-async function releaseTaskLease(
+export async function releaseTaskLease(
   db: D1Database,
   ownerId: string,
   taskId: string,
@@ -181,7 +181,7 @@ async function releaseTaskLease(
     .run();
 }
 
-async function ownsLiveTaskLease(
+export async function ownsLiveTaskLease(
   db: D1Database,
   ownerId: string,
   taskId: string,
