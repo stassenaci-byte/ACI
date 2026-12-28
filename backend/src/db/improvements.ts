@@ -1397,7 +1397,6 @@ export async function claimNextRunnableTask(
         .first<Record<string, unknown>>();
       return { task: updated ? mapTask(updated) : null, conflictFiles: [] };
     }
-    }
   }
 
   return { task: null, conflictFiles: lastConflict };
