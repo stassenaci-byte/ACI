@@ -199,6 +199,46 @@ export async function ownsLiveTaskLease(
   return Boolean(row?.owned);
 }
 
+function startTaskLeaseHeartbeat(
+  db: D1Database,
+  ownerId: string,
+  taskId: string,
+  leaseOwner: string
+): { stop: () => Promise<void> } {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const heartbeat = (async () => {
+    while (!stopped) {
+      await new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.floor(DEFAULT_LEASE_MS / 3));
+      });
+      if (stopped) break;
+      const now = Date.now();
+      try {
+        const renewed = await db
+          .prepare(
+            `UPDATE aci_task_leases
+             SET leased_until = ?, updated_at = ?
+             WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?`
+          )
+          .bind(now + DEFAULT_LEASE_MS, now, taskId, ownerId, leaseOwner, now)
+          .run();
+        if ((renewed.meta?.changes ?? 0) === 0) stopped = true;
+      } catch {
+        // A transient D1 error is retried on the next heartbeat. The final
+        // task write still requires a live lease, so failures remain fail-closed.
+      }
+    }
+  })();
+  return {
+    stop: async () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+      await heartbeat;
+    },
+  };
+}
+
 export async function executeTaskById(
   env: Env,
   ownerId: string,
@@ -307,6 +347,7 @@ export async function executeTaskById(
     now,
   });
 
+  const leaseHeartbeat = startTaskLeaseHeartbeat(env.DB, ownerId, task.id, leaseOwner);
   const metadata = parseMetadata(task.metadata_json);
 
   try {
@@ -609,6 +650,8 @@ export async function executeTaskById(
       verification_evidence: null,
       next_run_at: null,
     };
+  } finally {
+    await leaseHeartbeat.stop();
   }
 }
 
