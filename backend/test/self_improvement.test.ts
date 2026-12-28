@@ -568,6 +568,14 @@ test("concurrent recovery workers cannot recover or count the same expired legac
     priority: 50,
     targetFiles: ["backend/src/index.ts"],
   });
+  const unaffectedTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "verify",
+    priority: 40,
+    targetFiles: ["backend/test/self_improvement.test.ts"],
+  });
   await env.DB
     .prepare(
       `UPDATE improvement_tasks
@@ -576,6 +584,14 @@ test("concurrent recovery workers cannot recover or count the same expired legac
        WHERE id = ? AND owner_id = ?`
     )
     .bind(task.id, ownerId)
+    .run();
+  await env.DB
+    .prepare(
+      `UPDATE improvement_tasks
+       SET status = 'running', lease_owner = 'healthy-worker', locked_until = 1000
+       WHERE id = ? AND owner_id = ?`
+    )
+    .bind(unaffectedTask.id, ownerId)
     .run();
 
   const [firstRecovery, secondRecovery] = await Promise.all([
@@ -601,6 +617,19 @@ test("concurrent recovery workers cannot recover or count the same expired legac
   assert.equal(checkpoint.recovery?.recovery_count, 5);
   assert.equal(checkpoint.recovery?.recovered_at, 200);
   assert.equal(checkpoint.recovery?.previous_marker, "preserve-me");
+
+  // Recovery must recompute the mission count from database truth without
+  // erasing a different task that still owns a valid, unexpired lease.
+  const missionAfterRecovery = await getMissionById(env.DB, ownerId, mission.id);
+  assert.equal(missionAfterRecovery?.active_task_count, 1);
+  assert.equal(missionAfterRecovery?.status, "active");
+  const unaffectedState = await env.DB
+    .prepare("SELECT status, lease_owner, locked_until FROM improvement_tasks WHERE id = ? AND owner_id = ?")
+    .bind(unaffectedTask.id, ownerId)
+    .first<{ status: string; lease_owner: string | null; locked_until: number | null }>();
+  assert.equal(unaffectedState?.status, "running");
+  assert.equal(unaffectedState?.lease_owner, "healthy-worker");
+  assert.equal(unaffectedState?.locked_until, 1000);
 });
 
 test("mission lifecycle reconciles completed, exhausted, approval, and retry states", async () => {
