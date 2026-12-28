@@ -1475,10 +1475,63 @@ export async function submitProposalPullRequest(
     existingPrNumber = stored.prNumber;
   }
 
+  // Re-read the live base tree at the final commit boundary. This closes the
+  // direct-submit path so caller-supplied and previously stored patches receive
+  // the same source-integrity checks as freshly generated patches.
+  const sourceClient = new GitHubClient(env, params.fetchImpl ?? fetch);
+  const submitTree = await sourceClient.getRepoTree(sourceClient.baseBranch);
+  if (expectedBaseSha && submitTree.commitSha !== expectedBaseSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Base branch moved from ${expectedBaseSha.slice(0, 7)} to ${submitTree.commitSha.slice(0, 7)} before final patch validation. Re-generate against the latest source.`
+    );
+  }
+  expectedBaseSha = expectedBaseSha ?? submitTree.commitSha;
+  const submitTreePaths = new Set(
+    submitTree.entries.filter((entry) => entry.type === "blob").map((entry) => entry.path)
+  );
+  const submitPathsToInspect = Array.from(
+    new Set([...resolvedChanges.map((change) => change.path), ...proposal.target_files])
+  );
+  if (submitPathsToInspect.length > 6) {
+    throw new GitHubIntegrationError(
+      422,
+      "SOURCE_INSPECTION_LIMIT",
+      "Final patch validation exceeds the six-file inspection limit; split the proposal."
+    );
+  }
+  const submitExistingPaths = submitPathsToInspect.filter((path) => submitTreePaths.has(path));
+  const submitOriginalContents = new Map<string, string>();
+  if (submitExistingPaths.length > 0) {
+    const inspected = await sourceClient.readFilesBounded(submitExistingPaths, submitTree.commitSha, {
+      maxFiles: 6,
+      maxBytesPerFile: 40_000,
+      maxTotalBytes: 140_000,
+      extraSecrets: extraSecretsFromEnv(env),
+    });
+    if (inspected.skipped.length > 0 || inspected.files.length !== submitExistingPaths.length) {
+      throw new GitHubIntegrationError(
+        422,
+        "SOURCE_INSPECTION_INCOMPLETE",
+        `Final patch validation could not inspect every existing target: ${inspected.skipped.map((item) => item.path).join(", ") || "incomplete file response"}.`
+      );
+    }
+    for (const file of inspected.files) submitOriginalContents.set(file.path, file.content);
+  }
+  validateRepositoryChanges(
+    resolvedChanges,
+    proposal.target_files,
+    submitTreePaths,
+    new Set(submitOriginalContents.keys())
+  );
+
   const safety = evaluateCodeChangesSafety(resolvedChanges, {
     extraSecrets: extraSecretsFromEnv(env),
+    originalContents: submitOriginalContents,
+    requireOriginalContent: true,
   });
-  const testGuard = evaluatePatchForTestWeakening(resolvedChanges, new Map());
+  const testGuard = evaluatePatchForTestWeakening(resolvedChanges, submitOriginalContents);
   if (safety.status === "blocked" || testGuard.status === "blocked") {
     const msgs = [...safety.findings, ...testGuard.findings].map((f) => f.message).join(" | ");
     throw new GitHubIntegrationError(422, "SAFETY_POLICY_BLOCKED", `Refusing to push unsafe changes: ${msgs}`);
