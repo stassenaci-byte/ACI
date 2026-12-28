@@ -97,6 +97,8 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     totalCountOverride?: number;
     workflowRunsError?: boolean;
     workflowRunsForbidden?: boolean;
+    checkRunsForbidden?: boolean;
+    jobsForbidden?: boolean;
     jobs?: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
     prState?: string;
     changedFiles?: string[];
@@ -178,6 +180,18 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       name: "workflow permission denial explains missing GitHub token permissions",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
       workflowRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "check-run permission denial is diagnosed and never triggers code repair",
+      checkRuns: [],
+      checkRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "workflow-job permission denial is diagnosed and never triggers code repair",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      jobsForbidden: true,
       expectedStatus: "indeterminate",
     },
     {
@@ -265,6 +279,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         return new Response(JSON.stringify((s.changedFiles ?? ["backend/src/helper.ts"]).map((filename) => ({ filename }))), { status: 200 });
       }
       if (path.includes("/check-runs")) {
+        if (s.checkRunsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(
           JSON.stringify({
             total_count: s.totalCountOverride ?? s.checkRuns.length,
@@ -291,6 +306,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path === "/actions/runs/50/jobs") {
+        if (s.jobsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(
           JSON.stringify({
             total_count: (s.jobs ?? []).length,
@@ -309,7 +325,14 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     assert.equal(result.overallStatus, s.expectedStatus, `Scenario "${s.name}" expected ${s.expectedStatus}, got ${result.overallStatus}`);
     if (s.workflowRunsForbidden) {
       assert.ok(result.failingStepSummary.includes("Actions: Read"));
+    }
+    if (s.checkRunsForbidden) {
       assert.ok(result.failingStepSummary.includes("Checks: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.jobsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Actions: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
   }
 });
