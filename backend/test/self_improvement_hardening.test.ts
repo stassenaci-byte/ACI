@@ -97,6 +97,8 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     totalCountOverride?: number;
     workflowRunsError?: boolean;
     jobs?: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
+    prState?: string;
+    changedFiles?: string[];
     expectedStatus: string;
   }> = [
     {
@@ -181,6 +183,18 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       expectedStatus: "blocked",
     },
     {
+      name: "closed pull request cannot pass despite green CI",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      prState: "closed",
+      expectedStatus: "blocked",
+    },
+    {
+      name: "empty pull request cannot pass despite green CI",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      changedFiles: [],
+      expectedStatus: "blocked",
+    },
+    {
       name: "green check run but skipped workflow job",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
       jobs: [
@@ -231,6 +245,17 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       const path = parsed.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
       if (path.startsWith("/git/ref/heads/")) {
         return new Response(JSON.stringify({ object: { sha: "head-sha-abc" } }), { status: 200 });
+      }
+      if (path === "/pulls/12") {
+        return new Response(JSON.stringify({
+          number: 12, html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/12",
+          state: s.prState ?? "open", title: "CI fixture", draft: true,
+          head: { ref: "aci-improve/ci-matrix", sha: "head-sha-abc" },
+          base: { ref: "main", sha: "base-sha-abc" },
+        }), { status: 200 });
+      }
+      if (path.startsWith("/pulls/12/files")) {
+        return new Response(JSON.stringify((s.changedFiles ?? ["backend/src/helper.ts"]).map((filename) => ({ filename }))), { status: 200 });
       }
       if (path.includes("/check-runs")) {
         return new Response(
