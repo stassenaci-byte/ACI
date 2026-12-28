@@ -235,7 +235,7 @@ test("Gemini supports structured JSON output, SSE streaming, Drive grounding cit
       assert.ok(body.generationConfig.responseSchema);
       return new Response(
         JSON.stringify({
-          candidates: [{ content: { parts: [{ text: '{"summary":"ready"}' }] }, finishReason: "STOP" }],
+        candidates: [{ content: { parts: [{ text: "  ```json\n{\"status\":\"ready\"}\n```  " }] }, finishReason: "STOP" }],
           usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
