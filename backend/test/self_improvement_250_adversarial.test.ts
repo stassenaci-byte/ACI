@@ -879,11 +879,47 @@ test("10. expired task leases recover safely without duplicating or losing work"
 });
 
 
-test("CI repair evidence gate defers incomplete and non-final diagnostics but permits complete failures", () => {
+test("CI repair evidence gate requires concrete failed checks before authorizing repair", () => {
+  const noFailureEvidence = { checkRuns: [], failedJobs: [] };
   for (const overallStatus of ["pending", "missing", "skipped", "neutral", "indeterminate", "blocked"] as const) {
-    assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus }), true, overallStatus);
+    assert.equal(
+      shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus, ...noFailureEvidence }),
+      true,
+      overallStatus
+    );
   }
-  assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: true, overallStatus: "failed" }), true);
-  assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "failed" }), false);
-  assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "passed" }), false);
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({ incomplete: true, overallStatus: "failed", ...noFailureEvidence }),
+    true,
+    "incomplete diagnostics must defer even when top-level status says failed"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "failed", ...noFailureEvidence }),
+    true,
+    "a failed label without a failed check or job must not authorize patch generation"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({
+      incomplete: false,
+      overallStatus: "failed",
+      checkRuns: [{ classification: "failed" }],
+      failedJobs: [],
+    }),
+    false,
+    "a concrete failed check is sufficient failure evidence"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({
+      incomplete: false,
+      overallStatus: "failed",
+      checkRuns: [],
+      failedJobs: [{ jobId: 1 }],
+    }),
+    false,
+    "a concrete failed job is sufficient failure evidence"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "passed", ...noFailureEvidence }),
+    false
+  );
 });
