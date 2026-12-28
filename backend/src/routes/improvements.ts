@@ -27,6 +27,7 @@ import {
   verifyAuditChainIntegrity,
   type ProposalCategory,
   type ProposalSeverity,
+  type TaskDto,
   type TaskType,
 } from "../db/improvements.js";
 import { runSafetyGuardBenchmark } from "../ai/improvement-benchmarks.js";
@@ -497,7 +498,404 @@ export async function handleProposalDecision(ctx: RouteContext): Promise<Respons
   }
 }
 
+export function summarizeMissionTaskProgress(tasks: TaskDto[]) {
+  const total = tasks.length;
+  const completed = tasks.filter((task) => task.status === "completed").length;
+  const running = tasks.filter((task) => task.status === "running").length;
+  const awaitingApproval = tasks.filter((task) => task.status === "awaiting_approval").length;
+  const failed = tasks.filter((task) => task.status === "failed_exhausted").length;
+  const cancelled = tasks.filter((task) => task.status === "cancelled").length;
+  const retryScheduled = tasks.filter((task) => task.status === "retry_scheduled").length;
+  const queued = tasks.filter((task) => task.status === "queued").length;
+  const current = tasks.find((task) => task.status === "running")
+    ?? tasks.find((task) => task.status === "retry_scheduled")
+    ?? tasks.find((task) => task.status === "queued")
+    ?? tasks.find((task) => task.status === "awaiting_approval");
+  return {
+    total,
+    completed,
+    running,
+    queued,
+    retry_scheduled: retryScheduled,
+    awaiting_approval: awaitingApproval,
+    failed,
+    cancelled,
+    completion_percent: total === 0 ? 0 : Math.round((completed / total) * 100),
+    current_stage: current?.task_type ?? null,
+    latest_update_at: tasks.reduce((latest, task) => Math.max(latest, task.updated_at), 0) || null,
+  };
+}
+
 export async function handleListMissions(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const missions = await listMissions(ctx.env.DB, auth.owner.ownerId);
+  const withTasks = await Promise.all(
+    missions.map(async (m) => {
+      const tasks = await listTasksForMission(ctx.env.DB, auth.owner.ownerId, m.id);
+      return {
+        ...m,
+        tasks,
+        progress: summarizeMissionTaskProgress(tasks),
+      };
+    })
+  );
+  return jsonOk({ missions: withTasks });
+}
+
+export async function handleCreateMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const objective = typeof body.objective === "string" ? body.objective.trim() : "";
+    if (!title || !objective) {
+      return jsonError(400, "INVALID_INPUT", "title and objective are required.");
+    }
+
+    const hasProposalId = typeof body.proposal_id === "string" && body.proposal_id.trim().length > 0;
+    const requestedTaskType = typeof body.task_type === "string" ? body.task_type : "plan";
+    if (hasProposalId && !VALID_TASK_TYPES.has(requestedTaskType as TaskType)) {
+      return jsonError(
+        400,
+        "INVALID_TASK_TYPE",
+        `task_type must be one of: ${Array.from(VALID_TASK_TYPES).join(", ")}.`
+      );
+    }
+
+    let targetProposal = null;
+    if (hasProposalId) {
+      targetProposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, String(body.proposal_id).trim());
+      if (!targetProposal) {
+        return jsonError(404, "NOT_FOUND", "Referenced proposal_id does not exist.");
+      }
+    }
+
+    const mission = await createMission(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      title,
+      objective,
+      priority: Number(body.priority ?? 60),
+      concurrencyLimit: Number(body.concurrency_limit ?? 1),
+      maxRetries: Number(body.max_retries ?? 2),
+      maxRuntimeMs: Number(body.max_runtime_ms ?? 120_000),
+      scheduleCron: typeof body.schedule_cron === "string" ? body.schedule_cron : null,
+    });
+
+    if (targetProposal) {
+      await enqueueImprovementTask(ctx.env.DB, {
+        ownerId: auth.owner.ownerId,
+        missionId: mission.id,
+        proposalId: targetProposal.id,
+        taskType: requestedTaskType as TaskType,
+        priority: targetProposal.priority_score,
+        targetFiles: targetProposal.target_files,
+        maxAttempts: Math.max(1, mission.max_retries + 1),
+      });
+    }
+
+    await appendAuditEvent(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      eventType: "mission_created",
+      actor: "owner",
+      entityType: "mission",
+      entityId: mission.id,
+      summary: `Created improvement mission "${mission.title}".`,
+    });
+
+    return jsonOk({ mission }, 201);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleStartAutonomousMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 160) : "ACI autonomous improvement";
+    const objective = typeof body.objective === "string"
+      ? body.objective.trim().slice(0, 1200)
+      : "Analyze the connected ACI repository, select a grounded improvement, prepare a safe implementation plan, and verify it.";
+    if (!objective) return jsonError(400, "INVALID_INPUT", "objective must not be empty.");
+
+    const analysis = await analyzeRepositoryAndDiscover(ctx.env, auth.owner.ownerId, {
+      useAi: body.use_ai === true,
+      fetchImpl: ctx.fetchImpl,
+    });
+
+    const proposals = await listProposals(ctx.env.DB, auth.owner.ownerId, { limit: 50 });
+    const requestedId = typeof body.proposal_id === "string" ? body.proposal_id.trim() : "";
+    const proposal = requestedId
+      ? proposals.find((item) => item.id === requestedId) ?? null
+      : proposals.find((item) =>
+          item.mission_id === null &&
+          item.status !== "verified" &&
+          item.status !== "rejected" &&
+          item.target_files.length > 0
+        ) ?? null;
+
+    if (!proposal) {
+      return jsonError(
+        409,
+        "NO_RUNNABLE_PROPOSAL",
+        requestedId
+          ? "The requested proposal was not found in the owner's proposal list."
+          : "Repository analysis completed, but no unassigned proposal with target files is ready. Review the analysis and proposals before starting a mission.",
+      );
+    }
+
+    const mission = await createMission(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      title,
+      objective,
+      priority: Number(body.priority ?? proposal.priority_score),
+      concurrencyLimit: Number(body.concurrency_limit ?? 1),
+      maxRetries: Number(body.max_retries ?? 2),
+      maxRuntimeMs: Number(body.max_runtime_ms ?? 120_000),
+    });
+
+    try {
+      await enqueueImprovementTask(ctx.env.DB, {
+        ownerId: auth.owner.ownerId,
+        missionId: mission.id,
+        proposalId: proposal.id,
+        taskType: "plan",
+        priority: proposal.priority_score,
+        targetFiles: proposal.target_files,
+        maxAttempts: Math.max(1, mission.max_retries + 1),
+      });
+    } catch (enqueueError) {
+      // Avoid leaving an active mission with no first task when queue creation fails.
+      await cancelMission(
+        ctx.env.DB,
+        auth.owner.ownerId,
+        mission.id,
+        "Mission bootstrap rolled back because its initial task could not be queued.",
+      );
+      throw enqueueError;
+    }
+
+    let firstStep: Awaited<ReturnType<typeof runMissionSchedulerStep>> | null = null;
+    let firstStepWarning: string | null = null;
+    try {
+      firstStep = await runMissionSchedulerStep(ctx.env, auth.owner.ownerId, mission.id, {
+        fetchImpl: ctx.fetchImpl,
+        leaseOwner: "chat-mission-bootstrap",
+      });
+    } catch (stepError) {
+      firstStepWarning = sanitizeSecretText(
+        stepError instanceof Error ? stepError.message : "Initial mission step failed; the queued task remains recoverable.",
+      );
+    }
+
+    await appendAuditEvent(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      eventType: "autonomous_mission_started",
+      actor: "owner",
+      entityType: "mission",
+      entityId: mission.id,
+      summary: `Started autonomous mission "${mission.title}" from proposal "${proposal.title}".`,
+      metadata: {
+        proposal_id: proposal.id,
+        analysis_snapshot_id: analysis.snapshotId,
+        source_mode: analysis.sourceMode,
+        commit_sha: analysis.commitSha,
+        initial_stage: "plan",
+        code_generation_requires_owner_approval: proposal.requires_owner_approval,
+      },
+    });
+
+    return jsonOk({
+      mission,
+      proposal: {
+        id: proposal.id,
+        title: proposal.title,
+        risk_level: proposal.risk_level,
+        requires_owner_approval: proposal.requires_owner_approval,
+        target_files: proposal.target_files,
+      },
+      analysis: {
+        snapshot_id: analysis.snapshotId,
+        source_mode: analysis.sourceMode,
+        commit_sha: analysis.commitSha,
+        inspected_file_count: analysis.inspectedFiles.length,
+        uninspected_file_count: analysis.uninspectedFiles.length,
+        proposals_created: analysis.proposalsCreated,
+        proposals_deduplicated: analysis.proposalsDeduplicated,
+        ai_analysis_used: analysis.aiAnalysisUsed,
+        ai_warning: analysis.aiWarning,
+      },
+      execution: {
+        queued_stage: "plan",
+        first_step: firstStep,
+        first_step_warning: firstStepWarning,
+        background_execution_queued: true,
+        scheduler_note:
+          "Subsequent steps require an enabled Worker cron. The test config has a 30-minute cron; the production config currently has no cron.",
+        code_generation_requires_owner_approval: proposal.requires_owner_approval,
+      },
+    }, 202);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handlePauseMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const missionId = ctx.params.missionId ?? "";
+  const updated = await setMissionStatus(ctx.env.DB, auth.owner.ownerId, missionId, "paused", "Paused by owner.");
+  if (!updated) return jsonError(404, "NOT_FOUND", "Mission not found.");
+
+  await appendAuditEvent(ctx.env.DB, {
+    ownerId: auth.owner.ownerId,
+    eventType: "mission_paused",
+    actor: "owner",
+    entityType: "mission",
+    entityId: missionId,
+    summary: `Paused mission "${updated.title}".`,
+  });
+  return jsonOk({ mission: updated });
+}
+
+export async function handleResumeMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const missionId = ctx.params.missionId ?? "";
+  const updated = await setMissionStatus(ctx.env.DB, auth.owner.ownerId, missionId, "active", "Resumed by owner.");
+  if (!updated) return jsonError(404, "NOT_FOUND", "Mission not found.");
+
+  await appendAuditEvent(ctx.env.DB, {
+    ownerId: auth.owner.ownerId,
+    eventType: "mission_resumed",
+    actor: "owner",
+    entityType: "mission",
+    entityId: missionId,
+    summary: `Resumed mission "${updated.title}".`,
+  });
+  return jsonOk({ mission: updated });
+}
+
+export async function handleStepMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const missionId = ctx.params.missionId ?? "";
+  const mission = await getMissionById(ctx.env.DB, auth.owner.ownerId, missionId);
+  if (!mission) return jsonError(404, "NOT_FOUND", "Mission not found.");
+
+  const result = await runMissionSchedulerStep(ctx.env, auth.owner.ownerId, missionId, {
+    fetchImpl: ctx.fetchImpl,
+  });
+  return jsonOk(result);
+}
+
+export async function handleCancelMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const missionId = ctx.params.missionId ?? "";
+  let reason = "Cancelled by owner.";
+  try {
+    const body = await readJsonBody(ctx.request);
+    if (typeof body.reason === "string" && body.reason.trim()) {
+      reason = body.reason.trim();
+    }
+  } catch {
+    // Allow empty body on cancel
+  }
+  const result = await cancelMission(ctx.env.DB, auth.owner.ownerId, missionId, reason);
+  if (!result.mission) return jsonError(404, "NOT_FOUND", "Mission not found.");
+
+  await appendAuditEvent(ctx.env.DB, {
+    ownerId: auth.owner.ownerId,
+    eventType: "mission_cancelled",
+    actor: "owner",
+    entityType: "mission",
+    entityId: missionId,
+    summary: `Cancelled mission "${result.mission.title}" (${result.cancelledTasks} task(s) cancelled).`,
+    metadata: { cancelled_tasks: result.cancelledTasks },
+  });
+  return jsonOk({ mission: result.mission, cancelled_tasks: result.cancelledTasks });
+}
+
+export async function handleGetMetrics(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const current = await computeAndPersistMetrics(ctx.env.DB, auth.owner.ownerId, { persist: false });
+  const historyRes = await ctx.env.DB
+    .prepare(
+      `SELECT * FROM improvement_metrics_snapshots
+       WHERE owner_id = ?
+       ORDER BY computed_at DESC
+       LIMIT 20`
+    )
+    .bind(auth.owner.ownerId)
+    .all<Record<string, unknown>>();
+
+  return jsonOk({ current, history: historyRes.results });
+}
+
+export async function handleGetBenchmarks(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const operational = await computeOperationalBenchmarks(ctx.env.DB, auth.owner.ownerId);
+  const safetyGuard = runSafetyGuardBenchmark();
+  return jsonOk({ operational, safety_guard: safetyGuard });
+}
+
+export async function handleSearchLearning(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const q = ctx.url.searchParams.get("q") ?? "";
+  const records = await searchLearningRecords(ctx.env.DB, auth.owner.ownerId, q, 50);
+  return jsonOk({ query: q, records });
+}
+
+export async function handleGetAuditTrail(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const [events, integrity] = await Promise.all([
+    listAuditEvents(ctx.env.DB, auth.owner.ownerId, Number(ctx.url.searchParams.get("limit") ?? 60)),
+    verifyAuditChainIntegrity(ctx.env.DB, auth.owner.ownerId),
+  ]);
+  return jsonOk({
+    chain_valid: integrity.valid,
+    event_count: integrity.eventCount,
+    broken_at_event_id: integrity.brokenAtEventId,
+    events,
+  });
+}
+
+export async function handleGitHubCheck(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const client = new GitHubClient(ctx.env, ctx.fetchImpl);
+    const result = await client.checkConnection();
+    await appendAuditEvent(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      eventType: "github_check_passed",
+      actor: "github",
+      entityType: "github_connection",
+      summary: `Verified GitHub read access for ${result.repo}.`,
+      metadata: { permissions: result.permissions, default_branch: result.defaultBranch },
+    });
+    return jsonOk(result);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
