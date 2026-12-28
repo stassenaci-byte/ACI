@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectActiveMissionsForScheduledTick, selectOwnersForScheduledTick } from "../src/index.js";
+import {
+  calculateOwnerPageOffset,
+  selectActiveMissionsForScheduledTick,
+  selectOwnersForScheduledTick,
+} from "../src/index.js";
 import { summarizeMissionTaskProgress } from "../src/routes/improvements.js";
 
 test("scheduled owner selection deduplicates, trims, and applies a hard cap", () => {
@@ -10,6 +14,27 @@ test("scheduled owner selection deduplicates, trims, and applies a hard cap", ()
   assert.equal(selectOwnersForScheduledTick(owners, 999).length, 25);
 });
 
+
+test("scheduled owner batches rotate fairly across the complete owner list", () => {
+  const owners = Array.from({ length: 61 }, (_, index) => `owner-${index + 1}`);
+  const pageOne = selectOwnersForScheduledTick(owners, 25, 0);
+  const pageTwo = selectOwnersForScheduledTick(owners, 25, 25);
+  const pageThree = selectOwnersForScheduledTick(owners, 25, 50);
+  assert.equal(pageOne.length, 25);
+  assert.equal(pageTwo.length, 25);
+  assert.equal(pageThree.length, 25);
+  assert.equal(new Set([...pageOne, ...pageTwo, ...pageThree]).size, 61);
+  assert.deepEqual(selectOwnersForScheduledTick(owners, 25, 61), pageOne);
+});
+
+test("scheduled owner page offset advances by one page and wraps", () => {
+  const interval = 30 * 60 * 1000;
+  assert.equal(calculateOwnerPageOffset(61, 0, interval, 25), 0);
+  assert.equal(calculateOwnerPageOffset(61, interval, interval, 25), 25);
+  assert.equal(calculateOwnerPageOffset(61, interval * 2, interval, 25), 50);
+  assert.equal(calculateOwnerPageOffset(61, interval * 3, interval, 25), 14);
+  assert.equal(calculateOwnerPageOffset(20, interval, interval, 25), 0);
+});
 
 test("scheduled mission selection is bounded, active-only, and oldest-first", () => {
   const missions = [
