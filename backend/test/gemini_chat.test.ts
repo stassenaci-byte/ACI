@@ -823,7 +823,7 @@ test("Gemini structured JSON accepts a single outer Markdown fence and still rej
       assert.equal(body.generationConfig?.responseMimeType, "application/json");
       assert.deepEqual(body.generationConfig?.responseSchema?.required, ["status"]);
       return new Response(JSON.stringify({
-        candidates: [{ content: { parts: [{ text: '  \`\`\`json\\n{"status":"ready"}\\n\`\`\`  ' }] }, finishReason: "STOP" }],
+        candidates: [{ content: { parts: [{ text: "  ```json\n{\"status\":\"ready\"}\n```  " }] }, finishReason: "STOP" }],
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     },
   });
