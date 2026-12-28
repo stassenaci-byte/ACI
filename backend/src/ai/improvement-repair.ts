@@ -560,6 +560,20 @@ export async function fetchCiFailureDiagnostics(
   };
 }
 
+export function shouldDeferRepairForCiDiagnostics(
+  diagnostics: Pick<CiDiagnosticsResult, "incomplete" | "overallStatus">
+): boolean {
+  return (
+    diagnostics.incomplete ||
+    diagnostics.overallStatus === "pending" ||
+    diagnostics.overallStatus === "missing" ||
+    diagnostics.overallStatus === "skipped" ||
+    diagnostics.overallStatus === "neutral" ||
+    diagnostics.overallStatus === "indeterminate" ||
+    diagnostics.overallStatus === "blocked"
+  );
+}
+
 export function detectsTestWeakening(originalContent: string, newContent: string, filePath: string): string | null {
   const findings = detectsTestWeakeningDetailed(originalContent, newContent, filePath);
   const blocking = findings.find((f) => f.severity === "critical" || f.severity === "error");
@@ -704,15 +718,7 @@ export async function diagnoseAndRepairProposalFromCi(
     }
     // A failed status with incomplete diagnostics is not enough evidence
     // to authorize a source patch. Wait for a complete CI evidence snapshot.
-    if (
-      ci.incomplete ||
-      ci.overallStatus === "pending" ||
-      ci.overallStatus === "missing" ||
-      ci.overallStatus === "skipped" ||
-      ci.overallStatus === "neutral" ||
-      ci.overallStatus === "indeterminate" ||
-      ci.overallStatus === "blocked"
-    ) {
+    if (shouldDeferRepairForCiDiagnostics(ci)) {
       return {
         outcome: "pending_ci",
         attemptNumber: priorAttempts,
