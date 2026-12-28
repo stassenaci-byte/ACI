@@ -5,6 +5,10 @@
 
 This specification is a requirements contract, not a claim that every capability is implemented or available. Every capability must carry evidence-based status: **planned**, **implemented**, **tested**, **verified_operational**, or **blocked**. A source file, configured provider, successful historical test, mock, or UI screen alone does not prove live operation.
 
+## Architecture and delivery roadmap
+
+The companion [ACI Unified Cognitive Architecture and Delivery Roadmap](ACI_UNIFIED_COGNITIVE_ARCHITECTURE_ROADMAP.md) defines the Cognitive Core, engine contracts, shared artifact model, model selection, long-running creative workflows, multi-view reconstruction, compact-representation research, phased delivery gates, and first end-to-end proof. It is an architecture proposal; implementation status must be established separately through code, tests, and live evidence.
+
 ## 1. Founding purpose and six permanent pillars
 
 ACI is a personal intelligence, creation, and execution environment—not merely a chatbot, dashboard, or code-improvement tool.
