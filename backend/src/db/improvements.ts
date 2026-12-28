@@ -961,13 +961,18 @@ export async function enqueueImprovementTask(
   const now = params.now ?? Date.now();
   const id = crypto.randomUUID();
   const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
-  await db
+  const result = await db
     .prepare(
       `INSERT INTO improvement_tasks (
          id, owner_id, mission_id, proposal_id, task_type, status, priority,
          depends_on_json, target_files_json, attempt_count, max_attempts,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?)`
+       )
+       SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM improvement_missions
+         WHERE id = ? AND owner_id = ? AND status = 'active'
+       )`
     )
     .bind(
       id,
@@ -980,9 +985,15 @@ export async function enqueueImprovementTask(
       JSON.stringify(params.targetFiles),
       maxAttempts,
       now,
-      now
+      now,
+      params.missionId,
+      params.ownerId
     )
     .run();
+
+  if (Number(result.meta?.changes ?? 0) !== 1) {
+    throw new Error("Cannot enqueue tasks for a missing or inactive mission.");
+  }
 
   const created = await db
     .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
