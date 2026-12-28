@@ -278,9 +278,9 @@ function extraSecretsFromEnv(env: Env): string[] {
   ].filter((s) => s.length >= 6);
 }
 
-function buildCapabilityInventoryFromPaths(
+export function buildCapabilityInventoryFromPaths(
   filePaths: Set<string>,
-  options: { githubConfigured: boolean; geminiConfigured: boolean; hasLiveVerification: boolean }
+  options: { githubConfigured: boolean; geminiConfigured: boolean; hasLiveRuntimeProbe: boolean }
 ): DiscoveredCapability[] {
   return DEFAULT_ACI_CAPABILITY_MANIFEST.map((cap) => {
     const matchedFiles = cap.matchPaths.filter((p) => filePaths.has(p));
@@ -295,10 +295,10 @@ function buildCapabilityInventoryFromPaths(
       status = "blocked";
       notes = "Implemented in code, but GEMINI_API_KEY Worker secret is not configured in this environment.";
     } else if (matchedFiles.length === cap.matchPaths.length && matchedTests.length > 0) {
-      status = options.hasLiveVerification ? "verified_operational" : "tested";
-      notes = options.hasLiveVerification
-        ? "Verified operational with live evidence."
-        : "Source and automated test files present; awaiting live environment verification.";
+      status = options.hasLiveRuntimeProbe ? "verified_operational" : "tested";
+      notes = options.hasLiveRuntimeProbe
+        ? "Verified operational by an explicit live runtime probe."
+        : "Source and automated test files present; repository scan does not prove the deployed runtime is operational.";
     } else if (matchedFiles.length > 0) {
       status = "implemented";
       notes = "Source files detected, but automated tests or companion modules are incomplete.";
@@ -683,33 +683,18 @@ export async function analyzeRepositoryAndDiscover(
 
   const filePaths = Array.from(new Set([...manifestFiles.map((f) => f.path), ...cachedFiles]));
   const filePathSet = new Set(filePaths);
-  let hasLiveVerification = false;
-  try {
-    const passedRow = await env.DB
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM improvement_test_runs
-         WHERE owner_id = ? AND status = 'passed' AND passed_count > 0`
-      )
-      .bind(ownerId)
-      .first<{ cnt: number }>();
-    const ghCheckRow = await env.DB
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM improvement_audit_events
-         WHERE owner_id = ? AND event_type = 'github_check_passed'`
-      )
-      .bind(ownerId)
-      .first<{ cnt: number }>();
-    hasLiveVerification = Number(passedRow?.cnt ?? 0) > 0 && (ghConfig.configured || Number(ghCheckRow?.cnt ?? 0) > 0);
-  } catch {
-    hasLiveVerification = false;
-  }
+  // Repository analysis can prove that source and tests exist, but cannot prove
+  // that the currently deployed Worker/app is healthy. GitHub token configuration
+  // and historical test records are not live runtime evidence. Keep this false
+  // until a commit-bound authenticated runtime probe is recorded.
+  const hasLiveRuntimeProbe = false;
   const configuredFreeAiProviders = listProviderDescriptors(env).filter(
     (p) => p.configured && p.zero_cost_compatible
   );
   const capabilities = buildCapabilityInventoryFromPaths(filePathSet, {
     githubConfigured: ghConfig.configured,
     geminiConfigured: secrets.geminiConfigured || configuredFreeAiProviders.length > 0,
-    hasLiveVerification,
+    hasLiveRuntimeProbe,
   });
 
   const inventory = buildCrossLayerInventory(filePaths);
