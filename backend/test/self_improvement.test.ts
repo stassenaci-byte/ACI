@@ -535,6 +535,72 @@ test("expired legacy tasks with null lease owners are safely recovered", async (
   assert.equal(recovered?.locked_until, null);
 });
 
+test("concurrent recovery workers cannot recover or count the same expired legacy task twice", async () => {
+  const { env, db } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Concurrent legacy lease recovery",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Two recovery workers may observe the same expired legacy task.",
+    proposedSolution: "Fence recovery updates against the exact observed lease state.",
+    expectedBenefits: "Prevent duplicate recovery accounting.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Exactly one recovery update wins.",
+    verificationMethod: "Concurrent unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Concurrent lease recovery",
+    objective: "Ensure only one worker recovers a shared expired task.",
+  });
+  const task = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  await env.DB
+    .prepare(
+      `UPDATE improvement_tasks
+       SET status = 'running', lease_owner = NULL, locked_until = 100
+       WHERE id = ? AND owner_id = ?`
+    )
+    .bind(task.id, ownerId)
+    .run();
+
+  const [firstRecovery, secondRecovery] = await Promise.all([
+    recoverExpiredTaskLeases(env.DB, ownerId, 200),
+    recoverExpiredTaskLeases(env.DB, ownerId, 200),
+  ]);
+
+  assert.equal(firstRecovery + secondRecovery, 1);
+  const recovered = db.raw
+    .prepare("SELECT status, lease_owner, locked_until, checkpoint_json FROM improvement_tasks WHERE id = ?")
+    .get(task.id) as {
+      status: string;
+      lease_owner: string | null;
+      locked_until: number | null;
+      checkpoint_json: string | null;
+    };
+  assert.equal(recovered.status, "retry_scheduled");
+  assert.equal(recovered.lease_owner, null);
+  assert.equal(recovered.locked_until, null);
+  const checkpoint = JSON.parse(recovered.checkpoint_json ?? "{}") as {
+    recovery?: { recovery_count?: number; recovered_at?: number };
+  };
+  assert.equal(checkpoint.recovery?.recovery_count, 1);
+  assert.equal(checkpoint.recovery?.recovered_at, 200);
+});
+
 test("mission lifecycle reconciles completed, exhausted, approval, and retry states", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
