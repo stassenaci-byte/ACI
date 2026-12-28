@@ -1813,6 +1813,9 @@ export async function runMissionSchedulerStep(
   if (!leaseOwner) {
     throw new Error("Claimed improvement task has no lease owner; refusing an unguarded state transition.");
   }
+  let leaseRenewalLost = false;
+  let heartbeatPromise: Promise<void> | null = null;
+  let leaseHeartbeat: ReturnType<typeof setInterval> | null = null;
   const updateClaimedTask = async (sql: string, values: unknown[]) => {
     if (leaseRenewalLost) return false;
     const result = await env.DB
@@ -1829,21 +1832,87 @@ export async function runMissionSchedulerStep(
     message: "Task lease was lost or superseded; stale worker made no further state changes.",
   });
   const now = Date.now();
-  const mission = await getMissionById(env.DB, ownerId, missionId);
-  await enqueueJobIdempotent(env.DB, {
-    ownerId,
-    jobType: `self_improvement_${task.task_type}`,
-    idempotencyKey: `si-task-${task.id}-attempt-${task.attempt_count}`,
-    payload: { mission_id: missionId, proposal_id: task.proposal_id, task_id: task.id },
-    maxAttempts: task.max_attempts,
-    now,
-  });
+  let mission: Awaited<ReturnType<typeof getMissionById>>;
+  try {
+    mission = await getMissionById(env.DB, ownerId, missionId);
+    if (!mission) throw new Error("Mission disappeared after task claim.");
+    await enqueueJobIdempotent(env.DB, {
+      ownerId,
+      jobType: `self_improvement_${task.task_type}`,
+      idempotencyKey: `si-task-${task.id}-attempt-${task.attempt_count}`,
+      payload: { mission_id: missionId, proposal_id: task.proposal_id, task_id: task.id },
+      maxAttempts: task.max_attempts,
+      now,
+    });
+  } catch (err) {
+    const safeError = sanitizeSecretText(
+      err instanceof Error ? err.message : "Task preflight failed.",
+      extraSecretsFromEnv(env)
+    );
+    const exhausted = task.attempt_count >= task.max_attempts;
+    const checkpoint = {
+      stage: "preflight",
+      task_type: task.task_type,
+      attempt_count: task.attempt_count,
+      max_attempts: task.max_attempts,
+      exhausted,
+      error: safeError,
+      failed_at: now,
+    };
+    const transitioned = await updateClaimedTask(
+      `UPDATE improvement_tasks
+       SET status = ?, lease_owner = NULL, locked_until = NULL,
+           last_error = ?, next_retry_at = ?, checkpoint_json = ?, updated_at = ?
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+      [
+        exhausted ? "failed_exhausted" : "retry_scheduled",
+        safeError,
+        exhausted ? null : now + getImprovementTaskRetryDelayMs(task.attempt_count),
+        JSON.stringify(checkpoint),
+        now,
+      ]
+    );
+    if (!transitioned) return leaseLostResult();
+    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+    if (exhausted) {
+      await Promise.allSettled([
+        insertLearningRecord(env.DB, {
+          ownerId,
+          proposalId: task.proposal_id,
+          recordType: "failure",
+          title: `Task preflight exhausted: ${task.task_type}`,
+          summary: safeError,
+          tags: ["self_improvement", task.task_type, "preflight", "retry_exhausted"],
+          evidence: { mission_id: missionId, task_id: task.id, ...checkpoint },
+          confidence: 0.9,
+          now,
+        }),
+        appendAuditEvent(env.DB, {
+          ownerId,
+          eventType: "improvement_task_preflight_exhausted",
+          actor: "scheduler",
+          entityType: "improvement_task",
+          entityId: task.id,
+          severity: "error",
+          summary: `Task preflight exhausted: ${safeError}`,
+          metadata: { mission_id: missionId, proposal_id: task.proposal_id },
+          now,
+        }),
+        setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", safeError, now),
+      ]);
+    }
+    return {
+      status: exhausted ? "failed_exhausted" : "retry_scheduled",
+      taskId: task.id,
+      proposalId: task.proposal_id,
+      conflictFiles: [],
+      message: safeError,
+    };
+  }
 
   // Keep long-running model/GitHub stages from losing their lease mid-flight.
   // Renewal is conditional and never resurrects an already-expired or reassigned lease.
-  let leaseRenewalLost = false;
-  let heartbeatPromise: Promise<void> | null = null;
-  const leaseHeartbeat = setInterval(() => {
+  leaseHeartbeat = setInterval(() => {
     if (heartbeatPromise) return;
     heartbeatPromise = (async () => {
       const heartbeatNow = Date.now();
@@ -2244,7 +2313,7 @@ export async function runMissionSchedulerStep(
       message: safeError,
     };
   } finally {
-    clearInterval(leaseHeartbeat);
+    if (leaseHeartbeat !== null) clearInterval(leaseHeartbeat);
     if (heartbeatPromise) await heartbeatPromise;
   }
 }
