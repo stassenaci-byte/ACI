@@ -240,6 +240,9 @@ test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-refere
   assert.equal(result.failedCount, 0);
   assert.ok(result.items.some((item) => item.sourceId === "wikipedia_rest"));
   assert.ok(result.items.some((item) => item.sourceId === "wikidata_entities"));
+  assert.equal(result.items.find((item) => item.sourceId === "wikipedia_rest")?.freshnessStatus, "unverified");
+  assert.equal(result.items.find((item) => item.sourceId === "wikidata_entities")?.freshnessStatus, "unverified");
+  assert.equal(result.items.find((item) => item.sourceId === "wikipedia_rest")?.lastVerifiedAt, 0);
   assert.ok(
     result.items.find((item) => item.sourceId === "wikidata_entities")?.summary.includes("not an independent narrative verification"),
     "Wikidata entity metadata must not be overstated as independent narrative corroboration"
@@ -278,6 +281,69 @@ test("Wikidata query normalization, identifier validation, and secret-safe outpu
   assert.equal(result.items[0]?.title.includes("PRIVATE_SECRET"), false);
   assert.equal(result.items[0]?.sourceUrl, "https://www.wikidata.org/entity/Q1030");
   assert.equal(result.items[0]?.sourceUrl.includes("attacker.example"), false);
+});
+
+test("AI context includes exact retrieval provenance and every failed attempt without inventing sources", () => {
+  const instruction = buildKnowledgeAwareSystemInstruction({
+    baseInstruction: "Base.",
+    memoryCount: 0,
+    driveSourceCount: 0,
+    liveRetrieval: {
+      query: "history of Namibia",
+      currentUtcTime: "2026-12-28T16:00:00.000Z",
+      currentEpochMs: Date.parse("2026-12-28T16:00:00.000Z"),
+      isTimeSensitive: false,
+      items: [{
+        sourceId: "wikipedia_rest",
+        sourceName: "Wikipedia REST Summary",
+        sourceTier: "encyclopedia",
+        reliabilityScore: 78,
+        title: "History of Namibia",
+        summary: "A retrieved historical overview.",
+        sourceUrl: "https://en.wikipedia.org/wiki/History_of_Namibia",
+        publishedAt: null,
+        retrievedAt: Date.parse("2026-12-28T16:00:00.000Z"),
+        lastVerifiedAt: 0,
+        expiresAt: Date.parse("2027-01-27T16:00:00.000Z"),
+        confidence: 60,
+        freshnessStatus: "unverified",
+        quarantined: false,
+      }],
+      attempts: [
+        {
+          sourceId: "wikipedia_rest",
+          sourceUrl: "https://en.wikipedia.org/api/rest_v1/page/summary/History_of_Namibia",
+          status: "succeeded",
+          resultCount: 1,
+          httpStatus: 200,
+          errorMessage: null,
+          latencyMs: 120,
+          retrievedAt: Date.parse("2026-12-28T16:00:00.000Z"),
+        },
+        {
+          sourceId: "wikidata_entities",
+          sourceUrl: "https://www.wikidata.org/w/api.php?action=wbsearchentities",
+          status: "failed",
+          resultCount: 0,
+          httpStatus: 503,
+          errorMessage: "HTTP 503",
+          latencyMs: 7500,
+          retrievedAt: Date.parse("2026-12-28T16:00:00.000Z"),
+        },
+      ],
+      quarantinedCount: 0,
+      succeededCount: 1,
+      failedCount: 1,
+      disclosure: "1 free public source responded (1 failed).",
+    },
+  });
+  assert.match(instruction, /source_id="wikipedia_rest"/);
+  assert.match(instruction, /source_id="wikidata_entities".*status=failed/s);
+  assert.match(instruction, /HTTP 503/);
+  assert.match(instruction, /Never invent, infer, substitute, or add a source name/);
+  assert.match(instruction, /A successful HTTP retrieval proves only that content was fetched/);
+  assert.doesNotMatch(instruction, /BBC News|Britannica|UNESCO/);
+  assert.doesNotMatch(instruction, /reliability=78/);
 });
 
 test("Wikipedia article titles containing prompt injection are quarantined", async () => {
