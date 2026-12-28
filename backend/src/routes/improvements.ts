@@ -627,15 +627,26 @@ export async function handleStartAutonomousMission(ctx: RouteContext): Promise<R
       maxRuntimeMs: Number(body.max_runtime_ms ?? 120_000),
     });
 
-    await enqueueImprovementTask(ctx.env.DB, {
-      ownerId: auth.owner.ownerId,
-      missionId: mission.id,
-      proposalId: proposal.id,
-      taskType: "plan",
-      priority: proposal.priority_score,
-      targetFiles: proposal.target_files,
-      maxAttempts: Math.max(1, mission.max_retries + 1),
-    });
+    try {
+      await enqueueImprovementTask(ctx.env.DB, {
+        ownerId: auth.owner.ownerId,
+        missionId: mission.id,
+        proposalId: proposal.id,
+        taskType: "plan",
+        priority: proposal.priority_score,
+        targetFiles: proposal.target_files,
+        maxAttempts: Math.max(1, mission.max_retries + 1),
+      });
+    } catch (enqueueError) {
+      // Avoid leaving an active mission with no first task when queue creation fails.
+      await cancelMission(
+        ctx.env.DB,
+        auth.owner.ownerId,
+        mission.id,
+        "Mission bootstrap rolled back because its initial task could not be queued.",
+      );
+      throw enqueueError;
+    }
 
     let firstStep: Awaited<ReturnType<typeof runMissionSchedulerStep>> | null = null;
     let firstStepWarning: string | null = null;
