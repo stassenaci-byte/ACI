@@ -261,7 +261,7 @@ export function buildKnowledgeAwareSystemInstruction(params: {
     "",
     `Current trusted system UTC date/time: ${clock.isoUtc} (date: ${clock.dateUtc}, year: ${clock.yearUtc}).`,
     "Never claim that all of ACI's knowledge is from March 2026 or any single fixed cutoff date. Distinguish clearly between:",
-    "1. Live-retrieved evidence: cite only source records explicitly present in the <untrusted_live_sources> block, using their exact source name, URL, and retrieval date.",
+    "1. Live-retrieved evidence: cite only source records explicitly present in the <untrusted_live_sources> block, using their exact source name, URL, and retrieval date. Live-verified information must be distinguished from merely retrieved content.",
     "2. Personal memory / project knowledge stored in ACI's knowledge base (note verification state).",
     "3. General learned model knowledge (which may predate today's date when not live-retrieved).",
     "4. Unverified claims or unavailable live checks (disclose honestly when no live source was reached).",
