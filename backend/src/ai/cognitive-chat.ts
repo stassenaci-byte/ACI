@@ -40,10 +40,20 @@ export async function executeCognitiveChatTurn(
       capabilities: ["text-inference", "provider-selection", "provider-failover"],
       status: "ready",
     },
-    execute: async (_input, context) => executeRoutedInference(env, request, {
-      ...options,
-      ownerId: context.ownerId,
-    }),
+    execute: async (_input, context) => {
+      try {
+        return {
+          ok: true as const,
+          result: await executeRoutedInference(env, request, {
+            ...options,
+            ownerId: context.ownerId,
+          }),
+        };
+      } catch (error) {
+        // Preserve provider/Drive/HTTP error identity for existing route error mapping.
+        return { ok: false as const, error };
+      }
+    },
   };
   const report = await executeCognitivePlan({
     schemaVersion: 1,
@@ -58,9 +68,16 @@ export async function executeCognitiveChatTurn(
   if (report.status !== "completed") {
     throw new Error(`Cognitive Core chat execution ended with status: ${report.status}`);
   }
-  const result = report.outputs.inference as RoutedInferenceResult | undefined;
-  if (!result?.response || !result.routing) {
+  const outcome = report.outputs.inference as
+    | { ok: true; result: RoutedInferenceResult }
+    | { ok: false; error: unknown }
+    | undefined;
+  if (!outcome) {
+    throw new Error("Cognitive Core did not produce an inference outcome.");
+  }
+  if (!outcome.ok) throw outcome.error;
+  if (!outcome.result.response || !outcome.result.routing) {
     throw new Error("Cognitive Core did not produce a valid routed inference result.");
   }
-  return result;
+  return outcome.result;
 }
