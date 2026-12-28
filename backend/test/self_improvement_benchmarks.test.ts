@@ -6,6 +6,7 @@ import {
   runSafetyGuardBenchmark,
 } from "../src/ai/improvement-benchmarks.js";
 import {
+  buildCapabilityInventoryFromPaths,
   generateAndValidateCodeChange,
   recordVerificationAndMaybeRepair,
   runMissionSchedulerStep,
@@ -451,4 +452,28 @@ test("mission cancel endpoint, orphan proposal validation, invalid category vali
   assert.equal(benchJson.safety_guard.precisionPct, 100);
   assert.equal(benchJson.safety_guard.recallPct, 100);
   assert.equal(benchJson.safety_guard.falseNegativeRatePct, 0);
+});
+
+
+test("repository inventory never calls source-plus-tests operational without an explicit live runtime probe", () => {
+  const paths = new Set([
+    "backend/src/ai/chat-tool-router.ts",
+    "backend/src/ai/capability-registry.ts",
+    "backend/test/capability_and_routing.test.ts",
+  ]);
+  const withoutProbe = buildCapabilityInventoryFromPaths(paths, {
+    githubConfigured: true,
+    geminiConfigured: true,
+    hasLiveRuntimeProbe: false,
+  });
+  const chatRouter = withoutProbe.find((item) => item.key === "chat_tool_router");
+  assert.equal(chatRouter?.status, "tested");
+  assert.match(chatRouter?.notes ?? "", /does not prove the deployed runtime is operational/i);
+
+  const withProbe = buildCapabilityInventoryFromPaths(paths, {
+    githubConfigured: true,
+    geminiConfigured: true,
+    hasLiveRuntimeProbe: true,
+  });
+  assert.equal(withProbe.find((item) => item.key === "chat_tool_router")?.status, "verified_operational");
 });
