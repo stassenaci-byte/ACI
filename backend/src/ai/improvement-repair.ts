@@ -561,8 +561,12 @@ export async function fetchCiFailureDiagnostics(
 }
 
 export function shouldDeferRepairForCiDiagnostics(
-  diagnostics: Pick<CiDiagnosticsResult, "incomplete" | "overallStatus">
+  diagnostics: Pick<CiDiagnosticsResult, "incomplete" | "overallStatus" | "checkRuns" | "failedJobs">
 ): boolean {
+  const hasExplicitFailureEvidence =
+    diagnostics.checkRuns.some((check) => check.classification === "failed") ||
+    diagnostics.failedJobs.length > 0;
+
   return (
     diagnostics.incomplete ||
     diagnostics.overallStatus === "pending" ||
@@ -570,7 +574,10 @@ export function shouldDeferRepairForCiDiagnostics(
     diagnostics.overallStatus === "skipped" ||
     diagnostics.overallStatus === "neutral" ||
     diagnostics.overallStatus === "indeterminate" ||
-    diagnostics.overallStatus === "blocked"
+    diagnostics.overallStatus === "blocked" ||
+    // A top-level "failed" label alone is not enough to authorize a patch.
+    // Require at least one concrete failed check or failed job.
+    (diagnostics.overallStatus === "failed" && !hasExplicitFailureEvidence)
   );
 }
 
