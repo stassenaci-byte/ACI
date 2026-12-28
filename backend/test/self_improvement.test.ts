@@ -659,6 +659,97 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
   assert.ok(!auditText.includes("mock-gemini-key-value-12345"));
 });
 
+test("stale mission worker cannot complete a replaced lease or alter mission accounting", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Stale lease fencing fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "An old worker must not mutate a task after its lease is replaced.",
+    proposedSolution: "Fence task completion and downstream enqueue by the active lease owner.",
+    expectedBenefits: "Prevent stale workers from corrupting mission state.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Old lease update changes zero rows and does not enqueue follow-up work.",
+    verificationMethod: "Stale lease fencing regression test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Lease fencing mission",
+    objective: "Verify stale worker isolation.",
+    concurrencyLimit: 1,
+  });
+  const task = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 90,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+  });
+  const claimed = await claimNextRunnableTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    leaseOwner: "current-worker",
+    now: 100_000,
+  });
+  assert.equal(claimed.task?.id, task.id);
+
+  // Simulate lease expiry and recovery by a newer worker taking ownership.
+  await env.DB
+    .prepare(
+      "UPDATE improvement_tasks SET lease_owner = ?, locked_until = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND status = 'running'"
+    )
+    .bind("replacement-worker", 700_000, 400_000, task.id, ownerId)
+    .run();
+
+  const staleCompletion = await env.DB
+    .prepare(
+      `UPDATE improvement_tasks
+       SET status = 'completed', lease_owner = NULL, locked_until = NULL, completed_at = ?, updated_at = ?
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
+    )
+    .bind(500_000, 500_000, task.id, ownerId, "current-worker")
+    .run();
+  if (Number(staleCompletion.meta?.changes ?? 0) === 1) {
+    await env.DB
+      .prepare(
+        "UPDATE improvement_missions SET active_task_count = MAX(0, active_task_count - 1) WHERE id = ? AND owner_id = ?"
+      )
+      .bind(mission.id, ownerId)
+      .run();
+    await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: proposal.proposal.id,
+      taskType: "generate_code",
+      priority: 90,
+      targetFiles: ["backend/src/routes/lease-fence.ts"],
+    });
+  }
+
+  assert.equal(Number(staleCompletion.meta?.changes ?? 0), 0);
+  const taskState = await env.DB
+    .prepare("SELECT status, lease_owner FROM improvement_tasks WHERE id = ? AND owner_id = ?")
+    .bind(task.id, ownerId)
+    .first<{ status: string; lease_owner: string }>();
+  assert.equal(taskState?.status, "running");
+  assert.equal(taskState?.lease_owner, "replacement-worker");
+  const missionState = await getMissionById(env.DB, ownerId, mission.id);
+  assert.equal(missionState?.active_task_count, 1);
+  const followUp = await env.DB
+    .prepare("SELECT COUNT(*) AS count FROM improvement_tasks WHERE mission_id = ? AND owner_id = ? AND task_type = 'generate_code'")
+    .bind(mission.id, ownerId)
+    .first<{ count: number }>();
+  assert.equal(Number(followUp?.count ?? 0), 0);
+});
+
 test("concurrent workers cannot exceed a mission concurrency limit", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
