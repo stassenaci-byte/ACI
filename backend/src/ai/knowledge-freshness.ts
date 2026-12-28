@@ -794,12 +794,7 @@ export async function retrieveLiveKnowledge(
               retrievedAt: clock.epochMs,
             });
           } else {
-            const entityUrl =
-              safeHttpsSourceUrl(
-                entity.concepturi,
-                `https://www.wikidata.org/entity/${encodeURIComponent(entity.id)}`,
-                "www.wikidata.org"
-              );
+            const entityUrl = `https://www.wikidata.org/entity/${encodeURIComponent(entity.id)}`;
             items.push({
               sourceId,
               sourceName: "Wikidata Entity Search",
