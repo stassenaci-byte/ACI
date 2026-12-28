@@ -12,6 +12,7 @@ import {
   listTasksForMission,
   pickNextFairActiveMission,
   claimNextRunnableTask,
+  updateProposalStatusAndPlan,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
 import {
@@ -376,6 +377,67 @@ test("mission auto-completes when last task finishes and supports cancelled stat
   assert.ok(Array.isArray(createdBody.mission.tasks));
   const doneCheck = await completeMissionIfDone(env.DB, ownerId, mission.id);
   assert.equal(doneCheck?.status, "completed");
+});
+
+test("two scheduled improvement cycles complete independently and persist verified learning", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const now = Date.now();
+
+  const cycles = [];
+  for (const [index, file] of [
+    [1, "backend/src/cycle-one.ts"],
+    [2, "backend/src/cycle-two.ts"],
+  ] as const) {
+    const { proposal } = await upsertProposalDeduplicated(env.DB, {
+      ownerId,
+      title: `Verified cycle ${index}`,
+      category: "reliability",
+      severity: "low",
+      problemDescription: `Controlled verified improvement cycle ${index}.`,
+      proposedSolution: "Record the verified outcome.",
+      expectedBenefits: "Durable learning across scheduler invocations.",
+      riskLevel: "low",
+      riskAssessment: "Test fixture only.",
+      effortEstimate: "XS",
+      acceptanceCriteria: "Verified outcome is stored.",
+      verificationMethod: "controlled scheduler test",
+      priorityScore: 70,
+      impactScore: 70,
+      targetFiles: [file],
+    });
+    await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId: proposal.id, status: "verified" });
+    const mission = await createMission(env.DB, {
+      ownerId,
+      title: `Verified improvement cycle ${index}`,
+      objective: "Persist the verified improvement outcome.",
+    });
+    await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: proposal.id,
+      taskType: "learn",
+      priority: 70,
+      targetFiles: [file],
+    });
+    cycles.push({ proposalId: proposal.id, missionId: mission.id });
+  }
+
+  await runScheduledTick(env, { scheduledTime: now, cron: "*/5 * * * *" });
+  await runScheduledTick(env, { scheduledTime: now + 5 * 60_000, cron: "*/5 * * * *" });
+
+  for (const cycle of cycles) {
+    const mission = await getMissionById(env.DB, ownerId, cycle.missionId);
+    assert.equal(mission?.status, "completed");
+    const lessons = await env.DB
+      .prepare(
+        `SELECT COUNT(*) AS count FROM improvement_learning_records
+         WHERE owner_id = ? AND proposal_id = ? AND record_type = 'success'`
+      )
+      .bind(ownerId, cycle.proposalId)
+      .first<{ count: number }>();
+    assert.ok((lessons?.count ?? 0) >= 1, "Each independent cycle must persist its verified learning outcome.");
+  }
 });
 
 test("getLatestBaseCommitShaForProposal preserves original base SHA across repair commits", async () => {
