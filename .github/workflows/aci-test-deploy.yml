@@ -78,6 +78,7 @@ jobs:
           test -f migrations/0012_openai_usage_and_image_cache.sql
           test -f migrations/0013_opportunity_intelligence.sql
           test -f migrations/0014_microworker_mcp.sql
+          test -f migrations/0015_memory_duplicate_fingerprints.sql
           npm run test:env:validate
           node -e '
             const fs = require("node:fs");
@@ -193,7 +194,7 @@ jobs:
           npm run test:env:validate
           npm run test:env:dry-run
 
-      - name: Stage 5 — Apply Migrations 0001–0014 to aci-test-db
+      - name: Stage 5 — Apply Migrations 0001–0015 to aci-test-db
         id: d1_migrate
         if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
         env:
@@ -209,7 +210,7 @@ jobs:
           fi
           npx wrangler d1 migrations apply aci-test-db --remote --config wrangler.test.toml --force
 
-      - name: Stage 6 — Verify Remote Test D1 Schema (Core 0001–0003 + Extended 0004–0011 + MCP 0012–0014)
+      - name: Stage 6 — Verify Remote Test D1 Schema (Core 0001–0003 + Extended 0004–0011 + Latest 0012–0015)
         id: d1_verify
         if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
         env:
@@ -276,8 +277,8 @@ jobs:
             echo "| 2. Config & Resource Validation | $(map_outcome '${{ steps.config_validate.outcome }}') |"
             echo "| 3. Wrangler Auth & D1/Worker Identity | $(map_outcome '${{ steps.wrangler_identity.outcome }}') |"
             echo "| 4. Typecheck, Tests, Config & Dry-Run | $(map_outcome '${{ steps.tests_and_dry_run.outcome }}') |"
-            echo "| 5. Remote D1 Migrations (0001–0014) | $(map_outcome '${{ steps.d1_migrate.outcome }}') |"
-            echo "| 6. Remote D1 Schema Verification (Core + Extended + MCP 0012–0014) | $(map_outcome '${{ steps.d1_verify.outcome }}') |"
+            echo "| 5. Remote D1 Migrations (0001–0015) | $(map_outcome '${{ steps.d1_migrate.outcome }}') |"
+            echo "| 6. Remote D1 Schema Verification (Core + Extended + Latest 0012–0015) | $(map_outcome '${{ steps.d1_verify.outcome }}') |"
             echo "| 7. Deploy Worker aci-test | $(map_outcome '${{ steps.worker_deploy.outcome }}') |"
             echo "| 8. Live Endpoint, Headers, Auth & Secret-Leak Verification | $(map_outcome '${{ steps.live_verify.outcome }}') |"
           } >> "$GITHUB_STEP_SUMMARY"

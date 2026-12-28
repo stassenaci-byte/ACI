@@ -6,6 +6,7 @@ import {
   EXPECTED_MIGRATIONS,
   EXPECTED_EXTENDED_MIGRATIONS,
   verifyExtendedSchemaRows,
+  verifyMcpSchemaRows,
   runRemoteSqliteMasterVerification,
   verifySqliteMasterRows,
 } from "../scripts/verify-d1-schema.mjs";
@@ -190,4 +191,29 @@ test("extended schema verifier requires knowledge freshness migration 0011 and i
   ]) {
     assert.ok(columns.includes(name), `memory_items must include ${name}`);
   }
+});
+
+
+test("latest schema verifier requires the active memory fingerprint index and migration 0015", async () => {
+  const db = new SqliteD1Database();
+  const rows = (
+    await db
+      .prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY type, name")
+      .all<{ type: string; name: string; tbl_name: string }>()
+  ).results;
+  const migrationRows = [
+    { name: "0012_openai_usage_and_image_cache.sql" },
+    { name: "0013_opportunity_intelligence.sql" },
+    { name: "0014_microworker_mcp.sql" },
+    { name: "0015_memory_duplicate_fingerprints.sql" },
+  ];
+  const report = verifyMcpSchemaRows(rows, migrationRows);
+  assert.equal(report.passed, true);
+  assert.ok(report.presentIndexes.includes("idx_memory_items_owner_fingerprint_active"));
+  assert.deepEqual(report.missingMigrations, []);
+
+  const columns = (
+    await db.prepare("PRAGMA table_info(memory_items)").all<{ name: string }>()
+  ).results.map((column) => column.name);
+  assert.ok(columns.includes("memory_fingerprint"));
 });

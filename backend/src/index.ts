@@ -430,54 +430,94 @@ export async function handleWorkerRequest(
   }
 }
 
+export interface ScheduledSubsystem {
+  name: string;
+  run: () => Promise<unknown>;
+}
+
+/**
+ * Run each scheduled subsystem independently. A failure in one subsystem must
+ * never prevent unrelated queues and monitors from receiving their cron tick.
+ */
+export async function runScheduledSubsystems(
+  subsystems: ScheduledSubsystem[],
+  onError: (name: string, error: unknown) => void = (name, error) => {
+    console.error(
+      `Scheduled ${name} failed:`,
+      error instanceof Error ? error.message : "unknown"
+    );
+  }
+): Promise<void> {
+  for (const subsystem of subsystems) {
+    try {
+      await subsystem.run();
+    } catch (error) {
+      try {
+        onError(subsystem.name, error);
+      } catch (reportingError) {
+        console.error(
+          `Scheduled ${subsystem.name} error reporter failed:`,
+          reportingError instanceof Error ? reportingError.message : "unknown"
+        );
+      }
+    }
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     return handleWorkerRequest(request, env);
   },
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     if (!env.DB || typeof env.DB.prepare !== "function") return;
+    let ownerId: string;
     try {
       const ownerRow = await env.DB
         .prepare("SELECT id FROM aci_owners LIMIT 1")
         .first<{ id: string }>();
       if (!ownerRow?.id) return;
-      const active = await pickNextFairActiveMission(env.DB, ownerRow.id);
-      if (active) {
-        await runMissionSchedulerStep(env, ownerRow.id, active.id, {
-          leaseOwner: "cloudflare-cron",
-        });
-      }
-      try {
-        await runAutonomousAssessmentCycle(env, ownerRow.id, {
-          force: false,
-        });
-      } catch (assessErr) {
-        console.error(
-          "Scheduled self-assessment cycle failed:",
-          assessErr instanceof Error ? assessErr.message : "unknown"
-        );
-      }
-      await runDueTasksBatch(env, ownerRow.id, {
-        maxConcurrency: 3,
-        maxTasks: 6,
-        leaseOwner: "cloudflare-cron",
-      });
-      try {
-        await runOpportunityMonitorCycle(env, ownerRow.id, {
-          triggerSource: "cron",
-          force: false,
-        });
-      } catch (monErr) {
-        console.error(
-          "Scheduled opportunity monitor tick failed:",
-          monErr instanceof Error ? monErr.message : "unknown"
-        );
-      }
-    } catch (err) {
+      ownerId = ownerRow.id;
+    } catch (error) {
       console.error(
-        "Scheduled ACI cron tick failed:",
-        err instanceof Error ? err.message : "unknown"
+        "Scheduled ACI owner lookup failed:",
+        error instanceof Error ? error.message : "unknown"
       );
+      return;
     }
+
+    await runScheduledSubsystems([
+      {
+        name: "mission scheduler",
+        run: async () => {
+          const active = await pickNextFairActiveMission(env.DB, ownerId);
+          if (active) {
+            await runMissionSchedulerStep(env, ownerId, active.id, {
+              leaseOwner: "cloudflare-cron",
+            });
+          }
+        },
+      },
+      {
+        name: "self-assessment cycle",
+        run: () => runAutonomousAssessmentCycle(env, ownerId, { force: false }),
+      },
+      {
+        name: "autonomous task batch",
+        run: () =>
+          runDueTasksBatch(env, ownerId, {
+            maxConcurrency: 3,
+            maxTasks: 6,
+            leaseOwner: "cloudflare-cron",
+          }),
+      },
+      {
+        name: "opportunity monitor",
+        run: () =>
+          runOpportunityMonitorCycle(env, ownerId, {
+            triggerSource: "cron",
+            force: false,
+          }),
+      },
+    ]);
   },
 };
