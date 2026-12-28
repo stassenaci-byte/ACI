@@ -1013,12 +1013,13 @@ export async function enqueueImprovementTaskIfLeaseOwned(
      WHERE EXISTS (
        SELECT 1 FROM improvement_tasks
        WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?
+         AND locked_until IS NOT NULL AND locked_until > ?
      )`
   ).bind(
     id, params.ownerId, params.missionId, params.proposalId, params.taskType,
     clampScore(params.priority), JSON.stringify(params.dependsOn ?? []),
     JSON.stringify(params.targetFiles), maxAttempts, now, now,
-    params.parentTaskId, params.ownerId, params.leaseOwner
+    params.parentTaskId, params.ownerId, params.leaseOwner, now
   ).run();
   return Number(result.meta?.changes ?? 0) === 1;
 }
