@@ -1654,6 +1654,10 @@ export async function runMissionSchedulerStep(
     return Boolean(active);
   };
 
+  const assertLeaseOwned = async (): Promise<void> => {
+    if (!(await ownsLease())) throw new Error("MISSION_LEASE_LOST");
+  };
+
   const enqueueNext = async (nextType: "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn", targetFiles: string[]) => {
     if (!(await ownsLease())) return;
     try {
@@ -1703,15 +1707,20 @@ export async function runMissionSchedulerStep(
       maxAttempts: task.max_attempts,
       now,
     });
+    await assertLeaseOwned();
     const proposal = await getProposalById(env.DB, ownerId, task.proposal_id);
     if (!proposal) throw new Error("Proposal not found for scheduled task.");
     let stageNote = `Executed task "${task.task_type}" successfully.`;
 
     if (task.task_type === "analyze") {
+      await assertLeaseOwned();
       await analyzeRepositoryAndDiscover(env, ownerId, { fetchImpl: options?.fetchImpl });
+      await assertLeaseOwned();
       await enqueueNext("plan", proposal.target_files);
     } else if (task.task_type === "plan") {
+      await assertLeaseOwned();
       await planProposalWithReasoning(env, ownerId, task.proposal_id, options?.fetchImpl);
+      await assertLeaseOwned();
       const refreshed = await getProposalById(env.DB, ownerId, task.proposal_id);
       if (refreshed?.status === "awaiting_approval") {
         // Do NOT enqueue generate_code while awaiting owner approval — releaseApprovedProposalTasks queues it only after approval!
@@ -1748,10 +1757,12 @@ export async function runMissionSchedulerStep(
       if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
         return pauseForGate(`Owner approval required before generating code for "${proposal.title}".`);
       }
+      await assertLeaseOwned();
       const gen = await generateAndValidateCodeChange(env, ownerId, task.proposal_id, {
         taskId: task.id,
         fetchImpl: options?.fetchImpl,
       });
+      await assertLeaseOwned();
       if (gen.safetyStatus === "blocked") {
         return pauseForGate(`Generated code was blocked by safety guardrails for "${proposal.title}".`);
       }
@@ -1761,12 +1772,15 @@ export async function runMissionSchedulerStep(
       if (proposal.status === "rejected" || (proposal.requires_owner_approval && proposal.status === "awaiting_approval")) {
         return pauseForGate(`Owner approval required before submitting PR for "${proposal.title}".`);
       }
+      await assertLeaseOwned();
       const pr = await submitProposalPullRequest(env, ownerId, task.proposal_id, {
         fetchImpl: options?.fetchImpl,
       });
+      await assertLeaseOwned();
       await enqueueNext("verify", proposal.target_files);
       stageNote = `${pr.prUpdated ? "Updated" : "Opened"} draft PR #${pr.prNumber} on ${pr.branchName}.`;
     } else if (task.task_type === "verify") {
+      await assertLeaseOwned();
       const ci = await fetchCiFailureDiagnostics(env, ownerId, task.proposal_id, {
         fetchImpl: options?.fetchImpl,
       });
@@ -1835,6 +1849,7 @@ export async function runMissionSchedulerStep(
           message: `CI checks ${ci.overallStatus}; re-check scheduled.`,
         };
       }
+      await assertLeaseOwned();
       if (ci.overallStatus === "passed") {
         await recordTestRun(env.DB, {
           ownerId,
@@ -1860,11 +1875,13 @@ export async function runMissionSchedulerStep(
         );
       }
     } else if (task.task_type === "repair") {
+      await assertLeaseOwned();
       const repair = await diagnoseAndRepairProposalFromCi(env, ownerId, task.proposal_id, {
         maxRetries: mission?.max_retries,
         taskId: task.id,
         fetchImpl: options?.fetchImpl,
       });
+      await assertLeaseOwned();
       if (repair.outcome === "repaired_and_committed") {
         await enqueueNext("verify", proposal.target_files);
         stageNote = `Committed repair attempt #${repair.attemptNumber} (${repair.commitSha?.slice(0, 7) ?? ""}); queued CI re-verification.`;
@@ -1909,6 +1926,7 @@ export async function runMissionSchedulerStep(
       }
     } else if (task.task_type === "learn") {
       const verified = proposal.status === "verified";
+      await assertLeaseOwned();
       await learnFromProposalOutcome(env, ownerId, task.proposal_id, {
         recordType: verified ? "success" : "lesson",
         title: `${verified ? "Verified" : "Completed"}: ${proposal.title}`,
@@ -1963,10 +1981,12 @@ export async function runMissionSchedulerStep(
         leaseOwner
       )
       .run();
-    if (Number(released.meta?.changes ?? 0) === 1) {
-      await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-      await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
+    if (Number(released.meta?.changes ?? 0) !== 1) {
+      return { status: "lease_lost", taskId: task.id, proposalId: task.proposal_id, conflictFiles: [],
+        message: "Task lease was replaced; stale worker made no retry or accounting update." };
     }
+    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+    await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
     return {
       status: exhausted ? "failed_exhausted" : "retry_scheduled",
       taskId: task.id,
