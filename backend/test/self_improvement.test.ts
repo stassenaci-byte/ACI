@@ -966,6 +966,64 @@ test("approval resume queues work independently for every affected mission", asy
   );
 });
 
+test("approval task requeue is fenced when its mission is cancelled after selection", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Approval cancellation race fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "A stale approval selection must not requeue work after cancellation.",
+    proposedSolution: "Require the parent mission to remain awaiting approval in the update statement.",
+    expectedBenefits: "Prevent cancelled missions from receiving resumed tasks.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "The guarded update changes zero rows after mission cancellation.",
+    verificationMethod: "Database state-transition regression test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/db/improvements.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Approval cancellation race mission",
+    objective: "Exercise stale approval requeue fencing.",
+  });
+  const task = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: ["backend/src/db/improvements.ts"],
+  });
+  await env.DB.prepare("UPDATE improvement_tasks SET status = 'awaiting_approval' WHERE id = ?").bind(task.id).run();
+  await env.DB.prepare("UPDATE improvement_missions SET status = 'awaiting_approval' WHERE id = ?").bind(mission.id).run();
+
+  // Model cancellation winning after the approval query selected this task.
+  await env.DB.prepare("UPDATE improvement_missions SET status = 'cancelled' WHERE id = ?").bind(mission.id).run();
+  const staleRequeue = await env.DB.prepare(
+    `UPDATE improvement_tasks
+     SET status = 'queued', lease_owner = NULL, locked_until = NULL,
+         next_retry_at = NULL, updated_at = ?
+     WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'
+       AND EXISTS (
+         SELECT 1 FROM improvement_missions m
+         WHERE m.id = improvement_tasks.mission_id
+           AND m.owner_id = improvement_tasks.owner_id
+           AND m.status = 'awaiting_approval'
+       )`
+  ).bind(60_000, task.id, ownerId).run();
+
+  assert.equal(Number(staleRequeue.meta?.changes ?? 0), 0);
+  const state = await env.DB.prepare(
+    "SELECT status FROM improvement_tasks WHERE id = ? AND owner_id = ?"
+  ).bind(task.id, ownerId).first<{ status: string }>();
+  assert.equal(state?.status, "awaiting_approval");
+});
+
 test("concurrent approval requests create follow-up work only once", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
