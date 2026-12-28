@@ -571,7 +571,8 @@ test("concurrent recovery workers cannot recover or count the same expired legac
   await env.DB
     .prepare(
       `UPDATE improvement_tasks
-       SET status = 'running', lease_owner = NULL, locked_until = 100
+       SET status = 'running', lease_owner = NULL, locked_until = 100,
+           checkpoint_json = '{"recovery":{"recovery_count":4,"previous_marker":"preserve-me"}}'
        WHERE id = ? AND owner_id = ?`
     )
     .bind(task.id, ownerId)
@@ -595,10 +596,11 @@ test("concurrent recovery workers cannot recover or count the same expired legac
   assert.equal(recovered.lease_owner, null);
   assert.equal(recovered.locked_until, null);
   const checkpoint = JSON.parse(recovered.checkpoint_json ?? "{}") as {
-    recovery?: { recovery_count?: number; recovered_at?: number };
+    recovery?: { recovery_count?: number; recovered_at?: number; previous_marker?: string };
   };
-  assert.equal(checkpoint.recovery?.recovery_count, 1);
+  assert.equal(checkpoint.recovery?.recovery_count, 5);
   assert.equal(checkpoint.recovery?.recovered_at, 200);
+  assert.equal(checkpoint.recovery?.previous_marker, "preserve-me");
 });
 
 test("mission lifecycle reconciles completed, exhausted, approval, and retry states", async () => {
