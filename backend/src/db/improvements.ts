@@ -1145,7 +1145,7 @@ export async function recoverExpiredTaskLeases(
            updated_at = ?
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
     )
-    .bind(now, now, now, now, now, now, now, now, now, ownerId, now)
+    .bind(now, now, now, now, now, now, now, now, ownerId, now)
     .run();
 
   for (const row of expired.results) {
