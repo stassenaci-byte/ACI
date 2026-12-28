@@ -113,7 +113,13 @@ class SqliteD1PreparedStatement implements D1PreparedStatement {
 
   async all<T = unknown>(): Promise<D1Result<T>> {
     const stmt = this.db.prepare(this.sql);
-    if (/^\\s*(UPDATE|INSERT|DELETE|REPLACE)\\b/i.test(this.sql)) {
+    const statement = this.sql.trimStart().toUpperCase();
+    if (
+      statement.startsWith("UPDATE ") ||
+      statement.startsWith("INSERT ") ||
+      statement.startsWith("DELETE ") ||
+      statement.startsWith("REPLACE ")
+    ) {
       const info = stmt.run(...(this.bound as never[]));
       return {
         results: [],
