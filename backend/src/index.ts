@@ -452,7 +452,14 @@ export async function runScheduledSubsystems(
     try {
       await subsystem.run();
     } catch (error) {
-      onError(subsystem.name, error);
+      try {
+        onError(subsystem.name, error);
+      } catch (reportingError) {
+        console.error(
+          `Scheduled ${subsystem.name} error reporter failed:`,
+          reportingError instanceof Error ? reportingError.message : "unknown"
+        );
+      }
     }
   }
 }
