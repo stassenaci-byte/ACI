@@ -410,6 +410,13 @@ export async function listMemoryItems(
   }
 }
 
+export class DuplicateActiveMemoryError extends Error {
+  constructor() {
+    super("An active memory with the same normalized title and content already exists.");
+    this.name = "DuplicateActiveMemoryError";
+  }
+}
+
 export async function updateMemoryItem(
   db: D1Database,
   ownerId: string,
@@ -452,6 +459,17 @@ export async function updateMemoryItem(
       : existing.confidence;
   const nextStatus = updates.verificationStatus ?? existing.verification_status;
   const nextFingerprint = await fingerprintMemory(nextTitle, nextContent);
+  if (updates.archived !== true) {
+    const duplicate = await db
+      .prepare(
+        `SELECT id FROM memory_items
+         WHERE owner_id = ? AND id != ? AND memory_fingerprint = ? AND archived_at IS NULL
+         LIMIT 1`
+      )
+      .bind(ownerId, id, nextFingerprint)
+      .first<{ id: string }>();
+    if (duplicate) throw new DuplicateActiveMemoryError();
+  }
   const nextTags = updates.tags !== undefined ? normalizeTags(updates.tags) : existing.tags;
   const nextArchivedAt =
     updates.archived === true
@@ -493,30 +511,45 @@ export async function updateMemoryItem(
     }
   }
 
-  await db
-    .prepare(
-      `UPDATE memory_items
-       SET memory_type = ?, title = ?, content = ?, source_ref = ?,
-           confidence = ?, verification_status = ?, tags_json = ?, memory_fingerprint = ?,
-           archived_at = ?, revision_number = revision_number + ?, updated_at = ?
-       WHERE owner_id = ? AND id = ?`
-    )
-    .bind(
-      nextType,
-      nextTitle,
-      nextContent,
-      nextSourceRef,
-      nextConfidence,
-      nextStatus,
-      JSON.stringify(nextTags),
-      nextFingerprint,
-      nextArchivedAt,
-      changed ? 1 : 0,
-      now,
-      ownerId,
-      id
-    )
-    .run();
+  try {
+    await db
+      .prepare(
+        `UPDATE memory_items
+         SET memory_type = ?, title = ?, content = ?, source_ref = ?,
+             confidence = ?, verification_status = ?, tags_json = ?, memory_fingerprint = ?,
+             archived_at = ?, revision_number = revision_number + ?, updated_at = ?
+         WHERE owner_id = ? AND id = ?`
+      )
+      .bind(
+        nextType,
+        nextTitle,
+        nextContent,
+        nextSourceRef,
+        nextConfidence,
+        nextStatus,
+        JSON.stringify(nextTags),
+        nextFingerprint,
+        nextArchivedAt,
+        changed ? 1 : 0,
+        now,
+        ownerId,
+        id
+      )
+      .run();
+  } catch (error) {
+    if (updates.archived !== true) {
+      const duplicate = await db
+        .prepare(
+          `SELECT id FROM memory_items
+           WHERE owner_id = ? AND id != ? AND memory_fingerprint = ? AND archived_at IS NULL
+           LIMIT 1`
+        )
+        .bind(ownerId, id, nextFingerprint)
+        .first<{ id: string }>();
+      if (duplicate) throw new DuplicateActiveMemoryError();
+    }
+    throw error;
+  }
 
   return {
     ...existing,
