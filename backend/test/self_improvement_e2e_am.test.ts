@@ -464,7 +464,7 @@ test("E2E C-I: patch generation, validation, isolated branch commit, PR open, CI
   assert.equal(finalCheck.outcome, "already_passing");
 });
 
-test("E2E two-cycle acceptance: independently generate, PR, verify, and learn from two improvements", async () => {
+test("E2E mocked GitHub two-cycle lifecycle: submit supplied deterministic patches, verify, and learn", async () => {
   const { env } = createTestEnv({
     ACI_GH_TOKEN: "ghp_mock_two_cycle_token_not_real",
     GITHUB_REPO: "example/aci",
