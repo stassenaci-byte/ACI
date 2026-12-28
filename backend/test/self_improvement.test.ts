@@ -218,8 +218,8 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   const mission = await createMission(env.DB, {
     ownerId,
     title: "Parallel safety test",
-    objective: "Verify conflict detection",
-    concurrencyLimit: 2,
+    objective: "Verify conflict detection and terminal lease learning",
+    concurrencyLimit: 3,
     maxRetries: 2,
   });
 
@@ -268,9 +268,45 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   assert.equal(claimed2.task?.id, tDisjoint.id);
   assert.notEqual(claimed2.task?.id, tConflict.id);
 
-  // Expired lease recovers cleanly to retry_scheduled
+  const tExhausted = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: first.proposal.id,
+    taskType: "generate_code",
+    priority: 60,
+    targetFiles: ["backend/src/routes/settings.ts"],
+    maxAttempts: 1,
+    now: 10_150,
+  });
+  const claimed3 = await claimNextRunnableTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    leaseOwner: "w3",
+    leaseDurationMs: 1000,
+    now: 10_200,
+  });
+  assert.equal(claimed3.task?.id, tExhausted.id);
+
+  // Expired leases retry when budget remains; exhausted leases persist learning and pause for owner review.
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 20_000);
-  assert.equal(recovered, 2);
+  assert.equal(recovered, 3);
+  const exhausted = db.raw
+    .prepare("SELECT status, next_retry_at FROM improvement_tasks WHERE id = ?")
+    .get(tExhausted.id) as { status: string; next_retry_at: number | null };
+  assert.equal(exhausted.status, "failed_exhausted");
+  assert.equal(exhausted.next_retry_at, null);
+  const failureLearning = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_learning_records WHERE proposal_id = ? AND record_type = 'failure'")
+    .get(first.proposal.id) as { count: number };
+  assert.equal(failureLearning.count, 1);
+  const exhaustedAudit = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_audit_events WHERE entity_id = ? AND event_type = 'improvement_task_lease_exhausted'")
+    .get(tExhausted.id) as { count: number };
+  assert.equal(exhaustedAudit.count, 1);
+  const missionState = db.raw
+    .prepare("SELECT status FROM improvement_missions WHERE id = ?")
+    .get(mission.id) as { status: string };
+  assert.equal(missionState.status, "awaiting_approval");
 });
 
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
