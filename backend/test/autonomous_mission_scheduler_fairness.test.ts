@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { selectActiveMissionsForScheduledTick, selectOwnersForScheduledTick } from "../src/index.js";
+import { summarizeMissionTaskProgress } from "../src/routes/improvements.js";
 
 test("scheduled owner selection deduplicates, trims, and applies a hard cap", () => {
   const owners = [" owner-a ", "owner-b", "owner-a", "", ...Array.from({ length: 30 }, (_, i) => `owner-${i + 3}`)];
@@ -34,4 +35,29 @@ test("scheduled mission selection clamps excessive limits", () => {
   })) as unknown as Parameters<typeof selectActiveMissionsForScheduledTick>[0];
 
   assert.equal(selectActiveMissionsForScheduledTick(missions, 999).length, 10);
+});
+
+test("mission progress summary reports stage counts and completion accurately", () => {
+  const tasks = [
+    { status: "completed", task_type: "plan", updated_at: 10 },
+    { status: "running", task_type: "generate_code", updated_at: 20 },
+    { status: "retry_scheduled", task_type: "verify", updated_at: 30 },
+    { status: "awaiting_approval", task_type: "submit_pr", updated_at: 25 },
+    { status: "failed_exhausted", task_type: "repair", updated_at: 40 },
+    { status: "cancelled", task_type: "learn", updated_at: 5 },
+  ] as unknown as Parameters<typeof summarizeMissionTaskProgress>[0];
+
+  assert.deepEqual(summarizeMissionTaskProgress(tasks), {
+    total: 6,
+    completed: 1,
+    running: 1,
+    queued: 0,
+    retry_scheduled: 1,
+    awaiting_approval: 1,
+    failed: 1,
+    cancelled: 1,
+    completion_percent: 17,
+    current_stage: "generate_code",
+    latest_update_at: 40,
+  });
 });
