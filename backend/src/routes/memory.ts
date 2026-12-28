@@ -640,70 +640,19 @@ export async function handleGetMemoryItemVersions(ctx: RouteContext): Promise<Re
 export async function handleCompactMemory(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
-
-  const candidates = await listMemoryItems(ctx.env.DB, auth.owner.ownerId, {
-    includeArchived: false,
-    limit: 120,
-  });
-  const eligible = candidates.filter((item) =>
-    !item.tags.includes("aci-compacted") &&
-    ["personal_memory", "project_knowledge", "learned_procedure", "verified_improvement"].includes(item.memory_type)
-  );
-  if (eligible.length < 2) {
-    return jsonOk({ status: "insufficient_sources", source_count: eligible.length, compacted: false });
-  }
-
-  const { compactMemoryEvidence } = await import("../ai/memory-compaction.js");
-  const compacted = compactMemoryEvidence(eligible, {
-    maxSources: 24,
-    maxChars: 6800,
+  const { compactOwnerMemory } = await import("../ai/memory-compaction.js");
+  const result = await compactOwnerMemory(ctx.env.DB, auth.owner.ownerId, {
     extraSecrets: extraSecrets(ctx.env),
   });
-  if (!compacted.content || compacted.sourceIds.length < 2) {
-    return jsonOk({
-      status: "no_compactable_evidence",
-      source_count: eligible.length,
-      quarantined_count: compacted.quarantinedCount,
-      compacted: false,
-    });
-  }
-
-  const sourceRef = `memory-compaction:v1:${compacted.fingerprint}`;
-  const existing = eligible.find((item) => item.source_ref === sourceRef);
-  if (existing) {
-    return jsonOk({
-      status: "already_current",
-      compacted: false,
-      memory_item_id: existing.id,
-      source_count: compacted.sourceIds.length,
-      duplicate_count: compacted.duplicateCount,
-      quarantined_count: compacted.quarantinedCount,
-    });
-  }
-
-  const item = await createMemoryItem(ctx.env.DB, {
-    ownerId: auth.owner.ownerId,
-    memoryType: "project_knowledge",
-    title: "Compacted owner knowledge",
-    content: compacted.content,
-    sourceType: "conversation",
-    sourceRef,
-    confidence: 60,
-    verificationStatus: "unverified",
-    tags: ["aci-compacted", "provenance-preserved", "unverified"],
-    extraSecrets: extraSecrets(ctx.env),
-  });
-
+  const statusCode = result.status === "created" ? 201 : 200;
   return jsonOk({
-    status: "created",
-    compacted: true,
-    memory_item_id: item.id,
-    source_count: compacted.sourceIds.length,
-    source_ids: compacted.sourceIds,
-    duplicate_count: compacted.duplicateCount,
-    quarantined_count: compacted.quarantinedCount,
-    content_chars: item.content.length,
-    verification_status: item.verification_status,
-    fingerprint: compacted.fingerprint,
-  }, 201);
+    status: result.status,
+    compacted: result.status === "created",
+    memory_item_id: result.memoryItemId ?? null,
+    source_count: result.sourceIds.length,
+    source_ids: result.sourceIds,
+    duplicate_count: result.duplicateCount,
+    quarantined_count: result.quarantinedCount,
+    verification_status: result.status === "created" ? "unverified" : null,
+  }, statusCode);
 }
