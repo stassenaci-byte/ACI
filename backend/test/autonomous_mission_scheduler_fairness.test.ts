@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectActiveMissionsForScheduledTick } from "../src/index.js";
+import { selectActiveMissionsForScheduledTick, selectOwnersForScheduledTick } from "../src/index.js";
+
+test("scheduled owner selection deduplicates, trims, and applies a hard cap", () => {
+  const owners = [" owner-a ", "owner-b", "owner-a", "", ...Array.from({ length: 30 }, (_, i) => `owner-${i + 3}`)];
+  const selected = selectOwnersForScheduledTick(owners, 4);
+  assert.deepEqual(selected, ["owner-a", "owner-b", "owner-3", "owner-4"]);
+  assert.equal(selectOwnersForScheduledTick(owners, 999).length, 25);
+});
+
 
 test("scheduled mission selection is bounded, active-only, and oldest-first", () => {
   const missions = [
