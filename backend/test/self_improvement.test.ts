@@ -12,6 +12,7 @@ import {
   claimNextRunnableTask,
   createMission,
   enqueueImprovementTask,
+  enqueueImprovementTaskIfLeaseOwned,
   getMissionById,
   recoverExpiredTaskLeases,
   reconcileMissionLifecycle,
@@ -798,4 +799,83 @@ test("concurrent workers cannot exceed a mission concurrency limit", async () =>
     .all<{ id: string }>();
   assert.equal(running.results.length, 1);
   assert.ok(tasks.some((task) => task.id === running.results[0]?.id));
+});
+
+
+test("atomic follow-up enqueue rejects a replaced parent lease", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Atomic lease enqueue fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "A stale lease must not create a follow-up task.",
+    proposedSolution: "Fence insertion in the same SQL statement as the lease check.",
+    expectedBenefits: "Prevent stale worker queue writes.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Only the current lease owner can enqueue.",
+    verificationMethod: "Atomic lease enqueue test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Atomic lease enqueue mission",
+    objective: "Verify atomic enqueue fencing.",
+    concurrencyLimit: 1,
+  });
+  const parent = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 80,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+  });
+  const claimed = await claimNextRunnableTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    leaseOwner: "original-worker",
+    now: 100_000,
+  });
+  assert.equal(claimed.task?.id, parent.id);
+  await env.DB
+    .prepare("UPDATE improvement_tasks SET lease_owner = ?, locked_until = ? WHERE id = ? AND owner_id = ?")
+    .bind("replacement-worker", 700_000, parent.id, ownerId)
+    .run();
+
+  const staleInsert = await enqueueImprovementTaskIfLeaseOwned(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "generate_code",
+    priority: 80,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+    parentTaskId: parent.id,
+    leaseOwner: "original-worker",
+    now: 500_000,
+  });
+  assert.equal(staleInsert, false);
+
+  const currentInsert = await enqueueImprovementTaskIfLeaseOwned(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "generate_code",
+    priority: 80,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+    parentTaskId: parent.id,
+    leaseOwner: "replacement-worker",
+    now: 500_001,
+  });
+  assert.equal(currentInsert, true);
+  const count = await env.DB
+    .prepare("SELECT COUNT(*) AS count FROM improvement_tasks WHERE mission_id = ? AND owner_id = ? AND task_type = 'generate_code'")
+    .bind(mission.id, ownerId)
+    .first<{ count: number }>();
+  assert.equal(Number(count?.count ?? 0), 1);
 });
