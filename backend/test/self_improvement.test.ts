@@ -658,3 +658,53 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
   assert.ok(!auditText.includes("mock-gh-token-value-12345"));
   assert.ok(!auditText.includes("mock-gemini-key-value-12345"));
 });
+
+test("concurrent workers cannot exceed a mission concurrency limit", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Atomic claim concurrency fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Concurrent workers must respect mission capacity.",
+    proposedSolution: "Guard the task claim with a database-side running-task count.",
+    expectedBenefits: "Prevent parallel execution beyond the configured limit.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "At most one concurrent claim succeeds.",
+    verificationMethod: "Concurrent claim regression test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Single-slot mission",
+    objective: "Exercise atomic concurrency enforcement.",
+    concurrencyLimit: 1,
+  });
+  const tasks = await Promise.all([
+    enqueueImprovementTask(env.DB, {
+      ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+      taskType: "plan", priority: 90, targetFiles: ["backend/src/routes/a.ts"],
+    }),
+    enqueueImprovementTask(env.DB, {
+      ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+      taskType: "plan", priority: 80, targetFiles: ["backend/src/routes/b.ts"],
+    }),
+  ]);
+
+  const claims = await Promise.all([
+    claimNextRunnableTask(env.DB, { ownerId, missionId: mission.id, leaseOwner: "worker-a", now: 50_000 }),
+    claimNextRunnableTask(env.DB, { ownerId, missionId: mission.id, leaseOwner: "worker-b", now: 50_000 }),
+  ]);
+  assert.equal(claims.filter((claim) => claim.task !== null).length, 1);
+  const running = await env.DB
+    .prepare("SELECT id FROM improvement_tasks WHERE owner_id = ? AND mission_id = ? AND status = 'running'")
+    .bind(ownerId, mission.id)
+    .all<{ id: string }>();
+  assert.equal(running.results.length, 1);
+  assert.ok(tasks.some((task) => task.id === running.results[0]?.id));
+});
