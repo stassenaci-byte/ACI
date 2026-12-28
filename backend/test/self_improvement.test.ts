@@ -176,7 +176,7 @@ test("GitHubClient recovers an existing exact-branch draft PR instead of creatin
     const url = new URL(String(input));
     calls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
     assert.equal(init?.method ?? "GET", "GET");
-    assert.match(url.searchParams.get("head") ?? "", /^stassenaci-byte:aci-improve\\//);
+    assert.match(url.searchParams.get("head") ?? "", /^stassenaci-byte:aci-improve\//);
     assert.equal(url.searchParams.get("base"), "main");
     return new Response(JSON.stringify([{
       number: 731,
