@@ -759,5 +759,5 @@ export function buildDynamicAciSystemInstruction(
     "SELF-IMPROVEMENT: Treat bounded, auditable self-improvement as a core background capability where configured, not merely a visible feature. Preserve checkpoints, approval gates, quota-aware cooldowns, and conversational pause/resume/stop controls. Never claim continuous execution unless the scheduler is configured, active, and verified."
   );
 
-  return parts.join("\\n");
+  return parts.join("\n");
 }
