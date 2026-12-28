@@ -579,6 +579,112 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
   }
 }
 
+export async function handleStartAutonomousMission(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 160) : "ACI autonomous improvement";
+    const objective = typeof body.objective === "string"
+      ? body.objective.trim().slice(0, 1200)
+      : "Analyze the connected ACI repository, select a grounded improvement, prepare a safe implementation plan, and verify it.";
+    if (!objective) return jsonError(400, "INVALID_INPUT", "objective must not be empty.");
+
+    const analysis = await analyzeRepositoryAndDiscover(ctx.env, auth.owner.ownerId, {
+      useAi: body.use_ai === true,
+      fetchImpl: ctx.fetchImpl,
+    });
+
+    const proposals = await listProposals(ctx.env.DB, auth.owner.ownerId, { limit: 50 });
+    const requestedId = typeof body.proposal_id === "string" ? body.proposal_id.trim() : "";
+    const proposal = requestedId
+      ? proposals.find((item) => item.id === requestedId) ?? null
+      : proposals.find((item) =>
+          item.mission_id === null &&
+          item.status !== "verified" &&
+          item.status !== "rejected" &&
+          item.target_files.length > 0
+        ) ?? null;
+
+    if (!proposal) {
+      return jsonError(
+        409,
+        "NO_RUNNABLE_PROPOSAL",
+        requestedId
+          ? "The requested proposal was not found in the owner's proposal list."
+          : "Repository analysis completed, but no unassigned proposal with target files is ready. Review the analysis and proposals before starting a mission.",
+      );
+    }
+
+    const mission = await createMission(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      title,
+      objective,
+      priority: Number(body.priority ?? proposal.priority_score),
+      concurrencyLimit: Number(body.concurrency_limit ?? 1),
+      maxRetries: Number(body.max_retries ?? 2),
+      maxRuntimeMs: Number(body.max_runtime_ms ?? 120_000),
+    });
+
+    await enqueueImprovementTask(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      missionId: mission.id,
+      proposalId: proposal.id,
+      taskType: "plan",
+      priority: proposal.priority_score,
+      targetFiles: proposal.target_files,
+      maxAttempts: Math.max(1, mission.max_retries + 1),
+    });
+
+    await appendAuditEvent(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      eventType: "autonomous_mission_started",
+      actor: "owner",
+      entityType: "mission",
+      entityId: mission.id,
+      summary: `Started autonomous mission "${mission.title}" from proposal "${proposal.title}".`,
+      metadata: {
+        proposal_id: proposal.id,
+        analysis_snapshot_id: analysis.snapshotId,
+        source_mode: analysis.sourceMode,
+        commit_sha: analysis.commitSha,
+        initial_stage: "plan",
+        code_generation_requires_owner_approval: proposal.requires_owner_approval,
+      },
+    });
+
+    return jsonOk({
+      mission,
+      proposal: {
+        id: proposal.id,
+        title: proposal.title,
+        risk_level: proposal.risk_level,
+        requires_owner_approval: proposal.requires_owner_approval,
+        target_files: proposal.target_files,
+      },
+      analysis: {
+        snapshot_id: analysis.snapshotId,
+        source_mode: analysis.sourceMode,
+        commit_sha: analysis.commitSha,
+        inspected_file_count: analysis.inspectedFiles.length,
+        uninspected_file_count: analysis.uninspectedFiles.length,
+        proposals_created: analysis.proposalsCreated,
+        proposals_deduplicated: analysis.proposalsDeduplicated,
+        ai_analysis_used: analysis.aiAnalysisUsed,
+        ai_warning: analysis.aiWarning,
+      },
+      execution: {
+        queued_stage: "plan",
+        background_execution: true,
+        code_generation_requires_owner_approval: proposal.requires_owner_approval,
+      },
+    }, 202);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
 export async function handlePauseMission(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
