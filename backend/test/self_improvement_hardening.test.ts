@@ -99,6 +99,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     workflowRunsForbidden?: boolean;
     checkRunsForbidden?: boolean;
     jobsForbidden?: boolean;
+    requiredChecksForbidden?: boolean;
     jobs?: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
     prState?: string;
     changedFiles?: string[];
@@ -186,6 +187,12 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       name: "check-run permission denial is diagnosed and never triggers code repair",
       checkRuns: [],
       checkRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "branch-protection permission denial identifies Checks: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      requiredChecksForbidden: true,
       expectedStatus: "indeterminate",
     },
     {
@@ -289,6 +296,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path.includes("/protection/required_status_checks")) {
+        if (s.requiredChecksForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         if (!s.requiredContexts) return new Response("Not Found", { status: 404 });
         return new Response(JSON.stringify({ contexts: s.requiredContexts }), { status: 200 });
       }
@@ -332,6 +340,10 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     }
     if (s.jobsForbidden) {
       assert.ok(result.failingStepSummary.includes("Actions: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.requiredChecksForbidden) {
+      assert.ok(result.failingStepSummary.includes("Checks: Read"));
       assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
   }
