@@ -551,11 +551,32 @@ export async function runScheduledTick(
     const active = await pickNextFairActiveMission(env.DB, ownerId);
     if (!active) {
       outcomes.mission = "idle";
+      await audit("scheduler_mission_step_report", "No active improvement mission was ready for execution.", "info", {
+        status: "idle",
+        reason: "no_due_active_mission",
+      });
       return { status: "idle", reason: "no_due_active_mission" };
     }
-    return runMissionSchedulerStep(env, ownerId, active.id, {
+    const result = await runMissionSchedulerStep(env, ownerId, active.id, {
       leaseOwner: "cloudflare-cron",
     });
+    const needsAttention = ["awaiting_approval", "failed_exhausted", "deferred_conflict"].includes(result.status);
+    if (result.status === "failed_exhausted") outcomes.mission = "failed";
+    await audit(
+      "scheduler_mission_step_report",
+      needsAttention
+        ? `Improvement mission step needs attention: ${result.status}.`
+        : `Improvement mission step result: ${result.status}.`,
+      result.status === "failed_exhausted" ? "error" : needsAttention ? "warning" : "info",
+      {
+        mission_id: active.id,
+        status: result.status,
+        task_id: result.taskId,
+        proposal_id: result.proposalId,
+        conflict_files: result.conflictFiles,
+      }
+    );
+    return result;
   });
 
   await runPhase("assessment", async () =>
