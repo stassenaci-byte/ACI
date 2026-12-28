@@ -97,6 +97,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     totalCountOverride?: number;
     workflowRunsError?: boolean;
     workflowRunsForbidden?: boolean;
+    workflowRunsRateLimited?: boolean;
     checkRunsForbidden?: boolean;
     jobsForbidden?: boolean;
     requiredChecksForbidden?: boolean;
@@ -187,6 +188,12 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       name: "check-run permission denial is diagnosed and never triggers code repair",
       checkRuns: [],
       checkRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "HTTP 429 rate limit is classified as a transient GitHub read failure",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      workflowRunsRateLimited: true,
       expectedStatus: "indeterminate",
     },
     {
@@ -302,6 +309,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       }
       if (path === "/actions/runs") {
         if (s.workflowRunsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
+        if (s.workflowRunsRateLimited) return new Response("API rate limit exceeded", { status: 429 });
         if (s.workflowRunsError) return new Response("Internal Server Error", { status: 500 });
         return new Response(
           JSON.stringify({
@@ -333,6 +341,10 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     assert.equal(result.overallStatus, s.expectedStatus, `Scenario "${s.name}" expected ${s.expectedStatus}, got ${result.overallStatus}`);
     if (s.workflowRunsForbidden) {
       assert.ok(result.failingStepSummary.includes("Actions: Read"));
+    }
+    if (s.workflowRunsRateLimited) {
+      assert.ok(result.failingStepSummary.includes("rate-limited"));
+      assert.ok(result.failingStepSummary.includes("retry after the rate-limit reset"));
     }
     if (s.checkRunsForbidden) {
       assert.ok(result.failingStepSummary.includes("Checks: Read"));
