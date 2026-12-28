@@ -343,7 +343,8 @@ function buildCrossLayerInventory(filePaths: string[]): Record<string, unknown> 
 
 export function runDeterministicDetectors(
   files: RepoManifestFile[],
-  env: Env
+  env: Env,
+  completeRepositoryPaths?: ReadonlySet<string>
 ): {
   findings: Array<{
     title: string;
@@ -383,6 +384,9 @@ export function runDeterministicDetectors(
   }> = [];
 
   const filePathSet = new Set(files.map((f) => f.path));
+  // A bounded inspection manifest is not proof that omitted files do not exist.
+  // Only a complete Git tree (or an explicitly supplied full manifest) may prove absence.
+  const knownRepositoryPaths = completeRepositoryPaths ?? filePathSet;
   let injectionWarnings = 0;
 
   for (const file of files) {
@@ -578,7 +582,7 @@ export function runDeterministicDetectors(
   }
 
   // Knowledge freshness module presence detector
-  if (files.length > 0 && !filePathSet.has("backend/src/ai/knowledge-freshness.ts")) {
+  if (files.length > 0 && !knownRepositoryPaths.has("backend/src/ai/knowledge-freshness.ts")) {
     findings.push({
       title: "Add dynamic clock and live knowledge retrieval module",
       category: "missing_capability",
@@ -630,6 +634,7 @@ export async function analyzeRepositoryAndDiscover(
   let deletedCachePaths: string[] = [];
   let skippedCount = 0;
   let treeTruncated = false;
+  let completeRepositoryPaths: Set<string> | undefined;
   let timedOut = false;
 
   if (!options.files?.length && ghConfig.configured) {
@@ -643,6 +648,9 @@ export async function analyzeRepositoryAndDiscover(
     repoName = ghConfig.repo ?? repoName;
     commitSha = inspection.commitSha;
     treeTruncated = inspection.treeTruncated;
+    if (!inspection.treeTruncated) {
+      completeRepositoryPaths = new Set(inspection.repositoryPaths);
+    }
     timedOut = inspection.timedOut;
     inspectedFiles = inspection.inspectedFiles.map((f) => f.path);
     cachedFiles = inspection.cachedPaths;
@@ -680,7 +688,11 @@ export async function analyzeRepositoryAndDiscover(
     uninspectedFiles = manifestFiles.filter((f) => typeof f.content !== "string").map((f) => f.path);
   }
 
-  const filePaths = Array.from(new Set([...manifestFiles.map((f) => f.path), ...cachedFiles]));
+  const filePaths = Array.from(new Set([
+    ...manifestFiles.map((f) => f.path),
+    ...cachedFiles,
+    ...(completeRepositoryPaths ?? []),
+  ]));
   const filePathSet = new Set(filePaths);
   let hasLiveVerification = false;
   try {
@@ -712,7 +724,7 @@ export async function analyzeRepositoryAndDiscover(
   });
 
   const inventory = buildCrossLayerInventory(filePaths);
-  const deterministic = runDeterministicDetectors(manifestFiles, env);
+  const deterministic = runDeterministicDetectors(manifestFiles, env, completeRepositoryPaths);
 
   // Part 4 bridge: inspect recent live retrieval health in D1 and propose repairs if retrieval is failing
   const retrievalStats = await getRecentRetrievalFailureStats(env.DB, ownerId);

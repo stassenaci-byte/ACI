@@ -17,6 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
+import { runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -548,4 +549,32 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
   const auditText = await auditRes.text();
   assert.ok(!auditText.includes("mock-gh-token-value-12345"));
   assert.ok(!auditText.includes("mock-gemini-key-value-12345"));
+});
+
+
+test("self-improvement does not report an existing but uninspected repository file as missing", () => {
+  const { env } = createTestEnv();
+  const inspectedFiles = [
+    {
+      path: "backend/src/routes/chat.ts",
+      sizeBytes: 120,
+      content: "export const chat = true;",
+    },
+  ];
+  const completeTreePaths = new Set([
+    "backend/src/routes/chat.ts",
+    "backend/src/ai/knowledge-freshness.ts",
+  ]);
+
+  const findings = runDeterministicDetectors(inspectedFiles, env, completeTreePaths).findings;
+  assert.ok(
+    !findings.some((finding) => finding.title === "Add dynamic clock and live knowledge retrieval module"),
+    "A file present in the complete Git tree must not be reported missing merely because it was not inspected."
+  );
+
+  const incompleteEvidenceFindings = runDeterministicDetectors(inspectedFiles, env).findings;
+  assert.ok(
+    incompleteEvidenceFindings.some((finding) => finding.title === "Add dynamic clock and live knowledge retrieval module"),
+    "A complete supplied manifest that truly omits the module should still trigger the detector."
+  );
 });
