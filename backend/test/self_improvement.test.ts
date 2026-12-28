@@ -17,7 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { buildCapabilityInventoryFromPaths, classifyRepositoryTargets, validateRepositoryChanges } from "../src/ai/improvement-engine.js";
+import { assertInspectedBranchUnchanged, buildCapabilityInventoryFromPaths, classifyRepositoryTargets, validateRepositoryChanges } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -637,6 +637,46 @@ test("all patches must match inspected repository state, approved targets, and c
   assert.throws(
     () => validateRepositoryChanges([{ path: "backend/src/ai/existing.ts", action: "update" }], targets, existing, new Set()),
     /SOURCE_INSPECTION_INCOMPLETE/
+  );
+});
+
+test("final PR submission rejects isolated branch races after source inspection", () => {
+  assert.doesNotThrow(() => assertInspectedBranchUnchanged({
+    branchName: "aci-improve/example-123",
+    existedAtInspection: true,
+    expectedHeadSha: "branch-sha-001",
+    currentHeadSha: "branch-sha-001",
+  }));
+  assert.doesNotThrow(() => assertInspectedBranchUnchanged({
+    branchName: "aci-improve/example-123",
+    existedAtInspection: false,
+    currentHeadSha: null,
+  }));
+  assert.throws(
+    () => assertInspectedBranchUnchanged({
+      branchName: "aci-improve/example-123",
+      existedAtInspection: false,
+      currentHeadSha: "unexpected-sha",
+    }),
+    /appeared after source inspection/
+  );
+  assert.throws(
+    () => assertInspectedBranchUnchanged({
+      branchName: "aci-improve/example-123",
+      existedAtInspection: true,
+      expectedHeadSha: "branch-sha-001",
+      currentHeadSha: null,
+    }),
+    /disappeared before commit/
+  );
+  assert.throws(
+    () => assertInspectedBranchUnchanged({
+      branchName: "aci-improve/example-123",
+      existedAtInspection: true,
+      expectedHeadSha: "branch-sha-001",
+      currentHeadSha: "branch-sha-002",
+    }),
+    /moved from/
   );
 });
 
