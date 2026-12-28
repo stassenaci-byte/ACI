@@ -17,7 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { classifyRepositoryTargets } from "../src/ai/improvement-engine.js";
+import { buildCapabilityInventoryFromPaths, classifyRepositoryTargets } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -585,4 +585,27 @@ test("self-improvement classifies create/update targets only from a complete ins
     ),
     /SOURCE_INSPECTION_INCOMPLETE/
   );
+});
+
+test("repository inventory requires explicit live runtime evidence before marking capabilities operational", () => {
+  const paths = new Set([
+    "backend/src/ai/chat-tool-router.ts",
+    "backend/src/ai/capability-registry.ts",
+    "backend/test/capability_and_routing.test.ts",
+  ]);
+  const withoutProbe = buildCapabilityInventoryFromPaths(paths, {
+    githubConfigured: true,
+    geminiConfigured: true,
+    hasLiveRuntimeProbe: false,
+  });
+  const chatRouter = withoutProbe.find((item) => item.key === "chat_tool_router");
+  assert.equal(chatRouter?.status, "tested");
+  assert.match(chatRouter?.notes ?? "", /does not prove the deployed runtime is operational/i);
+
+  const withProbe = buildCapabilityInventoryFromPaths(paths, {
+    githubConfigured: true,
+    geminiConfigured: true,
+    hasLiveRuntimeProbe: true,
+  });
+  assert.equal(withProbe.find((item) => item.key === "chat_tool_router")?.status, "verified_operational");
 });
