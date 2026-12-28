@@ -181,6 +181,24 @@ async function releaseTaskLease(
     .run();
 }
 
+async function ownsLiveTaskLease(
+  db: D1Database,
+  ownerId: string,
+  taskId: string,
+  leaseOwner: string,
+  now: number
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS owned FROM aci_task_leases
+       WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?
+       LIMIT 1`
+    )
+    .bind(taskId, ownerId, leaseOwner, now)
+    .first<{ owned: number }>();
+  return Boolean(row?.owned);
+}
+
 export async function executeTaskById(
   env: Env,
   ownerId: string,
