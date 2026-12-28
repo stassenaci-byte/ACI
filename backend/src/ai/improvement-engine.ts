@@ -15,6 +15,7 @@ import {
   computeAndPersistMetrics,
   decrementMissionActiveCount,
   enqueueImprovementTask,
+  enqueueImprovementTaskIfLeaseOwned,
   getMissionById,
   getProposalById,
   insertLearningRecord,
@@ -1659,15 +1660,16 @@ export async function runMissionSchedulerStep(
   };
 
   const enqueueNext = async (nextType: "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn", targetFiles: string[]) => {
-    if (!(await ownsLease())) return;
     try {
-      await enqueueImprovementTask(env.DB, {
+      await enqueueImprovementTaskIfLeaseOwned(env.DB, {
         ownerId,
         missionId,
         proposalId: task.proposal_id,
         taskType: nextType,
         priority: task.priority,
         targetFiles,
+        parentTaskId: task.id,
+        leaseOwner,
         maxAttempts: Math.max(1, (mission?.max_retries ?? 2) + 1),
       });
     } catch {
