@@ -110,6 +110,8 @@ Record source data and rights, representation size, reconstruction fidelity, tem
 
 ## 11. Delivery roadmap and acceptance gates
 
+The initial source-level baseline is recorded in [ACI Phase A Capability Evidence Audit](ACI_PHASE_A_CAPABILITY_EVIDENCE_AUDIT.md). It is explicitly not a live production/device audit; update it only with traceable source, test, workflow, runtime and device evidence.
+
 ### Phase A — Trustworthy inventory
 Normalize capability IDs across six pillars and all engines. Map each to source, tests, Android route, dependencies, live probes and benchmark evidence. Separate missing, implemented, tested, operational, blocked and experimental.
 **Acceptance:** no capability marked operational solely from source/UI/provider configuration or historical tests.
