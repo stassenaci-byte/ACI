@@ -59,7 +59,7 @@ export interface CognitiveStepEvidence {
   stepId: string;
   engineId: string;
   engineVersion: string;
-  status: "running" | "completed" | "failed" | "blocked" | "cancelled";
+  status: "completed" | "failed" | "blocked" | "cancelled";
   startedAt: string;
   completedAt: string;
   output?: unknown;
@@ -68,7 +68,7 @@ export interface CognitiveStepEvidence {
 
 export interface CognitiveExecutionReport {
   goalId: string;
-  status: "completed" | "failed" | "blocked" | "cancelled";
+  status: "running" | "completed" | "failed" | "blocked" | "cancelled";
   completedStepIds: string[];
   evidence: CognitiveStepEvidence[];
   outputs: Record<string, unknown>;
