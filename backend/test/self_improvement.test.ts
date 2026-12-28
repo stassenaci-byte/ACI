@@ -165,6 +165,46 @@ test("safety policy blocks protected branches, prod configs, secrets, auth remov
   assert.ok(redacted.includes("[REDACTED]"));
 });
 
+test("GitHubClient recovers an existing exact-branch draft PR instead of creating a duplicate", async () => {
+  const { env } = createTestEnv({
+    GITHUB_TOKEN: "test-gh-token-placeholder",
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    GITHUB_BASE_BRANCH: "main",
+  });
+  const calls: string[] = [];
+  const client = new GitHubClient(env, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+    assert.equal(init?.method ?? "GET", "GET");
+    assert.match(url.searchParams.get("head") ?? "", /^stassenaci-byte:aci-improve\\//);
+    assert.equal(url.searchParams.get("base"), "main");
+    return new Response(JSON.stringify([{
+      number: 731,
+      html_url: "https://github.com/stassenaci-byte/ACI/pull/731",
+      state: "open",
+      title: "[ACI] Recovered improvement",
+      draft: true,
+      head: {
+        ref: "aci-improve/recovery-test",
+        repo: { full_name: "stassenaci-byte/ACI" },
+      },
+      base: { ref: "main" },
+    }]), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  const pr = await client.openPullRequest({
+    headBranch: "aci-improve/recovery-test",
+    title: "[ACI] Recovered improvement",
+    body: "Recovery test",
+    draft: true,
+  });
+  assert.equal(pr.number, 731);
+  assert.equal(pr.headBranch, "aci-improve/recovery-test");
+  assert.equal(pr.baseBranch, "main");
+  assert.equal(pr.draft, true);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]!.startsWith("GET "));
+});
+
 test("GitHubClient refuses automated merges into protected branches", async () => {
   const { env } = createTestEnv({
     GITHUB_TOKEN: "test-gh-token-placeholder",
