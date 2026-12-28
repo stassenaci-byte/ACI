@@ -507,7 +507,7 @@ export async function retrieveLiveKnowledge(
             latencyMs: Date.now() - start,
             retrievedAt: clock.epochMs,
           });
-          continue;
+          return;
         }
         url = `https://api.frankfurter.app/latest?from=${encodeURIComponent(apiFrom)}&to=${encodeURIComponent(apiTo)}`;
         const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
