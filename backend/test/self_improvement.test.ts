@@ -9,6 +9,7 @@ import {
 } from "../src/ai/improvement-safety.js";
 import {
   appendAuditEvent,
+  cancelMission,
   claimNextRunnableTask,
   createMission,
   enqueueImprovementTask,
@@ -630,6 +631,68 @@ test("concurrent recovery workers cannot recover or count the same expired legac
   assert.equal(unaffectedState?.status, "running");
   assert.equal(unaffectedState?.lease_owner, "healthy-worker");
   assert.equal(unaffectedState?.locked_until, 1000);
+});
+
+test("mission cancellation clears active leases and exposes a cancelled terminal state", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Mission cancellation fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Owner cancellation must stop active and queued mission work.",
+    proposedSolution: "Cancel all runnable tasks and release their leases.",
+    expectedBenefits: "Prevent cancelled work from being reclaimed by the scheduler.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Mission and tasks become cancelled with no active leases.",
+    verificationMethod: "Mission cancellation regression test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Cancellation lifecycle",
+    objective: "Verify owner cancellation is terminal.",
+  });
+  const running = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "plan", priority: 60, targetFiles: ["backend/src/index.ts"],
+  });
+  const queued = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "verify", priority: 50, targetFiles: ["backend/test/self_improvement.test.ts"],
+  });
+  await env.DB.prepare(
+    "UPDATE improvement_tasks SET status = 'running', lease_owner = 'cancel-worker', locked_until = 900000 WHERE id = ? AND owner_id = ?"
+  ).bind(running.id, ownerId).run();
+  await env.DB.prepare(
+    "UPDATE improvement_missions SET active_task_count = 1 WHERE id = ? AND owner_id = ?"
+  ).bind(mission.id, ownerId).run();
+
+  const result = await cancelMission(env.DB, ownerId, mission.id, "Owner requested stop.", 100000);
+  assert.equal(result.mission?.status, "cancelled");
+  assert.equal(result.cancelledTasks, 2);
+  assert.equal(result.mission?.active_task_count, 0);
+
+  const rows = await env.DB.prepare(
+    "SELECT id, status, lease_owner, locked_until, next_retry_at FROM improvement_tasks WHERE owner_id = ? AND mission_id = ?"
+  ).bind(ownerId, mission.id).all<{
+    id: string; status: string; lease_owner: string | null;
+    locked_until: number | null; next_retry_at: number | null;
+  }>();
+  assert.equal(rows.results.length, 2);
+  for (const row of rows.results) {
+    assert.equal(row.status, "cancelled");
+    assert.equal(row.lease_owner, null);
+    assert.equal(row.locked_until, null);
+    assert.equal(row.next_retry_at, null);
+  }
+  assert.ok(rows.results.some((row) => row.id === running.id));
+  assert.ok(rows.results.some((row) => row.id === queued.id));
 });
 
 test("mission lifecycle reconciles completed, exhausted, approval, and retry states", async () => {
