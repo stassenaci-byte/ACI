@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { handleWorkerRequest } from "../src/index.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
+import { isExplicitAutonomousMissionRequest } from "../src/routes/chat.js";
 
 test("autonomous mission bootstrap route requires an owner session", async () => {
   const { env } = createTestEnv();
@@ -33,4 +34,12 @@ test("autonomous mission bootstrap route is registered", async () => {
 
   assert.notEqual(response.status, 404);
   assert.equal(response.status, 405);
+});
+
+test("chat mission intent requires an explicit execution command", () => {
+  assert.equal(isExplicitAutonomousMissionRequest("Start autonomous execution for ACI now."), true);
+  assert.equal(isExplicitAutonomousMissionRequest("Please launch a self-improvement mission."), true);
+  assert.equal(isExplicitAutonomousMissionRequest("How does autonomous execution work?"), false);
+  assert.equal(isExplicitAutonomousMissionRequest("Start a timer for five minutes."), false);
+  assert.equal(isExplicitAutonomousMissionRequest("Please improve the repository."), false);
 });
