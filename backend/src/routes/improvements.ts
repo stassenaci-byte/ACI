@@ -691,7 +691,9 @@ export async function handleStartAutonomousMission(ctx: RouteContext): Promise<R
         queued_stage: "plan",
         first_step: firstStep,
         first_step_warning: firstStepWarning,
-        background_execution: true,
+        background_execution_queued: true,
+        scheduler_note:
+          "Subsequent steps require an enabled Worker cron. The test config has a 30-minute cron; the production config currently has no cron.",
         code_generation_requires_owner_approval: proposal.requires_owner_approval,
       },
     }, 202);
