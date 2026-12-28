@@ -483,6 +483,58 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   }
 });
 
+test("expired legacy tasks with null lease owners are safely recovered", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Legacy null lease owner recovery",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "A legacy running task may have no lease owner.",
+    proposedSolution: "Recover it without leaving the mission stuck.",
+    expectedBenefits: "Restore retryability for old task rows.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Expired task is moved to retry_scheduled.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Legacy lease recovery",
+    objective: "Recover an expired task with a null lease owner.",
+  });
+  const task = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  await env.DB
+    .prepare(
+      `UPDATE improvement_tasks
+       SET status = 'running', lease_owner = NULL, locked_until = 100
+       WHERE id = ? AND owner_id = ?`
+    )
+    .bind(task.id, ownerId)
+    .run();
+
+  assert.equal(await recoverExpiredTaskLeases(env.DB, ownerId, 200), 1);
+  const recovered = await env.DB
+    .prepare("SELECT status, lease_owner, locked_until FROM improvement_tasks WHERE id = ? AND owner_id = ?")
+    .bind(task.id, ownerId)
+    .first<{ status: string; lease_owner: string | null; locked_until: number | null }>();
+  assert.equal(recovered?.status, "retry_scheduled");
+  assert.equal(recovered?.lease_owner, null);
+  assert.equal(recovered?.locked_until, null);
+});
+
 test("mission lifecycle reconciles completed, exhausted, approval, and retry states", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
