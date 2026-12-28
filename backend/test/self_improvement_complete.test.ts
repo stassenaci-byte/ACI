@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleWorkerRequest } from "../src/index.js";
+import { handleWorkerRequest, runScheduledTick } from "../src/index.js";
 import {
   completeMissionIfDone,
   createMission,
@@ -49,6 +49,53 @@ async function bootstrapOwner(env: ReturnType<typeof createTestEnv>["env"]): Pro
   const body = (await res.json()) as { session_token: string; owner: { id: string } };
   return { token: body.session_token, ownerId: body.owner.id };
 }
+
+
+test("scheduled tick records a durable heartbeat and isolates subsystem failures", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+
+  await runScheduledTick(env, {
+    scheduledTime: 1_798_467_600_000,
+    cron: "*/30 * * * *",
+  });
+
+  const audit = await env.DB
+    .prepare(
+      `SELECT event_type, entity_id, metadata_json
+       FROM improvement_audit_events
+       WHERE owner_id = ?
+       ORDER BY created_at ASC, rowid ASC`
+    )
+    .bind(ownerId)
+    .all<{ event_type: string; entity_id: string | null; metadata_json: string }>();
+
+  const events = audit.results;
+  assert.ok(events.some((event) => event.event_type === "scheduler_tick_started"));
+  assert.ok(
+    events.some((event) =>
+      event.event_type === "scheduler_tick_completed" ||
+      event.event_type === "scheduler_tick_completed_with_errors"
+    ),
+    "A terminal heartbeat must be recorded even when an individual subsystem fails"
+  );
+
+  const phases = events
+    .filter((event) =>
+      event.event_type === "scheduler_phase_completed" ||
+      event.event_type === "scheduler_phase_failed"
+    )
+    .map((event) => JSON.parse(event.metadata_json) as { phase: string });
+  assert.deepEqual(
+    phases.map((phase) => phase.phase).sort(),
+    ["assessment", "mission", "opportunities", "tasks"]
+  );
+
+  const tickIds = new Set(events
+    .filter((event) => event.event_type.startsWith("scheduler_tick_"))
+    .map((event) => event.entity_id));
+  assert.equal(tickIds.size, 1, "All heartbeat events for one invocation share a tick ID");
+});
 
 test("selectVerificationPlan maps affected files to targeted backend/android/migration/security checks", () => {
   const backendPlan = selectVerificationPlan(["backend/src/ai/improvement-repair.ts"]);
