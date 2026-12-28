@@ -940,7 +940,8 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   assert.ok(cacheCols.some((c) => c.name === "content_sha256"));
   assert.ok(cacheCols.some((c) => c.name === "is_truncated"));
 
-  // Check generateAndValidateCodeChange works end-to-end with offline base/branch SHAs null
+  // Check generation persists a new file only after a complete, inspected repository tree.
+  // The target is absent from the complete tree, so creation is valid; GitHub itself is mocked.
   const { ownerId } = await bootstrapOwner(env);
   const { proposal } = await upsertProposalDeduplicated(env.DB, {
     ownerId,
@@ -961,7 +962,19 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   });
   const gen = await generateAndValidateCodeChange(env, ownerId, proposal.id, {
     changes: [{ path: "backend/src/safe.ts", action: "create", content: "export const ok = 1;\n" }],
-    fetchImpl: async () => new Response("Offline", { status: 503 }),
+    fetchImpl: async (input) => {
+      const path = new URL(String(input)).pathname.replace(/^\\/repos\\/[^/]+\\/[^/]+/, "");
+      if (path === "/git/ref/heads/main") {
+        return new Response(JSON.stringify({ object: { sha: "base-commit-safe-test" } }), { status: 200 });
+      }
+      if (path.startsWith("/git/ref/heads/")) {
+        return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      }
+      if (path.startsWith("/git/trees/")) {
+        return new Response(JSON.stringify({ tree: [], truncated: false }), { status: 200 });
+      }
+      return new Response("Unexpected GitHub request", { status: 500 });
+    },
   });
   assert.equal(gen.safetyStatus, "passed");
 });
