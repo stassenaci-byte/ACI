@@ -1908,7 +1908,7 @@ export async function releaseApprovedProposalTasks(
       .bind(ownerId, String(m.id), proposalId)
       .first<{ cnt: number }>();
 
-    if (Number(existingNext?.cnt ?? 0) === 0 && reQueuedTasks === 0) {
+    if (Number(existingNext?.cnt ?? 0) === 0) {
       const targetFiles = safeParseJson<string[]>(m.target_files_json, []);
       await enqueueImprovementTask(db, {
         ownerId,
