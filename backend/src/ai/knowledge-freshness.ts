@@ -369,7 +369,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const validIds = new Set(FREE_LIVE_SOURCES.map((s) => s.id));
   if (requestedSources && requestedSources.length > 0) {
     const filtered = requestedSources.filter((id) => validIds.has(id));
-    if (filtered.length > 0) return filtered.slice(0, 4);
+    if (filtered.length > 0) return filtered.slice(0, 6);
   }
 
   const chosen: string[] = [];
@@ -477,7 +477,7 @@ export async function retrieveLiveKnowledge(
   const clock = getTrustedSystemTime(options.nowMs);
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxItems = Math.min(10, Math.max(1, options.maxItems ?? 5));
+  const maxItems = Math.min(10, Math.max(1, options.maxItems ?? 10));
   const extraSecrets = options.extraSecrets ?? [];
   const trimmedQuery = query.trim();
   const isTimeSensitive = detectTimeSensitiveQuery(trimmedQuery);
