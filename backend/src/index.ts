@@ -493,11 +493,11 @@ export async function runScheduledTick(
     action: () => Promise<unknown>
   ): Promise<void> => {
     try {
-      const result = await action();
-      outcomes[name] = "completed";
+      await action();
+      if (outcomes[name] !== "idle") outcomes[name] = "completed";
       await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
         phase: name,
-        result: result && typeof result === "object" ? result : null,
+        outcome: outcomes[name],
       });
     } catch (err) {
       outcomes[name] = "failed";
