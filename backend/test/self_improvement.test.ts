@@ -173,7 +173,7 @@ test("GitHubClient refuses automated merges into protected branches", async () =
 });
 
 test("proposal deduplication, concurrent file-conflict locking, and expired lease recovery", async () => {
-  const { env } = createTestEnv();
+  const { env, db } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
 
   const first = await upsertProposalDeduplicated(env.DB, {
