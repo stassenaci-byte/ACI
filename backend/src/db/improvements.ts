@@ -1213,10 +1213,14 @@ export async function claimNextRunnableTask(
       await db
         .prepare(
           `UPDATE improvement_missions
-           SET active_task_count = ?, last_run_at = ?, updated_at = ?
+           SET active_task_count = (
+                 SELECT COUNT(*) FROM improvement_tasks
+                 WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+               ),
+               last_run_at = ?, updated_at = ?
            WHERE id = ? AND owner_id = ?`
         )
-        .bind(runningTasks.length + 1, now, now, params.missionId, params.ownerId)
+        .bind(params.ownerId, params.missionId, now, now, params.missionId, params.ownerId)
         .run();
       return { task: updated ? mapTask(updated) : null, conflictFiles: [] };
     }
