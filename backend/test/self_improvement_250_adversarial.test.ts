@@ -812,4 +812,56 @@ test("10. expired task leases recover safely without duplicating or losing work"
   assert.equal(row?.locked_until, null);
   assert.equal(row?.next_retry_at, recoveryTime + 5000);
   assert.equal(row?.checkpoint_json, checkpoint);
+
+  // Exercise every backoff tier and the terminal-attempt path, not only attempt 1.
+  const cases = [
+    { attempt: 2, maxAttempts: 10, delay: 10_000 },
+    { attempt: 3, maxAttempts: 10, delay: 20_000 },
+    { attempt: 4, maxAttempts: 10, delay: 40_000 },
+    { attempt: 5, maxAttempts: 10, delay: 80_000 },
+    { attempt: 6, maxAttempts: 10, delay: 160_000 },
+    { attempt: 7, maxAttempts: 10, delay: 300_000 },
+    { attempt: 3, maxAttempts: 3, delay: null },
+  ];
+  const matrix: Array<{ id: string; attempt: number; delay: number | null }> = [];
+  for (const c of cases) {
+    const queued = await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: prop.proposal.id,
+      taskType: "analyze",
+      priority: 70,
+      targetFiles: ["backend/src/ai/example.ts"],
+      maxAttempts: c.maxAttempts,
+    });
+    await env.DB
+      .prepare(`UPDATE improvement_tasks
+        SET status = 'running', attempt_count = ?, lease_owner = 'crashed-worker',
+            locked_until = ?, checkpoint_json = ?
+        WHERE id = ? AND owner_id = ?`)
+      .bind(c.attempt, past, checkpoint, queued.id, ownerId)
+      .run();
+    matrix.push({ id: queued.id, attempt: c.attempt, delay: c.delay });
+  }
+
+  const matrixRecoveryTime = Date.now();
+  const matrixRecovered = await recoverExpiredTaskLeases(env.DB, ownerId, matrixRecoveryTime);
+  assert.equal(matrixRecovered, cases.length);
+  for (const c of matrix) {
+    const recoveredRow = await env.DB
+      .prepare(`SELECT status, next_retry_at, lease_owner, locked_until, checkpoint_json
+        FROM improvement_tasks WHERE id = ? AND owner_id = ?`)
+      .bind(c.id, ownerId)
+      .first<{ status: string; next_retry_at: number | null; lease_owner: string | null; locked_until: number | null; checkpoint_json: string | null }>();
+    if (c.delay === null) {
+      assert.equal(recoveredRow?.status, "failed_exhausted", `attempt ${c.attempt} should exhaust`);
+      assert.equal(recoveredRow?.next_retry_at, null);
+    } else {
+      assert.equal(recoveredRow?.status, "retry_scheduled", `attempt ${c.attempt} should be retryable`);
+      assert.equal(recoveredRow?.next_retry_at, matrixRecoveryTime + c.delay);
+    }
+    assert.equal(recoveredRow?.lease_owner, null);
+    assert.equal(recoveredRow?.locked_until, null);
+    assert.equal(recoveredRow?.checkpoint_json, checkpoint, "recovery must preserve checkpoint data");
+  }
 });
