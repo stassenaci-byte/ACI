@@ -1620,7 +1620,7 @@ export async function runMissionSchedulerStep(
   conflictFiles: string[];
   message: string;
 }> {
-  const leaseOwner = options?.leaseOwner ?? `worker-${crypto.randomUUID().slice(0, 8)}`;
+  const leaseOwner = `${options?.leaseOwner ?? "worker"}:${crypto.randomUUID()}`;
   const claimed = await claimNextRunnableTask(env.DB, {
     ownerId,
     missionId,
@@ -1716,7 +1716,7 @@ export async function runMissionSchedulerStep(
           .prepare(
             `UPDATE improvement_missions
              SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
+             WHERE id = ? AND owner_id = ?`
           )
           .bind(now, missionId, ownerId)
           .run();
@@ -1881,7 +1881,8 @@ export async function runMissionSchedulerStep(
             JSON.stringify({ stage: "repair", outcome: repair.outcome, diagnosis: repair.diagnosis }),
             now,
             task.id,
-            ownerId
+            ownerId,
+            leaseOwner
           )
           .run();
         await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
@@ -1918,7 +1919,7 @@ export async function runMissionSchedulerStep(
       .prepare(
         `UPDATE improvement_missions
          SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
+         WHERE id = ? AND owner_id = ?`
       )
       .bind(now, missionId, ownerId)
       .run();
