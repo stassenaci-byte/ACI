@@ -2106,23 +2106,74 @@ export async function runMissionSchedulerStep(
       extraSecretsFromEnv(env)
     );
     const exhausted = task.attempt_count >= task.max_attempts;
+    const checkpoint = {
+      stage: task.task_type,
+      attempt_count: task.attempt_count,
+      max_attempts: task.max_attempts,
+      exhausted,
+      failure_recorded_at: now,
+      error: safeError,
+    };
     await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = ?, lease_owner = NULL, locked_until = NULL,
-             last_error = ?, next_retry_at = ?, updated_at = ?
+             last_error = ?, next_retry_at = ?, checkpoint_json = ?, updated_at = ?
          WHERE id = ? AND owner_id = ?`
       )
       .bind(
         exhausted ? "failed_exhausted" : "retry_scheduled",
         safeError,
         exhausted ? null : now + 30_000,
+        JSON.stringify(checkpoint),
         now,
         task.id,
         ownerId
       )
       .run();
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+
+    if (exhausted) {
+      // Exhausted tasks must leave durable evidence and a visible owner-review state.
+      // Keep these writes independent so one secondary failure does not hide the others.
+      await Promise.allSettled([
+        insertLearningRecord(env.DB, {
+          ownerId,
+          proposalId: task.proposal_id,
+          recordType: "failure",
+          title: `Task exhausted: ${task.task_type}`,
+          summary: safeError,
+          tags: ["self_improvement", task.task_type, "retry_exhausted", "failure"],
+          evidence: {
+            mission_id: missionId,
+            task_id: task.id,
+            attempt_count: task.attempt_count,
+            max_attempts: task.max_attempts,
+            checkpoint,
+          },
+          confidence: 0.9,
+        }),
+        appendAuditEvent(env.DB, {
+          ownerId,
+          eventType: "improvement_task_exhausted",
+          actor: "scheduler",
+          entityType: "improvement_task",
+          entityId: task.id,
+          severity: "error",
+          summary: `Task "${task.task_type}" exhausted ${task.attempt_count}/${task.max_attempts} attempts: ${safeError}`,
+          metadata: { mission_id: missionId, proposal_id: task.proposal_id },
+        }),
+        setMissionStatus(
+          env.DB,
+          ownerId,
+          missionId,
+          "awaiting_approval",
+          `Task "${task.task_type}" exhausted its retry limit; owner review required: ${safeError}`,
+          now
+        ),
+      ]);
+    }
+
     return {
       status: exhausted ? "failed_exhausted" : "retry_scheduled",
       taskId: task.id,
