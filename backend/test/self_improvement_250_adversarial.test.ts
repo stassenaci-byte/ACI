@@ -847,10 +847,10 @@ test("10. expired task leases recover safely without duplicating or losing work"
     });
     await env.DB
       .prepare(`UPDATE improvement_tasks
-        SET status = 'running', attempt_count = ?, lease_owner = 'crashed-worker',
-            locked_until = ?, checkpoint_json = ?
+        SET status = 'running', attempt_count = ?, max_attempts = ?,
+            lease_owner = 'crashed-worker', locked_until = ?, checkpoint_json = ?
         WHERE id = ? AND owner_id = ?`)
-      .bind(c.attempt, past, checkpoint, queued.id, ownerId)
+      .bind(c.attempt, c.maxAttempts, past, checkpoint, queued.id, ownerId)
       .run();
     matrix.push({ id: queued.id, attempt: c.attempt, delay: c.delay });
   }
