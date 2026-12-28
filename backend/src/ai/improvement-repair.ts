@@ -531,8 +531,9 @@ export async function fetchCiFailureDiagnostics(
   // ONLY explicit all-success + zero missing required checks + complete pagination + zero API errors => "passed".
   let overallStatus: CiOverallStatus;
   const failedJobLogsUnavailable = failedJobs.some((job) => job.logExcerpt.startsWith("Unable to fetch job logs:"));
-  if (failedJobLogsUnavailable) {
-    // A failed check without readable diagnostics is not safe input for an automatic code patch.
+  const diagnosticsIncomplete = failedJobLogsUnavailable || incomplete || apiErrors.length > 0;
+  if (diagnosticsIncomplete) {
+    // Partial CI evidence is never safe input for an automatic source-code repair.
     overallStatus = "indeterminate";
   } else if (allClasses.includes("failed") || failedJobs.some((j) => classifyCheckConclusion("completed", j.conclusion) === "failed")) {
     overallStatus = "failed";
