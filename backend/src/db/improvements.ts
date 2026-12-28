@@ -1066,13 +1066,22 @@ export async function enqueueImprovementTask(
   const now = params.now ?? Date.now();
   const id = crypto.randomUUID();
   const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
+
+  // Idempotent stage enqueue: a retried worker must not create duplicate active stages.
+  // INSERT..SELECT..WHERE NOT EXISTS is a single atomic D1 statement.
   await db
     .prepare(
       `INSERT INTO improvement_tasks (
          id, owner_id, mission_id, proposal_id, task_type, status, priority,
          depends_on_json, target_files_json, attempt_count, max_attempts,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?)`
+       )
+       SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
+       WHERE NOT EXISTS (
+         SELECT 1 FROM improvement_tasks
+         WHERE owner_id = ? AND mission_id = ? AND proposal_id = ? AND task_type = ?
+           AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')
+       )`
     )
     .bind(
       id,
@@ -1085,15 +1094,27 @@ export async function enqueueImprovementTask(
       JSON.stringify(params.targetFiles),
       maxAttempts,
       now,
-      now
+      now,
+      params.ownerId,
+      params.missionId,
+      params.proposalId,
+      params.taskType
     )
     .run();
 
   const created = await db
-    .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
-    .bind(id, params.ownerId)
+    .prepare(
+      `SELECT * FROM improvement_tasks
+       WHERE owner_id = ? AND mission_id = ? AND proposal_id = ? AND task_type = ?
+         AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')
+       ORDER BY created_at ASC, rowid ASC LIMIT 1`
+    )
+    .bind(params.ownerId, params.missionId, params.proposalId, params.taskType)
     .first<Record<string, unknown>>();
-  return mapTask(created!);
+  if (!created) {
+    throw new Error("Improvement task enqueue did not create or find an active stage.");
+  }
+  return mapTask(created);
 }
 
 export async function listTasksForMission(
