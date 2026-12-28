@@ -40,7 +40,9 @@ export function compactMemoryEvidence(
     if (seen.has(normalized)) { duplicateCount++; continue; }
     seen.add(normalized);
     const safeSourceRef = sanitizeSecretText(item.source_ref ?? "owner-memory", options.extraSecrets).replace(/[\r\n]/g, " ").slice(0, 160);
-    const line = "- [source_id=" + item.id + "; source_type=" + item.source_type + "; verification=" + item.verification_status + "; confidence=" + item.confidence + "; source_ref=" + safeSourceRef + "] " + title + ": " + content;
+    const safeSourceUrl = sanitizeSecretText(item.source_url ?? "not-provided", options.extraSecrets).replace(/[\r\n]/g, " ").slice(0, 240);
+    const freshness = item.freshness_status ?? "unverified";
+    const line = "- [source_id=" + item.id + "; source_type=" + item.source_type + "; verification=" + item.verification_status + "; freshness=" + freshness + "; confidence=" + item.confidence + "; published_at=" + (item.published_at ?? "unknown") + "; retrieved_at=" + (item.retrieved_at ?? "unknown") + "; source_ref=" + safeSourceRef + "; source_url=" + safeSourceUrl + "] " + title + ": " + content;
     if (used + line.length + 1 > maxChars) break;
     lines.push(line); sourceIds.push(item.id); used += line.length + 1;
     if (sourceIds.length >= maxSources) break;
