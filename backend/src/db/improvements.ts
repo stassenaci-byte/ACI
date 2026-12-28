@@ -1897,8 +1897,11 @@ export async function releaseApprovedProposalTasks(
   // Re-queue any tasks explicitly paused awaiting owner approval
   const pausedRes = await db
     .prepare(
-      `SELECT id, mission_id FROM improvement_tasks
-       WHERE owner_id = ? AND proposal_id = ? AND status = 'awaiting_approval'`
+      `SELECT t.id, t.mission_id FROM improvement_tasks t
+       JOIN improvement_missions m
+         ON m.id = t.mission_id AND m.owner_id = t.owner_id
+       WHERE t.owner_id = ? AND t.proposal_id = ?
+         AND t.status = 'awaiting_approval' AND m.status = 'awaiting_approval'`
     )
     .bind(ownerId, proposalId)
     .all<{ id: string; mission_id: string }>();
