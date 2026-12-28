@@ -214,6 +214,20 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         );
       }
 
+      // PR list/recovery lookup
+      if (path === "/pulls" && method === "GET") {
+        const open = [...state.pullRequests.values()].filter((pr) => pr.state === "open");
+        return new Response(JSON.stringify(open.map((pr) => ({
+          number: pr.number,
+          html_url: pr.html_url,
+          state: pr.state,
+          title: pr.title,
+          draft: pr.draft,
+          head: { ref: pr.head, repo: { full_name: "stassenaci-byte/ACI-fixture" } },
+          base: { ref: pr.base },
+        }))), { status: 200 });
+      }
+
       // PR create
       if (path === "/pulls" && method === "POST") {
         const body = JSON.parse(rawBody ?? "{}") as { title: string; body: string; head: string; base: string; draft?: boolean };
