@@ -1204,8 +1204,8 @@ export async function claimNextRunnableTask(
              WHERE running.owner_id = improvement_tasks.owner_id
                AND running.mission_id = improvement_tasks.mission_id
                AND running.status = 'running'
-               AND lower(replace(trim(CAST(active_file.value AS TEXT)), char(92), '/')) =
-                   lower(replace(trim(CAST(candidate_file.value AS TEXT)), char(92), '/'))
+               AND lower(replace(replace(replace(replace(replace(replace(trim(CAST(active_file.value AS TEXT)), char(92), '/'), '/./', '/'), './', ''), '//', '/'), '//', '/'), '//', '/')) =
+                   lower(replace(replace(replace(replace(replace(replace(trim(CAST(candidate_file.value AS TEXT)), char(92), '/'), '/./', '/'), './', ''), '//', '/'), '//', '/'), '//', '/'))
            )
            AND EXISTS (
              SELECT 1 FROM improvement_missions m
