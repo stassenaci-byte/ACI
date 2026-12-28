@@ -1479,15 +1479,24 @@ export async function submitProposalPullRequest(
   // direct-submit path so caller-supplied and previously stored patches receive
   // the same source-integrity checks as freshly generated patches.
   const sourceClient = new GitHubClient(env, params.fetchImpl ?? fetch);
-  const submitTree = await sourceClient.getRepoTree(sourceClient.baseBranch);
-  if (expectedBaseSha && submitTree.commitSha !== expectedBaseSha) {
+  const liveBaseShaForValidation = await sourceClient.getBranchHeadSha(sourceClient.baseBranch);
+  if (expectedBaseSha && liveBaseShaForValidation !== expectedBaseSha) {
     throw new GitHubIntegrationError(
       409,
       "GITHUB_STALE_BASE_CONFLICT",
-      `Base branch moved from ${expectedBaseSha.slice(0, 7)} to ${submitTree.commitSha.slice(0, 7)} before final patch validation. Re-generate against the latest source.`
+      `Base branch moved from ${expectedBaseSha.slice(0, 7)} to ${liveBaseShaForValidation.slice(0, 7)} before final patch validation. Re-generate against the latest source.`
     );
   }
-  expectedBaseSha = expectedBaseSha ?? submitTree.commitSha;
+  expectedBaseSha = expectedBaseSha ?? liveBaseShaForValidation;
+  const submitSourceRef = branchName && expectedBranchHeadSha ? branchName : sourceClient.baseBranch;
+  const submitTree = await sourceClient.getRepoTree(submitSourceRef);
+  if (expectedBranchHeadSha && submitTree.commitSha !== expectedBranchHeadSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Isolated source branch moved from ${expectedBranchHeadSha.slice(0, 7)} to ${submitTree.commitSha.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
+    );
+  }
   const submitTreePaths = new Set(
     submitTree.entries.filter((entry) => entry.type === "blob").map((entry) => entry.path)
   );
