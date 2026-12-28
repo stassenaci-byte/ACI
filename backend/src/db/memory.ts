@@ -171,7 +171,7 @@ function rowToDto(row: MemoryItemRow): MemoryItemDto {
 }
 
 function normalizeMemoryFingerprintText(value: string): string {
-  return value.normalize("NFKC").trim().replace(/\\s+/gu, " ").toLowerCase();
+  return value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
 async function fingerprintMemory(title: string, content: string): Promise<string> {
