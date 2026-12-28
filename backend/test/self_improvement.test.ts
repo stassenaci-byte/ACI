@@ -414,6 +414,7 @@ test("concurrent task claims respect mission concurrency and cross-mission file 
     .prepare("SELECT id, lease_owner FROM improvement_tasks WHERE owner_id = ? AND status = 'running'")
     .all(ownerId) as Array<{ id: string; lease_owner: string }>;
   assert.equal(running.length, 1);
+  assert.ok(running[0], "one task must hold the atomic claim");
   assert.ok([taskA.id, taskB.id].includes(running[0].id));
   const activeSlots = db.raw
     .prepare("SELECT SUM(active_task_count) AS count FROM improvement_missions WHERE owner_id = ?")
