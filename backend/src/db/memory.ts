@@ -238,6 +238,24 @@ export async function createMemoryItem(
       (candidate.memory_fingerprint === null &&
         (await fingerprintMemory(candidate.title, candidate.content)) === memoryFingerprint);
     if (matches) {
+      // Backfill a matching legacy row so the unique index also protects it from
+      // later concurrent creates. The duplicate response remains safe if a
+      // concurrent backfill or an older duplicate row prevents this update.
+      if (candidate.memory_fingerprint === null) {
+        try {
+          await db
+            .prepare(
+              `UPDATE memory_items
+               SET memory_fingerprint = ?
+               WHERE owner_id = ? AND id = ? AND archived_at IS NULL
+                 AND memory_fingerprint IS NULL`
+            )
+            .bind(memoryFingerprint, params.ownerId, candidate.id)
+            .run();
+        } catch {
+          // The existing row is still returned as the duplicate; do not create another.
+        }
+      }
       return { item: rowToDto(candidate), duplicate: true };
     }
   }
