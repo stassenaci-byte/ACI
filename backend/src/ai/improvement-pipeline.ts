@@ -154,14 +154,18 @@ export function classifyFailureRootCause(params: {
   targetFiles?: string[];
 }): FailureRootCauseReport {
   const text = `${params.suiteName}\n${params.failureLogText}`;
-  let bestRule = FAILURE_CATEGORY_RULES[FAILURE_CATEGORY_RULES.length - 1]!;
+  // Unknown or empty diagnostics must fail closed. Defaulting to app_code here
+  // would incorrectly authorize an automated source patch without evidence.
+  let bestRule: (typeof FAILURE_CATEGORY_RULES)[number] | null = null;
   let bestHits: string[] = [];
+  const matchedRules: Array<{ rule: (typeof FAILURE_CATEGORY_RULES)[number]; hits: string[] }> = [];
 
   for (const rule of FAILURE_CATEGORY_RULES) {
     const hits: string[] = [];
     for (const p of rule.patterns) {
       if (p.regex.test(text)) hits.push(p.label);
     }
+    if (hits.length > 0) matchedRules.push({ rule, hits });
     if (hits.length > bestHits.length) {
       bestHits = hits;
       bestRule = rule;
@@ -173,10 +177,37 @@ export function classifyFailureRootCause(params: {
     return text.includes(f) || (base.length >= 6 && text.includes(base));
   });
 
-  // If test files failed AND no non-code rule hit strongly, prefer test_code only when log names a test file without src/ error
-  const confidence =
-    bestHits.length >= 2 ? 0.9 : bestHits.length === 1 ? 0.72 : 0.45;
+  // No matched signature is not evidence of an application defect. Keep the
+  // public category union stable, but mark this app_code fallback non-fixable.
+  if (!bestRule || bestHits.length === 0) {
+    return {
+      category: "app_code",
+      codeFixable: false,
+      confidence: 0.1,
+      matchedSignals: [],
+      responsibleFiles,
+      recommendedAction: "Insufficient diagnostic evidence. Collect complete CI logs and classify the failure before attempting any source-code repair.",
+      summary: "Failure origin is unknown; automated code repair is disabled until a concrete failure signal is identified.",
+    };
+  }
 
+  // Conflicting top-ranked categories are ambiguous evidence. Do not let
+  // rule ordering silently choose a repairable category over a non-repairable one.
+  const topMatches = matchedRules.filter((match) => match.hits.length === bestHits.length);
+  const topCategories = new Set(topMatches.map((match) => match.rule.category));
+  if (topCategories.size > 1) {
+    return {
+      category: "app_code",
+      codeFixable: false,
+      confidence: 0.1,
+      matchedSignals: [...new Set(topMatches.flatMap((match) => match.hits))],
+      responsibleFiles,
+      recommendedAction: "Conflicting failure signatures were detected. Preserve diagnostics and require explicit owner review before any automated repair.",
+      summary: "Failure classification is ambiguous; automated code repair is disabled.",
+    };
+  }
+
+  const confidence = bestHits.length >= 2 ? 0.9 : 0.72;
   return {
     category: bestRule.category,
     codeFixable: bestRule.codeFixable,
@@ -184,10 +215,7 @@ export function classifyFailureRootCause(params: {
     matchedSignals: bestHits,
     responsibleFiles,
     recommendedAction: bestRule.recommendedAction,
-    summary:
-      bestHits.length > 0
-        ? `Classified failure as "${bestRule.category}" (codeFixable=${bestRule.codeFixable}, signals=${bestHits.join(", ")}).`
-        : `No specific failure signature matched; defaulting to "${bestRule.category}" (low confidence).`,
+    summary: `Classified failure as "${bestRule.category}" (codeFixable=${bestRule.codeFixable}, signals=${bestHits.join(", ")}).`,
   };
 }
 

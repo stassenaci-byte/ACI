@@ -32,7 +32,7 @@ import {
   updateProposalStatusAndPlan,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
-import { diagnoseAndRepairProposalFromCi } from "../src/ai/improvement-repair.js";
+import { diagnoseAndRepairProposalFromCi, shouldDeferRepairForCiDiagnostics } from "../src/ai/improvement-repair.js";
 import { runAutonomousAssessmentCycle } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
@@ -246,6 +246,29 @@ test("4. failure root-cause classifier covers all 9 categories and repair loop s
     assert.equal(res.category, c.expected, `log="${c.log}" classified as ${res.category}`);
     assert.equal(res.codeFixable, c.fixable, `category=${c.expected} codeFixable mismatch`);
   }
+
+  // Missing/unrecognized diagnostics must never default to a repairable app-code failure.
+  for (const unknown of [
+    { suiteName: "ci", failureLogText: "" },
+    { suiteName: "unknown_job", failureLogText: "Process exited unexpectedly" },
+  ]) {
+    const result = classifyFailureRootCause(unknown);
+    assert.equal(result.codeFixable, false);
+    assert.equal(result.confidence, 0.1);
+    assert.deepEqual(result.matchedSignals, []);
+    assert.match(result.recommendedAction, /Insufficient diagnostic evidence/i);
+  }
+
+  // Conflicting repairable categories must also fail closed rather than
+  // allowing rule order to select an arbitrary repair strategy.
+  const ambiguous = classifyFailureRootCause({
+    suiteName: "mixed_build",
+    failureLogText: "error TS2339: Property 'x' does not exist; ERR_MODULE_NOT_FOUND: Cannot find module './missing.js'",
+  });
+  assert.equal(ambiguous.codeFixable, false);
+  assert.equal(ambiguous.confidence, 0.1);
+  assert.match(ambiguous.recommendedAction, /Conflicting failure signatures/i);
+  assert.deepEqual(new Set(ambiguous.matchedSignals), new Set(["ts_compile_error", "missing_module_or_dep"]));
 
   // Now verify repair loop refuses to waste retries on a 403 permissions CI failure
   const { env } = createTestEnv();
@@ -781,19 +804,122 @@ test("10. expired task leases recover safely without duplicating or losing work"
 
   // Simulate expired lease using real column name (locked_until)
   const past = Date.now() - 120_000;
+  const checkpoint = JSON.stringify({ phase: "source_analysis", completedFiles: ["backend/src/ai/example.ts"] });
   await env.DB
-    .prepare(`UPDATE improvement_tasks SET status = 'running', lease_owner = 'crashed-worker', locked_until = ? WHERE id = ?`)
-    .bind(past, task.id)
+    .prepare(`UPDATE improvement_tasks SET status = 'running', lease_owner = 'crashed-worker', locked_until = ?, checkpoint_json = ? WHERE id = ?`)
+    .bind(past, checkpoint, task.id)
     .run();
 
-  const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, Date.now());
+  const recoveryTime = Date.now();
+  const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, recoveryTime);
   assert.equal(recovered, 1);
 
   const row = await env.DB
-    .prepare(`SELECT status, lease_owner, locked_until FROM improvement_tasks WHERE id = ?`)
+    .prepare(`SELECT status, lease_owner, locked_until, next_retry_at, checkpoint_json FROM improvement_tasks WHERE id = ?`)
     .bind(task.id)
-    .first<{ status: string; lease_owner: string | null; locked_until: number | null }>();
+    .first<{ status: string; lease_owner: string | null; locked_until: number | null; next_retry_at: number | null; checkpoint_json: string | null }>();
   assert.equal(row?.status, "retry_scheduled");
   assert.equal(row?.lease_owner, null);
   assert.equal(row?.locked_until, null);
+  assert.equal(row?.next_retry_at, recoveryTime + 5000);
+  assert.equal(row?.checkpoint_json, checkpoint);
+
+  // Exercise every backoff tier and the terminal-attempt path, not only attempt 1.
+  // The persisted task contract caps max_attempts at 6; exercise every
+  // reachable backoff tier and terminal exhaustion without violating that schema.
+  const cases = [
+    { attempt: 2, maxAttempts: 6, delay: 10_000 },
+    { attempt: 3, maxAttempts: 6, delay: 20_000 },
+    { attempt: 4, maxAttempts: 6, delay: 40_000 },
+    { attempt: 5, maxAttempts: 6, delay: 80_000 },
+    { attempt: 6, maxAttempts: 6, delay: null },
+    { attempt: 3, maxAttempts: 3, delay: null },
+  ];
+  const matrix: Array<{ id: string; attempt: number; delay: number | null }> = [];
+  for (const c of cases) {
+    const queued = await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: prop.proposal.id,
+      taskType: "analyze",
+      priority: 70,
+      targetFiles: ["backend/src/ai/example.ts"],
+      maxAttempts: c.maxAttempts,
+    });
+    await env.DB
+      .prepare(`UPDATE improvement_tasks
+        SET status = 'running', attempt_count = ?, max_attempts = ?,
+            lease_owner = 'crashed-worker', locked_until = ?, checkpoint_json = ?
+        WHERE id = ? AND owner_id = ?`)
+      .bind(c.attempt, c.maxAttempts, past, checkpoint, queued.id, ownerId)
+      .run();
+    matrix.push({ id: queued.id, attempt: c.attempt, delay: c.delay });
+  }
+
+  const matrixRecoveryTime = Date.now();
+  const matrixRecovered = await recoverExpiredTaskLeases(env.DB, ownerId, matrixRecoveryTime);
+  assert.equal(matrixRecovered, cases.length);
+  for (const c of matrix) {
+    const recoveredRow = await env.DB
+      .prepare(`SELECT status, next_retry_at, lease_owner, locked_until, checkpoint_json
+        FROM improvement_tasks WHERE id = ? AND owner_id = ?`)
+      .bind(c.id, ownerId)
+      .first<{ status: string; next_retry_at: number | null; lease_owner: string | null; locked_until: number | null; checkpoint_json: string | null }>();
+    if (c.delay === null) {
+      assert.equal(recoveredRow?.status, "failed_exhausted", `attempt ${c.attempt} should exhaust`);
+      assert.equal(recoveredRow?.next_retry_at, null);
+    } else {
+      assert.equal(recoveredRow?.status, "retry_scheduled", `attempt ${c.attempt} should be retryable`);
+      assert.equal(recoveredRow?.next_retry_at, matrixRecoveryTime + c.delay);
+    }
+    assert.equal(recoveredRow?.lease_owner, null);
+    assert.equal(recoveredRow?.locked_until, null);
+    assert.equal(recoveredRow?.checkpoint_json, checkpoint, "recovery must preserve checkpoint data");
+  }
+});
+
+
+test("CI repair evidence gate requires concrete failed checks before authorizing repair", () => {
+  const noFailureEvidence = { checkRuns: [], failedJobs: [] };
+  for (const overallStatus of ["pending", "missing", "skipped", "neutral", "indeterminate", "blocked"] as const) {
+    assert.equal(
+      shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus, ...noFailureEvidence }),
+      true,
+      overallStatus
+    );
+  }
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({ incomplete: true, overallStatus: "failed", ...noFailureEvidence }),
+    true,
+    "incomplete diagnostics must defer even when top-level status says failed"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "failed", ...noFailureEvidence }),
+    true,
+    "a failed label without a failed check or job must not authorize patch generation"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({
+      incomplete: false,
+      overallStatus: "failed",
+      checkRuns: [{ id: 1, name: "backend tests", status: "completed", conclusion: "failure", htmlUrl: null, summary: null, classification: "failed" }],
+      failedJobs: [],
+    }),
+    false,
+    "a concrete failed check is sufficient failure evidence"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({
+      incomplete: false,
+      overallStatus: "failed",
+      checkRuns: [],
+      failedJobs: [{ runId: 1, jobId: 1, jobName: "backend tests", conclusion: "failure", failedSteps: ["test"], logExcerpt: "AssertionError" }],
+    }),
+    false,
+    "a concrete failed job is sufficient failure evidence"
+  );
+  assert.equal(
+    shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "passed", ...noFailureEvidence }),
+    false
+  );
 });

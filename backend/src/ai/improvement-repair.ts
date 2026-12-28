@@ -560,6 +560,27 @@ export async function fetchCiFailureDiagnostics(
   };
 }
 
+export function shouldDeferRepairForCiDiagnostics(
+  diagnostics: Pick<CiDiagnosticsResult, "incomplete" | "overallStatus" | "checkRuns" | "failedJobs">
+): boolean {
+  const hasExplicitFailureEvidence =
+    diagnostics.checkRuns.some((check) => check.classification === "failed") ||
+    diagnostics.failedJobs.length > 0;
+
+  return (
+    diagnostics.incomplete ||
+    diagnostics.overallStatus === "pending" ||
+    diagnostics.overallStatus === "missing" ||
+    diagnostics.overallStatus === "skipped" ||
+    diagnostics.overallStatus === "neutral" ||
+    diagnostics.overallStatus === "indeterminate" ||
+    diagnostics.overallStatus === "blocked" ||
+    // A top-level "failed" label alone is not enough to authorize a patch.
+    // Require at least one concrete failed check or failed job.
+    (diagnostics.overallStatus === "failed" && !hasExplicitFailureEvidence)
+  );
+}
+
 export function detectsTestWeakening(originalContent: string, newContent: string, filePath: string): string | null {
   const findings = detectsTestWeakeningDetailed(originalContent, newContent, filePath);
   const blocking = findings.find((f) => f.severity === "critical" || f.severity === "error");
@@ -702,14 +723,9 @@ export async function diagnoseAndRepairProposalFromCi(
         findings: [],
       };
     }
-    if (
-      ci.overallStatus === "pending" ||
-      ci.overallStatus === "missing" ||
-      ci.overallStatus === "skipped" ||
-      ci.overallStatus === "neutral" ||
-      ci.overallStatus === "indeterminate" ||
-      ci.overallStatus === "blocked"
-    ) {
+    // A failed status with incomplete diagnostics is not enough evidence
+    // to authorize a source patch. Wait for a complete CI evidence snapshot.
+    if (shouldDeferRepairForCiDiagnostics(ci)) {
       return {
         outcome: "pending_ci",
         attemptNumber: priorAttempts,
