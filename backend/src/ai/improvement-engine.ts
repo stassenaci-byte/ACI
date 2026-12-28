@@ -22,6 +22,7 @@ import {
   recordCodeChange,
   recordRepairAttempt,
   recordTestRun,
+  reconcileMissionLifecycle,
   releaseProposalLock,
   saveRepoSnapshot,
   searchLearningRecords,
@@ -1917,6 +1918,7 @@ export async function runMissionSchedulerStep(
       )
       .bind(now, missionId, ownerId)
       .run();
+    await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
 
     return {
       status: "completed",
@@ -1948,6 +1950,7 @@ export async function runMissionSchedulerStep(
       )
       .run();
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+    await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
     return {
       status: exhausted ? "failed_exhausted" : "retry_scheduled",
       taskId: task.id,
