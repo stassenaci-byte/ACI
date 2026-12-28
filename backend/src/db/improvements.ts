@@ -1169,7 +1169,7 @@ export async function claimNextRunnableTask(
                ) < m.concurrency_limit
            )`
       )
-      .bind(params.leaseOwner, now + leaseDurationMs, now, candidate.id, params.ownerId)
+      .bind(params.leaseOwner, now + leaseDurationMs, now, candidate.id, params.ownerId, now)
       .run();
 
     if (Number(res.meta?.changes ?? 0) === 1) {
