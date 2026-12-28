@@ -215,9 +215,27 @@ export function selectActiveMissionsForScheduledTick(
 export function selectOwnersForScheduledTick(
   ownerIds: string[],
   maxOwners = 25,
+  startOffset = 0,
 ): string[] {
+  const unique = [...new Set(ownerIds.map((id) => id.trim()).filter(Boolean))];
   const limit = Math.max(1, Math.min(100, Math.floor(maxOwners)));
-  return [...new Set(ownerIds.map((id) => id.trim()).filter(Boolean))].slice(0, limit);
+  if (unique.length === 0) return [];
+  const offset = ((Math.floor(startOffset) % unique.length) + unique.length) % unique.length;
+  return [...unique.slice(offset), ...unique.slice(0, offset)].slice(0, limit);
+}
+
+export function calculateOwnerPageOffset(
+  ownerCount: number,
+  scheduledAt = Date.now(),
+  intervalMs = 30 * 60 * 1000,
+  pageSize = 25,
+): number {
+  const count = Math.max(0, Math.floor(ownerCount));
+  const page = Math.max(1, Math.ceil(Math.max(1, pageSize)));
+  if (count <= page) return 0;
+  const interval = Math.max(1, Math.floor(intervalMs));
+  const tick = Math.max(0, Math.floor(scheduledAt / interval));
+  return (tick * page) % count;
 }
 
 export function createWorkerRouter(): Router {
@@ -450,10 +468,25 @@ export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     if (!env.DB || typeof env.DB.prepare !== "function") return;
     try {
-      const ownerRows = await env.DB
-        .prepare("SELECT id FROM aci_owners ORDER BY created_at ASC LIMIT 25")
+      const ownerCountRow = await env.DB
+        .prepare("SELECT COUNT(*) AS count FROM aci_owners")
+        .first<{ count: number }>();
+      const ownerCount = Number(ownerCountRow?.count ?? 0);
+      const ownerOffset = calculateOwnerPageOffset(ownerCount, Date.now(), 30 * 60 * 1000, 25);
+      const firstPage = await env.DB
+        .prepare("SELECT id FROM aci_owners ORDER BY created_at ASC, id ASC LIMIT 25 OFFSET ?")
+        .bind(ownerOffset)
         .all<{ id: string }>();
-      const ownerIds = selectOwnersForScheduledTick(ownerRows.results.map((row) => row.id), 25);
+      let ownerIds = firstPage.results.map((row) => row.id);
+      if (ownerIds.length < Math.min(25, ownerCount) && ownerOffset > 0) {
+        const remaining = Math.min(25, ownerCount) - ownerIds.length;
+        const wrappedPage = await env.DB
+          .prepare("SELECT id FROM aci_owners ORDER BY created_at ASC, id ASC LIMIT ? OFFSET 0")
+          .bind(remaining)
+          .all<{ id: string }>();
+        ownerIds = [...ownerIds, ...wrappedPage.results.map((row) => row.id)];
+      }
+      ownerIds = selectOwnersForScheduledTick(ownerIds, 25);
       for (const ownerId of ownerIds) {
         try {
           const missions = await listMissions(env.DB, ownerId);
