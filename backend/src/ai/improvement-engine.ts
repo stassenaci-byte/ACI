@@ -1620,10 +1620,12 @@ export async function runMissionSchedulerStep(
   conflictFiles: string[];
   message: string;
 }> {
+  const leaseOwner = options?.leaseOwner ?? `worker-${crypto.randomUUID().slice(0, 8)}`;
   const claimed = await claimNextRunnableTask(env.DB, {
     ownerId,
     missionId,
-    leaseOwner: options?.leaseOwner ?? `worker-${crypto.randomUUID().slice(0, 8)}`,
+    leaseOwner,
+    leaseDurationMs: 5 * 60 * 1000,
   });
 
   if (!claimed.task) {
@@ -1673,9 +1675,9 @@ export async function runMissionSchedulerStep(
         `UPDATE improvement_tasks
          SET status = 'awaiting_approval', lease_owner = NULL, locked_until = NULL,
              checkpoint_json = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
       )
-      .bind(JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now, task.id, ownerId)
+      .bind(JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now, task.id, ownerId, leaseOwner)
       .run();
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
     await setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now);
@@ -1706,15 +1708,15 @@ export async function runMissionSchedulerStep(
             `UPDATE improvement_tasks
              SET status = 'completed', lease_owner = NULL, locked_until = NULL,
                  completed_at = ?, updated_at = ?, checkpoint_json = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
           )
-          .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId)
+          .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId, leaseOwner)
           .run();
         await env.DB
           .prepare(
             `UPDATE improvement_missions
              SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
           )
           .bind(now, missionId, ownerId)
           .run();
@@ -1769,14 +1771,15 @@ export async function runMissionSchedulerStep(
               `UPDATE improvement_tasks
                SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
                    last_error = ?, checkpoint_json = ?, updated_at = ?
-               WHERE id = ? AND owner_id = ?`
+               WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
             )
             .bind(
               `CI remained "${ci.overallStatus}" after ${task.attempt_count} attempt(s): ${ci.failingStepSummary}`,
               JSON.stringify({ stage: "verify", ci_status: ci.overallStatus, exhausted: true }),
               now,
               task.id,
-              ownerId
+              ownerId,
+              leaseOwner
             )
             .run();
           await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
@@ -1801,14 +1804,15 @@ export async function runMissionSchedulerStep(
             `UPDATE improvement_tasks
              SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
                  next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
           )
           .bind(
             now + 60_000,
             JSON.stringify({ stage: "verify", ci_status: ci.overallStatus }),
             now,
             task.id,
-            ownerId
+            ownerId,
+            leaseOwner
           )
           .run();
         await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
@@ -1870,7 +1874,7 @@ export async function runMissionSchedulerStep(
             `UPDATE improvement_tasks
              SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
                  next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
           )
           .bind(
             now + 60_000,
@@ -1905,16 +1909,16 @@ export async function runMissionSchedulerStep(
         `UPDATE improvement_tasks
          SET status = 'completed', lease_owner = NULL, locked_until = NULL,
              completed_at = ?, updated_at = ?, checkpoint_json = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
       )
-      .bind(now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote }), task.id, ownerId)
+      .bind(now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote }), task.id, ownerId, leaseOwner)
       .run();
 
     await env.DB
       .prepare(
         `UPDATE improvement_missions
          SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
       )
       .bind(now, missionId, ownerId)
       .run();
@@ -1938,7 +1942,7 @@ export async function runMissionSchedulerStep(
         `UPDATE improvement_tasks
          SET status = ?, lease_owner = NULL, locked_until = NULL,
              last_error = ?, next_retry_at = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
       )
       .bind(
         exhausted ? "failed_exhausted" : "retry_scheduled",
@@ -1946,7 +1950,8 @@ export async function runMissionSchedulerStep(
         exhausted ? null : now + 30_000,
         now,
         task.id,
-        ownerId
+        ownerId,
+        leaseOwner
       )
       .run();
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
