@@ -1152,7 +1152,22 @@ export async function claimNextRunnableTask(
              lease_owner = ?,
              locked_until = ?,
              updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')`
+         WHERE id = ? AND owner_id = ?
+           AND status IN ('queued', 'retry_scheduled')
+           AND (status != 'retry_scheduled' OR next_retry_at IS NULL OR next_retry_at <= ?)
+           AND attempt_count < max_attempts
+           AND EXISTS (
+             SELECT 1 FROM improvement_missions m
+             WHERE m.id = improvement_tasks.mission_id
+               AND m.owner_id = improvement_tasks.owner_id
+               AND m.status = 'active'
+               AND (
+                 SELECT COUNT(*) FROM improvement_tasks running
+                 WHERE running.owner_id = improvement_tasks.owner_id
+                   AND running.mission_id = improvement_tasks.mission_id
+                   AND running.status = 'running'
+               ) < m.concurrency_limit
+           )`
       )
       .bind(params.leaseOwner, now + leaseDurationMs, now, candidate.id, params.ownerId)
       .run();
