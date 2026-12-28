@@ -939,6 +939,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
                     total_tokens: evt.response.usage.totalTokens,
                   },
                   latency_ms: evt.response.latencyMs,
+                  cognitive_quality_preflight: preflight,
                   self_evaluation: evaluation,
                   retrieved_memory_count: retrievedMemory.items.length,
                   routing_decision: prepared.routing,
