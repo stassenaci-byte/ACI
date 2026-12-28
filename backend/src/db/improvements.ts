@@ -1060,6 +1060,7 @@ export async function enqueueImprovementTask(
     targetFiles: string[];
     dependsOn?: string[];
     maxAttempts?: number;
+    dedupeActive?: boolean;
     now?: number;
   }
 ): Promise<TaskDto> {
@@ -1077,9 +1078,10 @@ export async function enqueueImprovementTask(
          created_at, updated_at
        )
        SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
-       WHERE NOT EXISTS (
+       WHERE ? = 0 OR NOT EXISTS (
          SELECT 1 FROM improvement_tasks
          WHERE owner_id = ? AND mission_id = ? AND proposal_id = ? AND task_type = ?
+           AND target_files_json = ?
            AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')
        )`
     )
@@ -1095,26 +1097,33 @@ export async function enqueueImprovementTask(
       maxAttempts,
       now,
       now,
+      params.dedupeActive ? 1 : 0,
       params.ownerId,
       params.missionId,
       params.proposalId,
-      params.taskType
+      params.taskType,
+      JSON.stringify(params.targetFiles)
     )
     .run();
 
-  const created = await db
+  const createdById = await db
+    .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
+    .bind(id, params.ownerId)
+    .first<Record<string, unknown>>();
+  if (createdById) return mapTask(createdById);
+
+  const existing = await db
     .prepare(
       `SELECT * FROM improvement_tasks
        WHERE owner_id = ? AND mission_id = ? AND proposal_id = ? AND task_type = ?
+         AND target_files_json = ?
          AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')
        ORDER BY created_at ASC, rowid ASC LIMIT 1`
     )
-    .bind(params.ownerId, params.missionId, params.proposalId, params.taskType)
+    .bind(params.ownerId, params.missionId, params.proposalId, params.taskType, JSON.stringify(params.targetFiles))
     .first<Record<string, unknown>>();
-  if (!created) {
-    throw new Error("Improvement task enqueue did not create or find an active stage.");
-  }
-  return mapTask(created);
+  if (!existing) throw new Error("Improvement task enqueue did not create or find an active stage.");
+  return mapTask(existing);
 }
 
 export async function listTasksForMission(
