@@ -557,9 +557,9 @@ test("Autonomous task executor enforces approval gates, recovers stale leases, b
   assert.ok(afterAi?.linked_creation_id);
 
   const afterFail = await getTaskById(env.DB, ownerId, failingTask.id);
-  assert.equal(afterFail?.status, "pending");
+  assert.equal(afterFail?.status, "completed", "The later batch runs the flaky task after its retry backoff expires.");
   assert.equal(afterFail?.retry_count, 1);
-  assert.ok((afterFail?.next_run_at ?? 0) > now);
+  assert.equal(afterFail?.next_run_at, null);
 
   resetProviderHealthRegistry();
 });
