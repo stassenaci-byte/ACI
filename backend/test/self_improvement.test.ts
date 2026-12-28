@@ -12,6 +12,7 @@ import {
   claimNextRunnableTask,
   createMission,
   enqueueImprovementTask,
+  getImprovementTaskRetryDelayMs,
   recoverExpiredTaskLeases,
   upsertProposalDeduplicated,
   verifyAuditChainIntegrity,
@@ -287,9 +288,20 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   });
   assert.equal(claimed3.task?.id, tExhausted.id);
 
-  // Expired leases retry when budget remains; exhausted leases persist learning and pause for owner review.
+  // Exponential retry delay is bounded and deterministic.
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7].map(getImprovementTaskRetryDelayMs),
+    [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000]
+  );
+
+  // Expired leases retry with backoff; exhausted leases persist learning and pause for owner review.
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 20_000);
   assert.equal(recovered, 3);
+  const retryTask = db.raw
+    .prepare("SELECT status, next_retry_at FROM improvement_tasks WHERE id = ?")
+    .get(t1.id) as { status: string; next_retry_at: number | null };
+  assert.equal(retryTask.status, "retry_scheduled");
+  assert.equal(retryTask.next_retry_at, 25_000);
   const exhausted = db.raw
     .prepare("SELECT status, next_retry_at FROM improvement_tasks WHERE id = ?")
     .get(tExhausted.id) as { status: string; next_retry_at: number | null };
