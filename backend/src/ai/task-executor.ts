@@ -398,6 +398,7 @@ export async function executeTaskById(
              verification_evidence = ?,
              linked_creation_id = ?,
              last_error = NULL,
+             next_run_at = NULL,
              completed_at = ?,
              updated_at = ?
          WHERE id = ? AND owner_id = ?`
