@@ -489,7 +489,36 @@ export async function fetchCiFailureDiagnostics(
     overallStatus = "indeterminate";
   }
 
+  // A green branch is not a verified improvement unless its associated PR is still open,
+  // points at this exact branch head, and contains an actual file diff.
+  let pullRequestGuardMessage: string | null = null;
+  if (prNumber !== null) {
+    try {
+      const pullRequest = await client.getPullRequest(prNumber);
+      if (pullRequest.state !== "open") {
+        overallStatus = "blocked";
+        pullRequestGuardMessage = `Pull request #${prNumber} is ${pullRequest.state}; closed or merged PRs cannot be verified as an active improvement.`;
+      } else if (pullRequest.headBranch !== branchName || (pullRequest.headSha && pullRequest.headSha !== headSha)) {
+        overallStatus = "blocked";
+        pullRequestGuardMessage = `Pull request #${prNumber} does not point to the current isolated branch head.`;
+      } else {
+        const changed = await client.listPullRequestFilesDetailed(prNumber);
+        if (changed.incomplete) {
+          overallStatus = "indeterminate";
+          pullRequestGuardMessage = `Could not completely inspect changed files for pull request #${prNumber}; verification is paused.`;
+        } else if (changed.files.length === 0) {
+          overallStatus = "blocked";
+          pullRequestGuardMessage = `Pull request #${prNumber} contains no changed files; an empty PR cannot count as an improvement.`;
+        }
+      }
+    } catch (prErr) {
+      overallStatus = "indeterminate";
+      pullRequestGuardMessage = `Could not confirm pull request #${prNumber} state and diff: ${sanitizeSecretText(prErr instanceof Error ? prErr.message : "unknown", secrets)}`;
+    }
+  }
+
   const summaryParts: string[] = [];
+  if (pullRequestGuardMessage) summaryParts.push(pullRequestGuardMessage);
   for (const r of classifiedCheckRuns.filter((c) => c.classification !== "passed")) {
     summaryParts.push(
       `Check "${r.name}" (${r.status}/${r.conclusion ?? "null"} -> ${r.classification})${r.summary ? `: ${r.summary}` : ""}`
