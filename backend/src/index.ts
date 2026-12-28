@@ -212,6 +212,14 @@ export function selectActiveMissionsForScheduledTick(
     .slice(0, limit);
 }
 
+export function selectOwnersForScheduledTick(
+  ownerIds: string[],
+  maxOwners = 25,
+): string[] {
+  const limit = Math.max(1, Math.min(100, Math.floor(maxOwners)));
+  return [...new Set(ownerIds.map((id) => id.trim()).filter(Boolean))].slice(0, limit);
+}
+
 export function createWorkerRouter(): Router {
   const router = new Router();
 
@@ -442,41 +450,51 @@ export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     if (!env.DB || typeof env.DB.prepare !== "function") return;
     try {
-      const ownerRow = await env.DB
-        .prepare("SELECT id FROM aci_owners LIMIT 1")
-        .first<{ id: string }>();
-      if (!ownerRow?.id) return;
-      const missions = await listMissions(env.DB, ownerRow.id);
-      const activeMissions = selectActiveMissionsForScheduledTick(missions, 5);
-      for (const mission of activeMissions) {
+      const ownerRows = await env.DB
+        .prepare("SELECT id FROM aci_owners ORDER BY created_at ASC LIMIT 25")
+        .all<{ id: string }>();
+      const ownerIds = selectOwnersForScheduledTick(ownerRows.results.map((row) => row.id), 25);
+      for (const ownerId of ownerIds) {
         try {
-          await runMissionSchedulerStep(env, ownerRow.id, mission.id, {
+          const missions = await listMissions(env.DB, ownerId);
+          const activeMissions = selectActiveMissionsForScheduledTick(missions, 5);
+          for (const mission of activeMissions) {
+            try {
+              await runMissionSchedulerStep(env, ownerId, mission.id, {
+                leaseOwner: "cloudflare-cron",
+              });
+            } catch (missionError) {
+              // Isolate mission failures so one damaged/stalled mission cannot block others.
+              console.error(
+                "Scheduled mission step failed:",
+                mission.id,
+                missionError instanceof Error ? missionError.message : "unknown",
+              );
+            }
+          }
+          await runDueTasksBatch(env, ownerId, {
+            maxConcurrency: 3,
+            maxTasks: 6,
             leaseOwner: "cloudflare-cron",
           });
-        } catch (missionError) {
-          // Isolate mission failures so one damaged/stalled mission cannot block others.
+          try {
+            await runOpportunityMonitorCycle(env, ownerId, {
+              triggerSource: "cron",
+              force: false,
+            });
+          } catch (monError) {
+            console.error(
+              "Scheduled opportunity monitor tick failed:",
+              monError instanceof Error ? monError.message : "unknown",
+            );
+          }
+        } catch (ownerError) {
           console.error(
-            "Scheduled mission step failed:",
-            mission.id,
-            missionError instanceof Error ? missionError.message : "unknown",
+            "Scheduled owner cycle failed:",
+            ownerId,
+            ownerError instanceof Error ? ownerError.message : "unknown",
           );
         }
-      }
-      await runDueTasksBatch(env, ownerRow.id, {
-        maxConcurrency: 3,
-        maxTasks: 6,
-        leaseOwner: "cloudflare-cron",
-      });
-      try {
-        await runOpportunityMonitorCycle(env, ownerRow.id, {
-          triggerSource: "cron",
-          force: false,
-        });
-      } catch (monErr) {
-        console.error(
-          "Scheduled opportunity monitor tick failed:",
-          monErr instanceof Error ? monErr.message : "unknown"
-        );
       }
     } catch (err) {
       console.error(
