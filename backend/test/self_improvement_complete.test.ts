@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { handleWorkerRequest, runScheduledTick } from "../src/index.js";
 import {
+  appendAuditEvent,
   completeMissionIfDone,
   createMission,
   enqueueImprovementTask,
@@ -55,9 +56,20 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwner(env);
 
+  const scheduledTime = Date.now();
+  await appendAuditEvent(env.DB, {
+    ownerId,
+    eventType: "scheduler_tick_completed",
+    actor: "scheduler",
+    entityType: "scheduler_tick",
+    entityId: "previous-tick-fixture",
+    summary: "Previous scheduler heartbeat fixture.",
+    now: scheduledTime - 20 * 60_000,
+  });
+
   await runScheduledTick(env, {
-    scheduledTime: 1_798_467_600_000,
-    cron: "*/30 * * * *",
+    scheduledTime,
+    cron: "*/5 * * * *",
   });
 
   const audit = await env.DB
@@ -72,6 +84,14 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
 
   const events = audit.results;
   assert.ok(events.some((event) => event.event_type === "scheduler_tick_started"));
+  assert.ok(
+    events.some((event) => event.event_type === "scheduler_gap_detected"),
+    "A resumed scheduler must report a gap longer than the configured tolerance"
+  );
+  assert.ok(
+    events.some((event) => event.event_type === "scheduler_task_batch_report"),
+    "Task batch metrics must be persisted for monitoring"
+  );
   assert.ok(
     events.some((event) =>
       event.event_type === "scheduler_tick_completed" ||
