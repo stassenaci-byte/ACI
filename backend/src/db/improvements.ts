@@ -1104,7 +1104,7 @@ export async function recoverExpiredTaskLeases(
              last_error = COALESCE(last_error, 'Execution lease expired; task recovered using its saved checkpoint.'),
              updated_at = ?
          WHERE id = ? AND owner_id = ? AND status = 'running'
-           AND lease_owner = ? AND locked_until = ?
+           AND lease_owner IS ? AND locked_until = ?
            AND locked_until IS NOT NULL AND locked_until < ?`
       )
       .bind(
