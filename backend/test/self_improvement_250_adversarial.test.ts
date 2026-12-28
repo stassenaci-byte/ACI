@@ -902,7 +902,7 @@ test("CI repair evidence gate requires concrete failed checks before authorizing
     shouldDeferRepairForCiDiagnostics({
       incomplete: false,
       overallStatus: "failed",
-      checkRuns: [{ classification: "failed" }],
+      checkRuns: [{ id: 1, name: "backend tests", status: "completed", conclusion: "failure", htmlUrl: null, summary: null, classification: "failed" }],
       failedJobs: [],
     }),
     false,
@@ -913,7 +913,7 @@ test("CI repair evidence gate requires concrete failed checks before authorizing
       incomplete: false,
       overallStatus: "failed",
       checkRuns: [],
-      failedJobs: [{ jobId: 1 }],
+      failedJobs: [{ runId: 1, jobId: 1, jobName: "backend tests", conclusion: "failure", failedSteps: ["test"], logExcerpt: "AssertionError" }],
     }),
     false,
     "a concrete failed job is sufficient failure evidence"
