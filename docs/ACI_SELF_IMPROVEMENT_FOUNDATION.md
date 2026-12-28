@@ -2,6 +2,8 @@
 
 This document describes the implemented autonomous self-improvement engine inside ACI. All components use existing free-tier infrastructure (Cloudflare Workers, D1, GitHub REST API, GitHub Actions, and server-side Gemini via `GEMINI_API_KEY` when configured).
 
+**Mandatory scope:** [ACI Permanent Capability Specification](ACI_PERMANENT_CAPABILITY_SPECIFICATION.md) is the canonical product-coverage baseline for every self-improvement audit and roadmap. It preserves all six founding pillars and the complete creative/media requirements, including actual video generation, music/audio, image and drawing/3D creation, VectorStream 3D, compact frequency-domain video models, frequency/vibration mathematics, and digital humans. Google Drive is a replaceable storage architecture, not a reduction in product scope.
+
 ## Architecture Overview
 
 | Layer | Files | Purpose |
