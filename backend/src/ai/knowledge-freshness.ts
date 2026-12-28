@@ -365,6 +365,28 @@ function extractSafeText(text: string, maxLen: number, extraSecrets: string[]): 
   return { safe: cleaned, blocked: injection.length > 0 };
 }
 
+function safeHttpsSourceUrl(rawUrl: unknown, fallbackUrl: string, allowedHost?: string): string {
+  if (typeof rawUrl !== "string" || rawUrl.length > 2048) return fallbackUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return fallbackUrl;
+    if (allowedHost && parsed.hostname !== allowedHost) return fallbackUrl;
+    if (!parsed.hostname || parsed.hostname.includes("..")) return fallbackUrl;
+    return parsed.toString();
+  } catch {
+    return fallbackUrl;
+  }
+}
+
+function extractWikidataSearchTerm(query: string): string {
+  const cleaned = query
+    .replace(/\\b(?:what is|who is|tell me about|history of|background of|overview of|explain|define|latest|current|today|right now|about|the)\\b/gi, " ")
+    .replace(/[?!.:,;]+/g, " ")
+    .replace(/\\s+/g, " ")
+    .trim();
+  return (cleaned || query.trim()).slice(0, 120);
+}
+
 function extractWikiTitle(query: string): string {
   const cleaned = query
     .replace(/\b(?:latest|current|what is|who is|tell me about|today|right now|news|about|the)\b/gi, " ")
@@ -582,7 +604,7 @@ export async function retrieveLiveKnowledge(
               reliabilityScore: 92,
               title: `${repo} ${body.tag_name}`,
               summary: `Latest public release of ${repo} is ${body.tag_name}. ${check.safe}`.slice(0, 360),
-              sourceUrl: body.html_url && body.html_url.startsWith("https://") ? body.html_url : url,
+              sourceUrl: safeHttpsSourceUrl(body.html_url, url, "github.com"),
               publishedAt: pubMs && Number.isFinite(pubMs) ? pubMs : null,
               retrievedAt: clock.epochMs,
               lastVerifiedAt: clock.epochMs,
@@ -624,7 +646,7 @@ export async function retrieveLiveKnowledge(
           content_urls?: { desktop?: { page?: string } };
           timestamp?: string;
         } | null;
-        let sourceUrl = body?.content_urls?.desktop?.page ?? url;
+        let sourceUrl = safeHttpsSourceUrl(body?.content_urls?.desktop?.page, url, "en.wikipedia.org");
 
         // REST page-summary lookups frequently return 404 when a user's natural-language
         // question is not an exact Wikipedia title. Fall back to MediaWiki search instead
@@ -693,7 +715,7 @@ export async function retrieveLiveKnowledge(
               sourceName: "Wikipedia REST Summary",
               sourceTier: "encyclopedia",
               reliabilityScore: 78,
-              title: body.title,
+              title: extractSafeText(body.title, 180, extraSecrets).safe,
               summary: check.safe,
               sourceUrl,
               publishedAt: pubMs && Number.isFinite(pubMs) ? pubMs : null,
@@ -733,18 +755,32 @@ export async function retrieveLiveKnowledge(
       } else if (sourceId === "wikidata_entities") {
         const searchUrl = new URL("https://www.wikidata.org/w/api.php");
         searchUrl.searchParams.set("action", "wbsearchentities");
-        searchUrl.searchParams.set("search", trimmedQuery.slice(0, 120));
+        searchUrl.searchParams.set("search", extractWikidataSearchTerm(trimmedQuery));
         searchUrl.searchParams.set("language", "en");
         searchUrl.searchParams.set("format", "json");
-        searchUrl.searchParams.set("limit", "1");
+        searchUrl.searchParams.set("limit", "5");
         url = searchUrl.toString();
         const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
         const body = data as {
           search?: Array<{ id?: string; label?: string; description?: string; concepturi?: string }>;
         } | null;
-        const entity = Array.isArray(body?.search) ? body.search.find((entry) => entry.id && entry.label) : undefined;
+        const candidates = Array.isArray(body?.search) ? body.search : [];
+        const normalizedTerm = extractWikidataSearchTerm(trimmedQuery).toLocaleLowerCase();
+        const entity = candidates.find((entry) =>
+          typeof entry.id === "string" &&
+          /^Q[1-9]\\d*$/.test(entry.id) &&
+          typeof entry.label === "string" &&
+          entry.label.trim().toLocaleLowerCase() === normalizedTerm
+        ) ?? candidates.find((entry) =>
+          typeof entry.id === "string" &&
+          /^Q[1-9]\\d*$/.test(entry.id) &&
+          typeof entry.label === "string" &&
+          Boolean(entry.label.trim())
+        );
         if (entity?.id && entity.label) {
-          const check = extractSafeText(`${entity.label}: ${entity.description ?? ""}`, 320, extraSecrets);
+          const labelCheck = extractSafeText(entity.label, 180, extraSecrets);
+          const descriptionCheck = extractSafeText(entity.description ?? "", 240, extraSecrets);
+          const check = extractSafeText(`${labelCheck.safe}: ${descriptionCheck.safe}`, 320, extraSecrets);
           if (check.blocked) {
             quarantinedCount += 1;
             attempts.push({
@@ -759,16 +795,18 @@ export async function retrieveLiveKnowledge(
             });
           } else {
             const entityUrl =
-              entity.concepturi && entity.concepturi.startsWith("https://www.wikidata.org/entity/")
-                ? entity.concepturi
-                : `https://www.wikidata.org/entity/${encodeURIComponent(entity.id)}`;
+              safeHttpsSourceUrl(
+                entity.concepturi,
+                `https://www.wikidata.org/entity/${encodeURIComponent(entity.id)}`,
+                "www.wikidata.org"
+              );
             items.push({
               sourceId,
               sourceName: "Wikidata Entity Search",
               sourceTier: "encyclopedia",
               reliabilityScore: 82,
-              title: entity.label,
-              summary: entity.description
+              title: labelCheck.safe,
+              summary: descriptionCheck.safe
                 ? `Wikidata entity reference (not an independent narrative verification): ${check.safe}`
                 : "Wikidata entity reference; no description was supplied.",
               sourceUrl: entityUrl,
@@ -829,9 +867,10 @@ export async function retrieveLiveKnowledge(
             title: check.safe,
             summary: `Public Hacker News discussion${hit.created_at ? ` (${hit.created_at.slice(0, 10)})` : ""}: ${check.safe}`,
             sourceUrl:
-              hit.url && hit.url.startsWith("https://")
-                ? hit.url
-                : `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID ?? "")}`,
+              safeHttpsSourceUrl(
+                hit.url,
+                `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID ?? "")}`
+              ),
             publishedAt: pubMs && Number.isFinite(pubMs) ? pubMs : null,
             retrievedAt: clock.epochMs,
             lastVerifiedAt: clock.epochMs,
