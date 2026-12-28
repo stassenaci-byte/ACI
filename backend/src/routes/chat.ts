@@ -95,8 +95,8 @@ import {
 function isExplicitAutonomousMissionRequest(prompt: string): boolean {
   const text = prompt.trim();
   if (text.length < 12 || text.length > 8_000) return false;
-  const imperative = /\\b(start|launch|begin|run|execute|kick off)\\b/i;
-  const missionTarget = /\\b(autonomous execution|background execution|autonomous mission|self[- ]improvement|aci engine|repository improvement)\\b/i;
+  const imperative = /\b(start|launch|begin|run|execute|kick off)\b/i;
+  const missionTarget = /\b(autonomous execution|background execution|autonomous mission|self[- ]improvement|aci engine|repository improvement)\b/i;
   return imperative.test(text) && missionTarget.test(text);
 }
 
