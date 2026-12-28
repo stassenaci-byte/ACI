@@ -966,6 +966,55 @@ test("approval resume queues work independently for every affected mission", asy
   );
 });
 
+test("concurrent approval requests create follow-up work only once", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Concurrent approval fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Concurrent approval must not duplicate work.",
+    proposedSolution: "Use the mission status transition as a single-winner gate.",
+    expectedBenefits: "At most one next-stage task is created.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Exactly one generate_code task is queued.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Concurrent approval mission",
+    objective: "Resume exactly once.",
+  });
+  const plan = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  await env.DB.prepare("UPDATE improvement_tasks SET status = 'completed' WHERE id = ?").bind(plan.id).run();
+  await env.DB.prepare("UPDATE improvement_missions SET status = 'awaiting_approval' WHERE id = ?").bind(mission.id).run();
+
+  const results = await Promise.all([
+    releaseApprovedProposalTasks(env.DB, ownerId, proposal.proposal.id, 50_000),
+    releaseApprovedProposalTasks(env.DB, ownerId, proposal.proposal.id, 50_001),
+  ]);
+  assert.equal(results.reduce((sum, result) => sum + result.queuedTasks, 0), 1);
+  assert.equal(results.reduce((sum, result) => sum + result.releasedMissions, 0), 1);
+  const tasks = await env.DB
+    .prepare("SELECT COUNT(*) AS count FROM improvement_tasks WHERE owner_id = ? AND mission_id = ? AND task_type = 'generate_code'")
+    .bind(ownerId, mission.id)
+    .first<{ count: number }>();
+  assert.equal(Number(tasks?.count ?? 0), 1);
+});
+
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
   const { env, db } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
