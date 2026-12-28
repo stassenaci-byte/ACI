@@ -414,6 +414,21 @@ test("safety policy unconditionally blocks create, update, rename (from & to), d
     assert.equal(evaluation.status, "blocked", `Expected safety policy to block: ${c.label}`);
   }
 
+  // Large complete-file replacements must preserve substantial existing modules.
+  const originalModule = "export function existingFeature() {\\n" + "  return true;\\n".repeat(250) + "}\\n";
+  const truncated = evaluateCodeChangesSafety(
+    [{ path: "backend/src/feature.ts", action: "update", content: "export const stub = true;\\n" }],
+    { originalContents: new Map([["backend/src/feature.ts", originalModule]]) }
+  );
+  assert.equal(truncated.status, "blocked");
+  assert.ok(truncated.findings.some((finding) => finding.rule === "large_source_truncation"));
+
+  const ordinaryEdit = evaluateCodeChangesSafety(
+    [{ path: "backend/src/feature.ts", action: "update", content: originalModule + "\\n// small addition\\n" }],
+    { originalContents: new Map([["backend/src/feature.ts", originalModule]]) }
+  );
+  assert.equal(ordinaryEdit.status, "passed");
+
   // Analyzer exclusions
   assert.ok(isExcludedRepoPath("backend/dist-test/built.js"));
   assert.ok(isExcludedRepoPath(".env.production"));
