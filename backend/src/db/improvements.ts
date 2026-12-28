@@ -991,6 +991,38 @@ export async function enqueueImprovementTask(
   return mapTask(created!);
 }
 
+
+/** Insert a follow-up only if the parent task still owns the supplied lease. */
+export async function enqueueImprovementTaskIfLeaseOwned(
+  db: D1Database,
+  params: {
+    ownerId: string; missionId: string; proposalId: string; taskType: TaskType;
+    priority: number; targetFiles: string[]; parentTaskId: string; leaseOwner: string;
+    dependsOn?: string[]; maxAttempts?: number; now?: number;
+  }
+): Promise<boolean> {
+  const now = params.now ?? Date.now();
+  const id = crypto.randomUUID();
+  const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
+  const result = await db.prepare(
+    `INSERT INTO improvement_tasks (
+       id, owner_id, mission_id, proposal_id, task_type, status, priority,
+       depends_on_json, target_files_json, attempt_count, max_attempts, created_at, updated_at
+     )
+     SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
+     WHERE EXISTS (
+       SELECT 1 FROM improvement_tasks
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?
+     )`
+  ).bind(
+    id, params.ownerId, params.missionId, params.proposalId, params.taskType,
+    clampScore(params.priority), JSON.stringify(params.dependsOn ?? []),
+    JSON.stringify(params.targetFiles), maxAttempts, now, now,
+    params.parentTaskId, params.ownerId, params.leaseOwner
+  ).run();
+  return Number(result.meta?.changes ?? 0) === 1;
+}
+
 export async function listTasksForMission(
   db: D1Database,
   ownerId: string,
