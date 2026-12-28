@@ -1830,6 +1830,7 @@ export async function runMissionSchedulerStep(
       priority: task.priority,
       targetFiles,
       maxAttempts: Math.max(1, (mission?.max_retries ?? 2) + 1),
+      dedupeActive: true,
     });
   };
 
