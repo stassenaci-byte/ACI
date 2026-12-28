@@ -64,6 +64,11 @@ export interface GitHubPullRequestResult {
   mergeable?: boolean | null;
 }
 
+export interface GitHubPullRequestFilesResult {
+  files: string[];
+  incomplete: boolean;
+}
+
 export interface GitHubCompareResult {
   status: string;
   aheadBy: number;
@@ -762,6 +767,27 @@ export class GitHubClient {
       baseSha: pr.base?.sha ?? null,
       mergeable: pr.mergeable ?? null,
     };
+  }
+
+  async listPullRequestFilesDetailed(
+    prNumber: number,
+    options?: { maxPages?: number }
+  ): Promise<GitHubPullRequestFilesResult> {
+    if (!Number.isInteger(prNumber) || prNumber <= 0) {
+      throw new GitHubIntegrationError(400, "GITHUB_INVALID_PR", "Invalid pull request number.");
+    }
+    const maxPages = Math.max(1, Math.min(4, options?.maxPages ?? 2));
+    const files: string[] = [];
+    let incomplete = false;
+    for (let page = 1; page <= maxPages; page++) {
+      const batch = await this.requestJson<Array<{ filename?: string }>>(
+        this.repoPath(`/pulls/${prNumber}/files?per_page=100&page=${page}`)
+      );
+      for (const item of batch) if (item.filename) files.push(item.filename);
+      if (batch.length < 100) break;
+      if (page === maxPages) incomplete = true;
+    }
+    return { files, incomplete };
   }
 
   async updatePullRequest(
