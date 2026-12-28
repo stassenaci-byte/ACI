@@ -74,7 +74,9 @@ data class CachedTurnEntity(
     val evalFlagsJson: String?,
     val evalIssuesJson: String?,
     val evalProposalId: String?,
-    val retrievedMemoryCount: Int
+    val retrievedMemoryCount: Int,
+    val retrievedImagesJson: String = "[]",
+    val toolInvocationsJson: String = "[]"
 )
 
 @Entity(tableName = "cached_memory_items")
@@ -192,7 +194,7 @@ interface CachedMemoryDao {
         CachedTurnEntity::class,
         CachedMemoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AciDatabase : RoomDatabase() {
@@ -269,6 +271,13 @@ abstract class AciDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_turns ADD COLUMN retrievedImagesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE cached_turns ADD COLUMN toolInvocationsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         fun getInstance(context: Context): AciDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -276,7 +285,7 @@ abstract class AciDatabase : RoomDatabase() {
                     AciDatabase::class.java,
                     "aci_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

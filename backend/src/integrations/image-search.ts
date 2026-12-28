@@ -36,21 +36,40 @@ const IMAGE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
 
+const MAX_REDIRECT_HOPS = 3;
+
 const PRIVATE_HOST_PATTERNS = [
   /^localhost$/i,
+  /\.localhost$/i,
   /\.local$/i,
   /\.internal$/i,
   /^127\./,
   /^10\./,
   /^192\.168\./,
   /^169\.254\./,
+  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
   /^172\.(1[6-9]|2\d|3[0-1])\./,
   /^0\./,
+  /^\[?::\]?$/,
   /^\[?::1\]?$/,
+  /^\[?::ffff:/i,
   /^\[?fe80:/i,
   /^\[?fc00:/i,
   /^\[?fd/i,
+  /^(?:0x[0-9a-f]+|\d+)$/i,
 ];
+
+const UNRENDERABLE_MIME_TYPES = new Set([
+  "image/svg+xml",
+  "image/tiff",
+  "image/x-tiff",
+  "image/vnd.djvu",
+  "image/x-djvu",
+  "image/x-xcf",
+  "application/pdf",
+]);
+
+const UNRENDERABLE_EXTENSION_RE = /\.(svgz?|tiff?|pdf|djvu|xcf)(?:$|[?#])/i;
 
 export function isSafeHttpsUrl(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== "string") return null;
@@ -60,9 +79,12 @@ export function isSafeHttpsUrl(raw: string | null | undefined): string | null {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") return null;
     if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== "443") return null;
     const host = parsed.hostname.toLowerCase();
-    if (!host || !host.includes(".")) {
-      if (!host.includes(":")) return null;
+    if (!host || (!host.includes(".") && !host.includes(":"))) return null;
+    if (host.startsWith("[") && host.endsWith("]")) {
+      const inner = host.slice(1, -1);
+      if (inner === "::" || inner === "::1" || inner.startsWith("::ffff:")) return null;
     }
     if (PRIVATE_HOST_PATTERNS.some((re) => re.test(host))) return null;
     if (host === "metadata.google.internal") return null;
@@ -70,6 +92,27 @@ export function isSafeHttpsUrl(raw: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+export function isRenderableRasterImageUrl(
+  rawUrl: string | null | undefined,
+  mimeType?: string | null
+): boolean {
+  if (!rawUrl) return false;
+  if (mimeType) {
+    const normalizedMime = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (normalizedMime) {
+      if (UNRENDERABLE_MIME_TYPES.has(normalizedMime)) return false;
+      if (!normalizedMime.startsWith("image/")) return false;
+    }
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (UNRENDERABLE_EXTENSION_RE.test(parsed.pathname)) return false;
+  } catch {
+    return false;
+  }
+  return true;
 }
 
 function isCommercialLicense(license: string): boolean {
@@ -133,6 +176,70 @@ function computeRelevanceScore(
   return score;
 }
 
+function describeHttpFailure(resp: Response): string {
+  if (resp.status === 429) {
+    const retryAfter = resp.headers.get("retry-after")?.trim();
+    return retryAfter ? `HTTP 429 rate limited (retry after ${retryAfter}s)` : "HTTP 429 rate limited";
+  }
+  if (resp.status === 403) {
+    return "HTTP 403 access denied";
+  }
+  if (resp.status >= 500) {
+    return `HTTP ${resp.status} upstream server error`;
+  }
+  return `HTTP ${resp.status}`;
+}
+
+async function fetchWithSafeRedirects(
+  initialUrl: string,
+  fetchImpl: typeof fetch,
+  init: Omit<RequestInit, "redirect" | "signal">,
+  signal: AbortSignal
+): Promise<{ response: Response; finalUrl: string }> {
+  let currentUrl = isSafeHttpsUrl(initialUrl);
+  if (!currentUrl) {
+    throw new Error("Only safe public HTTPS image URLs are allowed.");
+  }
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const resp = await fetchImpl(currentUrl, {
+      ...init,
+      redirect: "manual",
+      signal,
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get("location")?.trim();
+      if (!location) {
+        throw new Error(`Redirect response (${resp.status}) missing Location header.`);
+      }
+      if (hop === MAX_REDIRECT_HOPS) {
+        throw new Error("Too many redirects while fetching remote resource.");
+      }
+      let resolved: string;
+      try {
+        resolved = new URL(location, currentUrl).toString();
+      } catch {
+        throw new Error("Invalid redirect URL.");
+      }
+      const safeNext = isSafeHttpsUrl(resolved);
+      if (!safeNext) {
+        throw new Error("Redirected URL failed safety verification.");
+      }
+      currentUrl = safeNext;
+      continue;
+    }
+    if (resp.url && !isSafeHttpsUrl(resp.url)) {
+      throw new Error("Redirected URL failed safety verification.");
+    }
+    return {
+      response: resp,
+      finalUrl: resp.url && isSafeHttpsUrl(resp.url) ? resp.url : currentUrl,
+    };
+  }
+
+  throw new Error("Too many redirects while fetching remote resource.");
+}
+
 async function fetchJsonWithTimeout(
   url: string,
   fetchImpl: typeof fetch,
@@ -141,18 +248,35 @@ async function fetchJsonWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetchImpl(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "ACI-Android/1.0 (+https://github.com/stassenaci-byte/ACI)",
+    const { response: resp } = await fetchWithSafeRedirects(
+      url,
+      fetchImpl,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "ACI-Android/1.2 (+https://github.com/stassenaci-byte/ACI)",
+        },
       },
-      signal: controller.signal,
-    });
+      controller.signal
+    );
     if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
+      throw new Error(describeHttpFailure(resp));
     }
-    return await resp.json();
+    const rawText = await resp.text();
+    if (!rawText.trim()) {
+      throw new Error("Empty JSON response");
+    }
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      throw new Error("Invalid JSON response");
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -202,9 +326,13 @@ async function searchOpenverse(
 
   for (const item of results) {
     const originalUrl = isSafeHttpsUrl(item.url);
-    const thumbUrl = isSafeHttpsUrl(item.thumbnail) ?? originalUrl;
-    const sourcePage = isSafeHttpsUrl(item.foreign_landing_url) ?? originalUrl;
-    if (!originalUrl || !thumbUrl || !sourcePage) continue;
+    const rawThumb = isSafeHttpsUrl(item.thumbnail);
+    const validOriginal = originalUrl && isRenderableRasterImageUrl(originalUrl) ? originalUrl : null;
+    const validThumb = rawThumb && isRenderableRasterImageUrl(rawThumb) ? rawThumb : null;
+    const finalOriginal = validOriginal ?? validThumb;
+    const finalThumb = validThumb ?? validOriginal;
+    const sourcePage = isSafeHttpsUrl(item.foreign_landing_url) ?? finalOriginal;
+    if (!finalOriginal || !finalThumb || !sourcePage) continue;
 
     const licenseBase = (item.license ?? "unknown").toUpperCase();
     const license = item.license_version ? `${licenseBase} ${item.license_version}` : licenseBase;
@@ -227,8 +355,8 @@ async function searchOpenverse(
     out.push({
       id: `ov_${item.id ?? crypto.randomUUID()}`,
       title,
-      thumbnail_url: thumbUrl,
-      original_url: originalUrl,
+      thumbnail_url: finalThumb,
+      original_url: finalOriginal,
       source_page_url: sourcePage,
       source_name: (item.source || item.provider || "Openverse").slice(0, 60),
       provider: "openverse",
@@ -254,6 +382,7 @@ interface WikimediaPage {
     url?: string;
     thumburl?: string;
     descriptionurl?: string;
+    mime?: string;
     width?: number;
     height?: number;
     extmetadata?: {
@@ -284,7 +413,7 @@ async function searchWikimediaCommons(
     gsrlimit: String(Math.min(20, Math.max(6, limit * 2))),
     gsrsearch: `${query} filetype:bitmap`,
     prop: "imageinfo",
-    iiprop: "url|size|extmetadata",
+    iiprop: "url|size|mime|extmetadata",
     iiurlwidth: "480",
     origin: "*",
   });
@@ -306,9 +435,14 @@ async function searchWikimediaCommons(
     const info = page.imageinfo?.[0];
     if (!info) continue;
     const originalUrl = isSafeHttpsUrl(info.url);
-    const thumbUrl = isSafeHttpsUrl(info.thumburl) ?? originalUrl;
-    const sourcePage = isSafeHttpsUrl(info.descriptionurl) ?? originalUrl;
-    if (!originalUrl || !thumbUrl || !sourcePage) continue;
+    const rawThumb = isSafeHttpsUrl(info.thumburl);
+    const validOriginal =
+      originalUrl && isRenderableRasterImageUrl(originalUrl, info.mime) ? originalUrl : null;
+    const validThumb = rawThumb && isRenderableRasterImageUrl(rawThumb) ? rawThumb : null;
+    const finalOriginal = validOriginal ?? validThumb;
+    const finalThumb = validThumb ?? validOriginal;
+    const sourcePage = isSafeHttpsUrl(info.descriptionurl) ?? finalOriginal;
+    if (!finalOriginal || !finalThumb || !sourcePage) continue;
 
     const meta = info.extmetadata ?? {};
     const license = stripHtmlTags(meta.LicenseShortName?.value) || "Wikimedia Commons";
@@ -322,8 +456,8 @@ async function searchWikimediaCommons(
     out.push({
       id: `wm_${page.pageid ?? crypto.randomUUID()}`,
       title,
-      thumbnail_url: thumbUrl,
-      original_url: originalUrl,
+      thumbnail_url: finalThumb,
+      original_url: finalOriginal,
       source_page_url: sourcePage,
       source_name: "Wikimedia Commons",
       provider: "wikimedia",
@@ -382,17 +516,38 @@ export async function searchPublicImages(
       try {
         const parsed = JSON.parse(cachedRow.results_json) as ImageSearchCandidate[];
         if (Array.isArray(parsed)) {
-          return {
-            query,
-            license_filter: licenseFilter,
-            source_filter: sourceFilter,
-            cached: true,
-            cache_age_seconds: Math.max(0, Math.round((nowMs - cachedRow.fetched_at) / 1000)),
-            providers_queried: cachedRow.source_id.split(",").filter(Boolean),
-            warnings: [],
-            candidates: parsed.slice(0, limit),
-            fetched_at: cachedRow.fetched_at,
-          };
+          const safeCached = parsed
+            .map((c) => {
+              const safeOrig = isSafeHttpsUrl(c?.original_url);
+              const safeThumb = isSafeHttpsUrl(c?.thumbnail_url);
+              const validOrig = safeOrig && isRenderableRasterImageUrl(safeOrig) ? safeOrig : null;
+              const validThumb = safeThumb && isRenderableRasterImageUrl(safeThumb) ? safeThumb : null;
+              const finalOrig = validOrig ?? validThumb;
+              const finalThumb = validThumb ?? validOrig;
+              if (!finalOrig || !finalThumb) return null;
+              const safePage = isSafeHttpsUrl(c?.source_page_url) ?? finalOrig;
+              return {
+                ...c,
+                original_url: finalOrig,
+                thumbnail_url: finalThumb,
+                source_page_url: safePage,
+                license_url: isSafeHttpsUrl(c?.license_url),
+              };
+            })
+            .filter((c): c is ImageSearchCandidate => c !== null);
+          if (safeCached.length > 0 || parsed.length === 0) {
+            return {
+              query,
+              license_filter: licenseFilter,
+              source_filter: sourceFilter,
+              cached: true,
+              cache_age_seconds: Math.max(0, Math.round((nowMs - cachedRow.fetched_at) / 1000)),
+              providers_queried: cachedRow.source_id.split(",").filter(Boolean),
+              warnings: [],
+              candidates: safeCached.slice(0, limit),
+              fetched_at: cachedRow.fetched_at,
+            };
+          }
         }
       } catch {
         // Corrupt cache entry ignored; refetch live.
@@ -419,8 +574,8 @@ export async function searchPublicImages(
     }
   }
 
-  // Query Wikimedia Commons when explicitly requested or when Openverse returned few results.
-  if (shouldTryWikimedia && (sourceFilter === "wikimedia" || candidates.length < Math.min(limit, 4))) {
+  // Query Wikimedia Commons when explicitly requested or to fill up to the requested limit.
+  if (shouldTryWikimedia && (sourceFilter === "wikimedia" || candidates.length < limit)) {
     providersQueried.push("wikimedia");
     try {
       const wm = await searchWikimediaCommons(query, limit, licenseFilter, fetchImpl);
@@ -509,21 +664,21 @@ export async function fetchSafeImageAsBase64(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const resp = await fetchImpl(safeUrl, {
-      method: "GET",
-      // Reject redirects so a provider URL cannot redirect the Worker to a private host.
-      redirect: "error",
-      headers: {
-        Accept: "image/jpeg,image/png,image/webp,image/gif,image/*",
-        "User-Agent": "ACI-Android/1.0 (+https://github.com/stassenaci-byte/ACI)",
+    // Manually validate every redirect hop so safe CDN redirects work while private/loopback hops are blocked.
+    const { response: resp, finalUrl } = await fetchWithSafeRedirects(
+      safeUrl,
+      fetchImpl,
+      {
+        method: "GET",
+        headers: {
+          Accept: "image/jpeg,image/png,image/webp,image/gif,image/*",
+          "User-Agent": "ACI-Android/1.2 (+https://github.com/stassenaci-byte/ACI)",
+        },
       },
-      signal: controller.signal,
-    });
+      controller.signal
+    );
     if (!resp.ok) {
-      throw new Error(`Image fetch failed with HTTP ${resp.status}.`);
-    }
-    if (resp.url && !isSafeHttpsUrl(resp.url)) {
-      throw new Error("Redirected image URL failed safety verification.");
+      throw new Error(`Image fetch failed with ${describeHttpFailure(resp)}.`);
     }
     const contentType = (resp.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     if (!contentType.startsWith("image/")) {
@@ -544,8 +699,13 @@ export async function fetchSafeImageAsBase64(
       base64: arrayBufferToBase64(buf),
       mimeType: contentType,
       byteSize: buf.byteLength,
-      safeUrl: resp.url && isSafeHttpsUrl(resp.url) ? resp.url : safeUrl,
+      safeUrl: finalUrl,
     };
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Image fetch timed out.");
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }

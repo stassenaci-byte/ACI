@@ -7,7 +7,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.Coil
 import com.example.core.di.AciAppContainer
+import com.example.core.media.AciImageLoader
 import com.example.ui.AciAppShell
 import com.example.ui.AciViewModel
 import com.example.ui.theme.AciTheme
@@ -22,6 +24,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        Coil.setImageLoader(AciImageLoader.get(applicationContext))
         setContent {
             AciTheme {
                 val aciViewModel: AciViewModel = viewModel(

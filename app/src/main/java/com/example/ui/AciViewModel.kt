@@ -1630,6 +1630,7 @@ class AciViewModel(
 
     fun updateImageSearchQuery(query: String) = imageStudioController.updateSearchQuery(query)
     fun updateImageLicenseFilter(license: String) = imageStudioController.updateLicenseFilter(license)
+    fun updateImageSourceFilter(source: String) = imageStudioController.updateSourceFilter(source)
     fun searchPublicImages(bypassCache: Boolean = false) = imageStudioController.searchImages(bypassCache)
     fun toggleCompareImage(candidateId: String) = imageStudioController.toggleCompareCandidate(candidateId)
     fun selectImageCandidate(candidate: ImageSearchCandidate) = imageStudioController.selectCandidateForInspect(candidate)

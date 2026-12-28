@@ -1,8 +1,7 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -37,6 +36,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.model.MicroworkerUiState
 import com.example.ui.components.AciCard
+import com.example.ui.components.AciClipboard
+import com.example.ui.components.ClipboardCopyResult
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AciBlueBright
 import com.example.ui.theme.AciBlueContainer
@@ -360,8 +361,11 @@ fun MicroworkerAssistSection(
 }
 
 private fun copyProofToClipboard(context: Context, text: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard?.setPrimaryClip(ClipData.newPlainText("Microworker proof draft", text))
+    val message = when (val result = AciClipboard.copyPlainText(context, "Microworker proof draft", text)) {
+        is ClipboardCopyResult.Success -> "Draft copied"
+        is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
+    }
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
 
 internal fun suitabilityColors(suitability: String) = when (suitability.lowercase(Locale.US)) {

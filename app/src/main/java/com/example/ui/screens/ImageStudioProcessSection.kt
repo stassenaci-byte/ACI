@@ -50,6 +50,7 @@ import com.example.core.model.ImageStudioUiState
 import com.example.core.model.LocalImageOutputFormat
 import com.example.core.model.VisionAnalysisResult
 import com.example.ui.components.AciCard
+import com.example.ui.components.AciRemoteImage
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AciBlueBright
 import com.example.ui.theme.AciBlueContainer
@@ -103,8 +104,8 @@ fun ImageStudioProcessSection(
         }
     }
 
-    val activePreviewModel: Any? = state.pickedLocalUriString?.let { Uri.parse(it) }
-        ?: state.activeCandidate?.thumbnailUrl?.ifBlank { state.activeCandidate.originalUrl }
+    val localPreviewUri = state.pickedLocalUriString?.let { Uri.parse(it) }
+    val remotePreviewCandidate = if (localPreviewUri == null) state.activeCandidate else null
     val activeLabel = state.pickedLocalName
         ?: state.activeCandidate?.title
         ?: "No image selected yet"
@@ -115,11 +116,25 @@ fun ImageStudioProcessSection(
             Spacer(modifier = Modifier.height(4.dp))
             Text(activeLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(8.dp))
-            if (activePreviewModel != null) {
+            if (localPreviewUri != null) {
                 AsyncImage(
-                    model = activePreviewModel,
+                    model = localPreviewUri,
                     contentDescription = activeLabel,
                     contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 10f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StatusIdleContainer)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            } else if (remotePreviewCandidate != null) {
+                AciRemoteImage(
+                    thumbnailUrl = remotePreviewCandidate.thumbnailUrl,
+                    originalUrl = remotePreviewCandidate.originalUrl,
+                    contentDescription = activeLabel,
+                    contentScale = ContentScale.Fit,
+                    testTagPrefix = "image_process_preview",
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 10f)
@@ -210,7 +225,7 @@ fun ImageStudioProcessSection(
             Spacer(modifier = Modifier.height(8.dp))
             Button(
                 onClick = onAnalyzeActiveImage,
-                enabled = isBackendConfigured && !state.isAnalyzingVision && activePreviewModel != null,
+                enabled = isBackendConfigured && !state.isAnalyzingVision && (localPreviewUri != null || remotePreviewCandidate != null),
                 colors = ButtonDefaults.buttonColors(containerColor = AciBluePrimary),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()

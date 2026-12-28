@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Add
@@ -41,14 +42,14 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudQueue
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
@@ -99,11 +100,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.audio.AciTtsPlayer
 import com.example.core.audio.rememberAciTtsPlayer
+import com.example.core.media.ImageUrlSafety
 import com.example.core.model.AiConfigInfo
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.ConversationSummary
@@ -117,9 +119,13 @@ import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
 import com.example.ui.AttachedDriveFile
 import com.example.ui.components.AciCard
+import com.example.ui.components.AciClipboard
+import com.example.ui.components.AciRemoteImage
+import com.example.ui.components.ClipboardCopyResult
 import com.example.ui.components.EndpointSummaryRow
 import com.example.ui.components.OfflineDeviceWarningBanner
 import com.example.ui.components.StatusPill
+import kotlinx.coroutines.delay
 import com.example.ui.theme.AciBlueBright
 import com.example.ui.theme.AciBlueContainer
 import com.example.ui.theme.AciBluePrimary
@@ -191,7 +197,8 @@ fun HomeScreen(
     onSelectProvider: (String) -> Unit = {},
     openaiAllowedModels: List<String> = emptyList(),
     openaiPaidEnabled: Boolean = false,
-    openaiConfigured: Boolean = false
+    openaiConfigured: Boolean = false,
+    onCopyFeedback: ((String) -> Unit)? = null
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
     var showModelDialog by remember { mutableStateOf(false) }
@@ -276,7 +283,9 @@ fun HomeScreen(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("chat_message_list")
             ) {
                 item(key = "network_warning") {
                     OfflineDeviceWarningBanner(networkStatus = networkStatus)
@@ -540,7 +549,8 @@ fun HomeScreen(
                         ConversationTurnCard(
                             turn = turn,
                             onRetryTurn = onRetryTurn,
-                            ttsPlayer = ttsPlayer
+                            ttsPlayer = ttsPlayer,
+                            onCopyFeedback = onCopyFeedback
                         )
                     }
                 }
@@ -1357,7 +1367,8 @@ private fun HomeWelcomeSurface(
 private fun ConversationTurnCard(
     turn: ConversationTurn,
     onRetryTurn: (ConversationTurn) -> Unit,
-    ttsPlayer: AciTtsPlayer
+    ttsPlayer: AciTtsPlayer,
+    onCopyFeedback: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val timeText = remember(turn.timestampMillis) {
@@ -1385,11 +1396,13 @@ private fun ConversationTurnCard(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = turn.content,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = turn.content,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
                         if (turn.attachedFileNames.isNotEmpty()) {
                             Text(
                                 text = "Attached: ${turn.attachedFileNames.joinToString()}",
@@ -1442,6 +1455,14 @@ private fun ConversationTurnCard(
             }
         }
         TurnRole.Assistant -> {
+            var copyState by remember(turn.id, turn.content) { mutableStateOf<ClipboardCopyResult?>(null) }
+            LaunchedEffect(copyState) {
+                if (copyState != null) {
+                    delay(2200)
+                    copyState = null
+                }
+            }
+
             AciCard(elevated = false) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1475,98 +1496,136 @@ private fun ConversationTurnCard(
                             )
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        val usageText = turn.usage?.let {
-                            "${it.totalTokens} tok" + (turn.latencyMs?.let { ms -> " · ${ms}ms" } ?: "")
-                        }
-                        Text(
-                            text = if (usageText != null) "$usageText · $timeText" else timeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val isSpeakingThisTurn = ttsPlayer.activeUtteranceId == turn.id && ttsPlayer.isSpeaking
-                        IconButton(
-                            onClick = {
-                                if (isSpeakingThisTurn) {
-                                    ttsPlayer.stop()
-                                } else {
-                                    ttsPlayer.speak(turn.content, turn.id)
-                                }
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("read_aloud_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isSpeakingThisTurn) {
-                                    Icons.Outlined.Stop
-                                } else {
-                                    Icons.AutoMirrored.Outlined.VolumeUp
-                                },
-                                contentDescription = stringResource(
-                                    if (isSpeakingThisTurn) R.string.cd_stop_aloud else R.string.cd_read_aloud
-                                ),
-                                tint = if (isSpeakingThisTurn) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val copied = runCatching {
-                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                        ?: error("Clipboard service unavailable")
-                                    clipboard.setPrimaryClip(
-                                        ClipData.newPlainText("ACI Response", turn.content)
-                                    )
-                                }.isSuccess
-                                Toast.makeText(
-                                    context,
-                                    if (copied) "Response copied" else "Could not access clipboard",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("copy_response_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ContentCopy,
-                                contentDescription = "Copy response",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                    val usageText = turn.usage?.let {
+                        "${it.totalTokens} tok" + (turn.latencyMs?.let { ms -> " · ${ms}ms" } ?: "")
                     }
+                    Text(
+                        text = if (usageText != null) "$usageText · $timeText" else timeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = turn.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                val copied = runCatching {
-                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                        ?: error("Clipboard service unavailable")
-                                    clipboard.setPrimaryClip(
-                                        ClipData.newPlainText("ACI Response", turn.content)
-                                    )
-                                }.isSuccess
-                                Toast.makeText(
-                                    context,
-                                    if (copied) "Response copied" else "Could not access clipboard",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                SelectionContainer {
+                    Text(
+                        text = turn.content,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("response_text")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val isCopySuccess = copyState is ClipboardCopyResult.Success
+                    val isCopyFailure = copyState is ClipboardCopyResult.Failure
+                    OutlinedButton(
+                        onClick = {
+                            val result = AciClipboard.copyPlainText(
+                                context = context,
+                                label = "ACI Response",
+                                text = turn.content
+                            )
+                            copyState = result
+                            val message = when (result) {
+                                is ClipboardCopyResult.Success -> "Response copied"
+                                is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
+                            }
+                            if (onCopyFeedback != null) {
+                                onCopyFeedback(message)
+                            } else {
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                isCopySuccess -> StatusVerified
+                                isCopyFailure -> StatusError
+                                else -> CharcoalHairline
+                            }
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
+                            .testTag("copy_response_button")
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isCopySuccess -> Icons.Outlined.Check
+                                isCopyFailure -> Icons.Outlined.ErrorOutline
+                                else -> Icons.Outlined.ContentCopy
+                            },
+                            contentDescription = "Copy response",
+                            tint = when {
+                                isCopySuccess -> StatusVerified
+                                isCopyFailure -> StatusError
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = when {
+                                isCopySuccess -> "Copied"
+                                isCopyFailure -> "Copy failed"
+                                else -> "Copy"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                isCopySuccess -> StatusVerified
+                                isCopyFailure -> StatusError
+                                else -> MaterialTheme.colorScheme.onSurface
                             }
                         )
-                        .testTag("response_text")
-                )
+                    }
+
+                    val isSpeakingThisTurn = ttsPlayer.activeUtteranceId == turn.id && ttsPlayer.isSpeaking
+                    OutlinedButton(
+                        onClick = {
+                            if (isSpeakingThisTurn) {
+                                ttsPlayer.stop()
+                            } else {
+                                ttsPlayer.speak(turn.content, turn.id)
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, if (isSpeakingThisTurn) AciBlueBright else CharcoalHairline),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
+                            .testTag("read_aloud_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeakingThisTurn) {
+                                Icons.Outlined.Stop
+                            } else {
+                                Icons.AutoMirrored.Outlined.VolumeUp
+                            },
+                            contentDescription = stringResource(
+                                if (isSpeakingThisTurn) R.string.cd_stop_aloud else R.string.cd_read_aloud
+                            ),
+                            tint = if (isSpeakingThisTurn) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = if (isSpeakingThisTurn) "Stop" else "Read aloud",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isSpeakingThisTurn) AciBlueBright else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
 
                 if (turn.retrievedMemoryCount > 0) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1586,17 +1645,18 @@ private fun ConversationTurnCard(
                             .testTag("chat_retrieved_images_row")
                     ) {
                         items(turn.retrievedImages, key = { it.id }) { img ->
+                            val safeSourceUrl = ImageUrlSafety.normalizeSafeHttpsUrl(img.sourcePageUrl)
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .widthIn(min = 160.dp, max = 180.dp)
-                                    .clickable {
-                                        if (img.sourcePageUrl.startsWith("https://")) {
+                                    .clickable(enabled = safeSourceUrl != null) {
+                                        if (safeSourceUrl != null) {
                                             runCatching {
                                                 context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(img.sourcePageUrl))
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(safeSourceUrl))
                                                 )
                                             }
                                         }
@@ -1604,10 +1664,12 @@ private fun ConversationTurnCard(
                                     .testTag("chat_retrieved_image_card")
                             ) {
                                 Column {
-                                    AsyncImage(
-                                        model = img.thumbnailUrl.ifBlank { img.originalUrl },
+                                    AciRemoteImage(
+                                        thumbnailUrl = img.thumbnailUrl,
+                                        originalUrl = img.originalUrl,
                                         contentDescription = img.title,
                                         contentScale = ContentScale.Crop,
+                                        testTagPrefix = "chat_image_${img.id}",
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(104.dp)

@@ -92,6 +92,11 @@ class ImageStudioController(
         _state.update { it.copy(licenseFilter = license) }
     }
 
+    fun updateSourceFilter(source: String) {
+        val normalized = if (source in setOf("all", "openverse", "wikimedia")) source else "all"
+        _state.update { it.copy(sourceFilter = normalized) }
+    }
+
     fun searchImages(bypassCache: Boolean = false) {
         val query = _state.value.searchQuery.trim()
         if (query.length < 2) {
@@ -99,6 +104,7 @@ class ImageStudioController(
             return
         }
         val license = _state.value.licenseFilter
+        val source = _state.value.sourceFilter
         scope.launch {
             val s = requireConfiguredAndSignedIn("searching public images") { msg ->
                 _state.update { it.copy(isSearching = false, searchError = msg) }
@@ -111,6 +117,7 @@ class ImageStudioController(
                     timeoutSeconds = s.timeoutSeconds,
                     query = query,
                     license = license,
+                    source = source,
                     limit = 12,
                     bypassCache = bypassCache
                 )
@@ -130,7 +137,17 @@ class ImageStudioController(
                         )
                     }
                     val cacheLabel = if (model.cached) "cached" else "live"
-                    onNotice("Found ${model.candidates.size} image(s) ($cacheLabel).")
+                    val notice = when {
+                        model.candidates.isEmpty() && model.warnings.isNotEmpty() ->
+                            "No images returned — ${model.warnings.first()}"
+                        model.candidates.isEmpty() ->
+                            "No matching licensed images found for \"$query\"."
+                        model.warnings.isNotEmpty() ->
+                            "Found ${model.candidates.size} image(s) ($cacheLabel) with warnings."
+                        else ->
+                            "Found ${model.candidates.size} image(s) ($cacheLabel)."
+                    }
+                    onNotice(notice)
                 }.onFailure { err ->
                     val msg = (err as? BackendApiException)?.message
                         ?: err.localizedMessage

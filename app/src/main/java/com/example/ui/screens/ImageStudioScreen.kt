@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -60,9 +62,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import com.example.core.media.ImageUrlSafety
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.ImageCropPreset
 import com.example.core.model.ImageRequirementAssessment
@@ -70,6 +73,7 @@ import com.example.core.model.ImageSearchCandidate
 import com.example.core.model.ImageStudioUiState
 import com.example.core.model.LocalImageOutputFormat
 import com.example.ui.components.AciCard
+import com.example.ui.components.AciRemoteImage
 import com.example.ui.components.HonestStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AciBlueBright
@@ -120,16 +124,17 @@ fun ImageStudioScreen(
     onProcessLocalImage: (File) -> Unit,
     onAttachCandidateToChat: (ImageSearchCandidate) -> Unit,
     onNavigateToSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSourceFilterChange: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isConfigured = connectionState !is BackendConnectionState.NotConfigured
     var selectedTab by remember { mutableStateOf(ImageStudioTab.Search) }
 
     val openHttpsUrl: (String) -> Unit = { rawUrl ->
-        if (rawUrl.startsWith("https://", ignoreCase = true)) {
+        ImageUrlSafety.normalizeSafeHttpsUrl(rawUrl)?.let { safeUrl ->
             runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)))
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
             }
         }
     }
@@ -222,12 +227,35 @@ fun ImageStudioScreen(
                             placeholder = { Text("e.g. modern workspace laptop desk") },
                             singleLine = true,
                             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    if (isConfigured && !state.isSearching) onSearchSubmit(false)
+                                }
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("image_search_input")
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        val filters = listOf("all" to "All", "commercial" to "Commercial", "public_domain" to "Public Domain")
+                        val sourceFilters = listOf("all" to "All Sources", "openverse" to "Openverse", "wikimedia" to "Wikimedia")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            sourceFilters.forEach { (key, label) ->
+                                FilterChip(
+                                    selected = state.sourceFilter == key,
+                                    onClick = { onSourceFilterChange(key) },
+                                    label = { Text(label) },
+                                    modifier = Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("image_source_filter_$key")
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val filters = listOf("all" to "All Licenses", "commercial" to "Commercial", "public_domain" to "Public Domain")
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -285,13 +313,34 @@ fun ImageStudioScreen(
                             }
                         }
                         state.searchError?.let { err ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StatusError,
-                                modifier = Modifier.testTag("image_search_error")
-                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                color = StatusErrorContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = err,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StatusError,
+                                        modifier = Modifier.testTag("image_search_error")
+                                    )
+                                    if (isConfigured && !state.isSearching && state.searchQuery.trim().length >= 2) {
+                                        OutlinedButton(
+                                            onClick = { onSearchSubmit(true) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("image_search_retry_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Retry Search")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -357,14 +406,20 @@ fun ImageStudioScreen(
                     }
 
                     if (result.candidates.isEmpty()) {
+                        val hasUpstreamWarning = result.warnings.isNotEmpty()
                         item(key = "img_empty_results") {
                             HonestStateCard(
-                                icon = Icons.Outlined.PhotoLibrary,
-                                title = "No Matching Images",
-                                body = "Try broader keywords or switch the license filter to All.",
-                                badgeLabel = "0 RESULTS",
+                                icon = if (hasUpstreamWarning) Icons.Outlined.WarningAmber else Icons.Outlined.PhotoLibrary,
+                                title = if (hasUpstreamWarning) "Image Provider Unavailable" else "No Matching Images",
+                                body = if (hasUpstreamWarning) {
+                                    result.warnings.joinToString("\n")
+                                } else {
+                                    "Try broader keywords, switch source to All Sources, or set license filter to All Licenses."
+                                },
+                                badgeLabel = if (hasUpstreamWarning) "UPSTREAM ERROR" else "0 RESULTS",
                                 actionLabel = "Try Fresh Search",
-                                onActionClick = { onSearchSubmit(true) }
+                                onActionClick = { onSearchSubmit(true) },
+                                actionTestTag = "image_empty_retry_button"
                             )
                         }
                     } else {
@@ -378,6 +433,7 @@ fun ImageStudioScreen(
                                     selectedTab = ImageStudioTab.InspectEdit
                                 },
                                 onOpenSource = { openHttpsUrl(candidate.sourcePageUrl) },
+                                onOpenLicense = { candidate.licenseUrl?.let(openHttpsUrl) },
                                 onAttachToChat = { onAttachCandidateToChat(candidate) }
                             )
                         }
@@ -491,10 +547,12 @@ private fun ComparisonStripCard(
                     modifier = Modifier.width(148.dp)
                 ) {
                     Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AsyncImage(
-                            model = c.thumbnailUrl.ifBlank { c.originalUrl },
+                        AciRemoteImage(
+                            thumbnailUrl = c.thumbnailUrl,
+                            originalUrl = c.originalUrl,
                             contentDescription = c.title,
                             contentScale = ContentScale.Crop,
+                            testTagPrefix = "image_compare_${c.id}",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(4f / 3f)
@@ -533,18 +591,23 @@ private fun ImageCandidateCard(
     onToggleCompare: () -> Unit,
     onInspect: () -> Unit,
     onOpenSource: () -> Unit,
+    onOpenLicense: () -> Unit,
     onAttachToChat: () -> Unit
 ) {
+    val safeSourceUrl = ImageUrlSafety.normalizeSafeHttpsUrl(candidate.sourcePageUrl)
+    val safeLicenseUrl = ImageUrlSafety.normalizeSafeHttpsUrl(candidate.licenseUrl)
     AciCard(modifier = Modifier.testTag("image_candidate_${candidate.id}")) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
-            AsyncImage(
-                model = candidate.thumbnailUrl.ifBlank { candidate.originalUrl },
+            AciRemoteImage(
+                thumbnailUrl = candidate.thumbnailUrl,
+                originalUrl = candidate.originalUrl,
                 contentDescription = candidate.title,
                 contentScale = ContentScale.Crop,
+                testTagPrefix = "image_thumb_${candidate.id}",
                 modifier = Modifier
                     .size(96.dp)
                     .clip(RoundedCornerShape(10.dp))
@@ -622,7 +685,7 @@ private fun ImageCandidateCard(
             }
             OutlinedButton(
                 onClick = onOpenSource,
-                enabled = candidate.sourcePageUrl.startsWith("https://", ignoreCase = true),
+                enabled = safeSourceUrl != null,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("image_source_${candidate.id}")
@@ -630,6 +693,18 @@ private fun ImageCandidateCard(
                 Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Source")
+            }
+            if (safeLicenseUrl != null) {
+                OutlinedButton(
+                    onClick = onOpenLicense,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("image_license_link_${candidate.id}")
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("License")
+                }
             }
             OutlinedButton(
                 onClick = onAttachToChat,

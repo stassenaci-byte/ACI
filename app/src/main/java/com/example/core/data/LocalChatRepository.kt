@@ -1,7 +1,9 @@
 package com.example.core.data
 
 import android.content.Context
+import com.example.core.model.ChatRetrievedImage
 import com.example.core.model.ChatSourceCitation
+import com.example.core.model.ChatToolInvocation
 import com.example.core.model.ChatUsageMetrics
 import com.example.core.model.ConversationSummary
 import com.example.core.model.ConversationTurn
@@ -127,8 +129,27 @@ class LocalChatRepository(context: Context) {
             !matchedByServer && !matchedByClient && isUnresolvedLocal
         }
 
+        val localByServerId = localExisting.mapNotNull { row ->
+            row.serverTurnId?.let { it to row }
+        }.toMap()
+        val localByLocalId = localExisting.associateBy { it.localId }
+
         val remoteEntities = remoteTurns.map { turn ->
-            turn.toEntity(conversationId = conversationId, serverTurnId = turn.id)
+            val matchingLocal = localByServerId[turn.id] ?: localByLocalId[turn.id]
+            val mergedImages = if (turn.retrievedImages.isNotEmpty()) {
+                turn.retrievedImages
+            } else {
+                decodeRetrievedImages(matchingLocal?.retrievedImagesJson)
+            }
+            val mergedTools = if (turn.toolInvocations.isNotEmpty()) {
+                turn.toolInvocations
+            } else {
+                decodeToolInvocations(matchingLocal?.toolInvocationsJson)
+            }
+            turn.copy(
+                retrievedImages = mergedImages,
+                toolInvocations = mergedTools
+            ).toEntity(conversationId = conversationId, serverTurnId = turn.id)
         }
         chatDao.deleteTurnsForConversation(conversationId)
         chatDao.upsertTurns(remoteEntities + preservedLocalOnly)
@@ -257,7 +278,9 @@ class LocalChatRepository(context: Context) {
                 linkedProposalId = evalProposalId
             )
         },
-        retrievedMemoryCount = retrievedMemoryCount
+        retrievedMemoryCount = retrievedMemoryCount,
+        retrievedImages = decodeRetrievedImages(retrievedImagesJson),
+        toolInvocations = decodeToolInvocations(toolInvocationsJson)
     )
 
     private fun ConversationTurn.toEntity(
@@ -287,7 +310,9 @@ class LocalChatRepository(context: Context) {
         evalFlagsJson = evaluation?.let { encodeStringList(it.flags) },
         evalIssuesJson = evaluation?.let { encodeStringList(it.issues) },
         evalProposalId = evaluation?.linkedProposalId,
-        retrievedMemoryCount = retrievedMemoryCount
+        retrievedMemoryCount = retrievedMemoryCount,
+        retrievedImagesJson = encodeRetrievedImages(retrievedImages),
+        toolInvocationsJson = encodeToolInvocations(toolInvocations)
     )
 
     private fun encodeStringList(values: List<String>): String {
@@ -341,6 +366,87 @@ class LocalChatRepository(context: Context) {
                             mimeType = obj.optString("mimeType").takeIf { it.isNotEmpty() },
                             groundingMode = obj.optString("groundingMode"),
                             excerptPreview = obj.optString("excerptPreview").takeIf { it.isNotEmpty() }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeRetrievedImages(images: List<ChatRetrievedImage>): String {
+        val arr = JSONArray()
+        images.forEach { img ->
+            arr.put(
+                JSONObject()
+                    .put("id", img.id)
+                    .put("title", img.title)
+                    .put("thumbnailUrl", img.thumbnailUrl)
+                    .put("originalUrl", img.originalUrl)
+                    .put("sourcePageUrl", img.sourcePageUrl)
+                    .put("provider", img.provider)
+                    .put("license", img.license)
+                    .put("attribution", img.attribution)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeRetrievedImages(raw: String?): List<ChatRetrievedImage> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val orig = obj.optString("originalUrl")
+                    val thumb = obj.optString("thumbnailUrl")
+                    if (id.isBlank() || (orig.isBlank() && thumb.isBlank())) continue
+                    add(
+                        ChatRetrievedImage(
+                            id = id,
+                            title = obj.optString("title"),
+                            thumbnailUrl = thumb,
+                            originalUrl = orig,
+                            sourcePageUrl = obj.optString("sourcePageUrl"),
+                            provider = obj.optString("provider"),
+                            license = obj.optString("license"),
+                            attribution = obj.optString("attribution")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeToolInvocations(tools: List<ChatToolInvocation>): String {
+        val arr = JSONArray()
+        tools.forEach { tool ->
+            val obj = JSONObject()
+                .put("tool", tool.tool)
+                .put("status", tool.status)
+                .put("summary", tool.summary)
+            tool.errorCode?.let { obj.put("errorCode", it) }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun decodeToolInvocations(raw: String?): List<ChatToolInvocation> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("tool")
+                    if (name.isBlank()) continue
+                    add(
+                        ChatToolInvocation(
+                            tool = name,
+                            status = obj.optString("status"),
+                            summary = obj.optString("summary"),
+                            errorCode = obj.optString("errorCode").takeIf { it.isNotEmpty() }
                         )
                     )
                 }

@@ -150,9 +150,9 @@ class PersistentMemoryAndroidTest {
         )
         openHelper.writableDatabase.close()
 
-        // Open with Room v2 and verify MIGRATION_1_2 preserves existing staged_files & enables new DAOs
+        // Open with Room v3 and verify MIGRATION_1_2 + MIGRATION_2_3 preserve existing staged_files & enable DAOs
         val roomDb = Room.databaseBuilder(context, AciDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AciDatabase.MIGRATION_1_2)
+            .addMigrations(AciDatabase.MIGRATION_1_2, AciDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {

@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -83,6 +84,7 @@ import com.example.ui.theme.AciBlueBright
 import com.example.ui.theme.AciBlueContainer
 import com.example.ui.theme.CharcoalBase
 import com.example.ui.theme.CharcoalHairlineSubtle
+import kotlinx.coroutines.launch
 
 object AciRoutes {
     const val ROUTE_HOME = "home"
@@ -166,6 +168,7 @@ fun AciAppShell(viewModel: AciViewModel) {
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
 
     val deviceNetworkStatus by viewModel.deviceNetworkStatus.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -477,7 +480,10 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onSelectProvider = viewModel::selectChatProvider,
                                 openaiAllowedModels = aiUsage.openaiAllowedModels,
                                 openaiPaidEnabled = aiUsage.settings.openaiPaidEnabled,
-                                openaiConfigured = aiUsage.openaiConfigured
+                                openaiConfigured = aiUsage.openaiConfigured,
+                                onCopyFeedback = { message ->
+                                    uiScope.launch { snackbarHostState.showSnackbar(message) }
+                                }
                             )
                         }
 
@@ -821,6 +827,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 openaiConfigured = aiUsage.openaiConfigured,
                                 onSearchQueryChange = viewModel::updateImageSearchQuery,
                                 onLicenseFilterChange = viewModel::updateImageLicenseFilter,
+                                onSourceFilterChange = viewModel::updateImageSourceFilter,
                                 onSearchSubmit = viewModel::searchPublicImages,
                                 onToggleCompare = viewModel::toggleCompareImage,
                                 onSelectCandidate = viewModel::selectImageCandidate,

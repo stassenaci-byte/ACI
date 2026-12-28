@@ -144,6 +144,7 @@ data class LocalImageProcessResult(
 data class ImageStudioUiState(
     val searchQuery: String = "",
     val licenseFilter: String = "all",
+    val sourceFilter: String = "all",
     val isSearching: Boolean = false,
     val searchError: String? = null,
     val searchResult: ImageSearchResponseModel? = null,

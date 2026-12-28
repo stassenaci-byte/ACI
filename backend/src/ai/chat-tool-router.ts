@@ -91,16 +91,20 @@ function toRetrievedImage(c: ImageSearchCandidate): ChatRetrievedImage {
 
 function extractImageQuery(prompt: string): string {
   const cleaned = prompt
-    .replace(/\b(please|can you|could you|would you|i need|i want|help me|for me)\b/gi, " ")
     .replace(
-      /\b(find|search|show|display|fetch|get|retrieve|give|look up|pull up|generate|create|draw|paint|render|make|design)\b/gi,
+      /\b(please|can you|could you|would you|i need|i want|help me|for me|show me|find me|get me|give me|pull up|look up)\b/gi,
       " "
     )
     .replace(
-      /\b(an?|the|some|me|my|new|photorealistic|realistic|ai|generated|image|images|photo|photos|picture|pictures|pic|pics|visual|visuals|illustration|illustrations|artwork|art|drawing|wallpaper|stock|free|licensed)\b/gi,
+      /\b(find|search|show|display|fetch|get|retrieve|give|generate|create|draw|paint|render|make|design)\b/gi,
       " "
     )
-    .replace(/\b(of|about|for|with|depicting|showing)\b/gi, " ")
+    .replace(
+      /\b(an?|the|some|me|my|new|more|real|actual|public|photorealistic|realistic|ai|generated|image|images|photo|photos|photograph|photographs|picture|pictures|pic|pics|snapshot|snapshots|visual|visuals|illustration|illustrations|artwork|art|drawing|wallpaper|wallpapers|stock|free|licensed)\b/gi,
+      " "
+    )
+    .replace(/\b(of|about|for|with|depicting|showing|featuring)\b/gi, " ")
+    .replace(/\b\d+\b/g, " ")
     .replace(/[^\p{L}\p{N}\s-]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -110,22 +114,42 @@ function extractImageQuery(prompt: string): string {
 function isNeuralImageGenerationIntent(prompt: string): boolean {
   const lower = prompt.toLowerCase();
   const hasGenVerb = /\b(generate|create|draw|paint|render|make|synthesize|produce|imagine)\b/.test(lower);
-  const hasImageNoun = /\b(image|images|photo|photos|picture|pictures|artwork|illustration|portrait|wallpaper|render|dall-?e|imagen|midjourney|stable diffusion|diffusion)\b/.test(lower);
+  const hasImageNoun = /\b(image|images|photo|photos|photograph|photographs|picture|pictures|artwork|illustration|portrait|wallpaper|wallpapers|render|dall-?e|imagen|midjourney|stable diffusion|diffusion)\b/.test(lower);
   const explicitSvg = /\bsvg\b|\bvector\b|\bhtml\b|\bdiagram code\b/.test(lower);
   if (explicitSvg) return false;
   return hasGenVerb && hasImageNoun;
 }
 
 function isImageSearchIntent(prompt: string): boolean {
-  const lower = prompt.toLowerCase();
-  const asksAboutVisualCapabilityOnly =
-    /\bcan you\b.*\b(generate|display|search|find|show)\b.*\b(image|images|photo|picture)\b\??/.test(lower) &&
-    !/\b(of|for|about|showing|depicting)\b\s+[a-z0-9]/.test(lower);
-  if (asksAboutVisualCapabilityOnly) return false;
+  const lower = prompt.toLowerCase().trim();
+  const imageNounPattern =
+    /\b(image|images|photo|photos|photograph|photographs|picture|pictures|pic|pics|snapshot|snapshots|visual|visuals|illustration|illustrations|stock photo|logo|icon|thumbnail|diagram|wallpaper|wallpapers)\b/;
+  if (!imageNounPattern.test(lower)) return false;
 
-  const hasSearchVerb = /\b(find|search|show|display|fetch|get|retrieve|give me|look up|pull up|need|want)\b/.test(lower);
-  const hasImageNoun = /\b(image|images|photo|photos|picture|pictures|pic|pics|visual|visuals|illustration|stock photo|logo|icon|thumbnail|diagram)\b/.test(lower);
-  return hasSearchVerb && hasImageNoun;
+  const extractedSubject = extractImageQuery(prompt);
+  const isPureCapabilityQuestion =
+    /\b(can you|do you|are you able to)\b/.test(lower) &&
+    /\b(generate|display|search|find|show|retrieve|create)\b/.test(lower) &&
+    extractedSubject.length < 2;
+  if (isPureCapabilityQuestion) return false;
+
+  const hasSearchVerb =
+    /\b(find|search|show|display|fetch|get|retrieve|give me|look up|pull up|need|want|browse)\b/.test(lower);
+  if (hasSearchVerb) return true;
+
+  // Support verb-less direct requests such as "photos of Windhoek Namibia" or "Namib desert photos"
+  const hasDirectNounSubject =
+    /\b(images?|photos?|photographs?|pictures?|pics?|snapshots?|wallpapers?|illustrations?)\s+(of|for|about|showing|depicting|featuring|from)\s+[a-z0-9]/i.test(
+      lower
+    ) ||
+    (extractedSubject.length >= 2 &&
+      /\b(images?|photos?|photographs?|pictures?|pics?|snapshots?|wallpapers?|illustrations?)\b/i.test(
+        lower
+      ) &&
+      !/\b(what|why|how|explain|difference|between|compress|resize|crop|edit|format|convert|metadata|license)\b/i.test(
+        lower
+      ));
+  return hasDirectNounSubject;
 }
 
 function isCapabilityQuestion(prompt: string): boolean {
@@ -253,31 +277,47 @@ export async function routeAndExecuteChatTools(params: {
 
   if (searchIntent || genIntent) {
     const query = extractImageQuery(prompt);
-    if (query.length >= 2) {
+    if (query.length < 2) {
+      const missingQueryMsg =
+        "No image search subject was provided. Ask the user for a specific topic (for example: \"photos of Windhoek Namibia\").";
+      warnings.push(missingQueryMsg);
+      toolInvocations.push({
+        tool: "images.search",
+        status: "unavailable",
+        error_code: "IMAGE_QUERY_MISSING",
+        summary: missingQueryMsg,
+      });
+      contextSections.push(`TOOL RESULT — images.search (status: unavailable): ${missingQueryMsg}`);
+    } else {
       try {
         const res = await searchPublicImages(env.DB, {
           query,
-          limit: 4,
+          limit: 6,
           license: "all",
           source: "all",
           nowMs,
           fetchImpl,
         });
-        for (const c of res.candidates.slice(0, 4)) {
+        for (const c of res.candidates.slice(0, 6)) {
           retrievedImages.push(toRetrievedImage(c));
         }
         if (retrievedImages.length > 0) {
+          if (res.warnings.length > 0) {
+            warnings.push(...res.warnings);
+          }
           const lines = retrievedImages.map(
             (img, idx) =>
               `[${idx + 1}] "${img.title}" | provider=${img.provider} | license=${img.license} | attribution=${img.attribution} | original_url=${img.original_url} | source_page=${img.source_page_url}`
           );
+          const partialNote =
+            res.warnings.length > 0 ? `\nUpstream notes: ${res.warnings.join(" ")}` : "";
           contextSections.push(
-            `TOOL RESULT — images.search (query="${query}", found=${retrievedImages.length}, cached=${res.cached}):\n${lines.join("\n")}\nInclude these exact titles, attributions, and URLs faithfully; never invent extra image URLs.`
+            `TOOL RESULT — images.search (query="${query}", found=${retrievedImages.length}, cached=${res.cached}):\n${lines.join("\n")}${partialNote}\nInclude these exact titles, attributions, and URLs faithfully; never invent extra image URLs.`
           );
           toolInvocations.push({
             tool: "images.search",
             status: "ok",
-            summary: `Retrieved ${retrievedImages.length} licensed image(s) for "${query}" via ${res.providers_queried.join(", ") || "cache"}.`,
+            summary: `Retrieved ${retrievedImages.length} licensed image(s) for "${query}" via ${res.providers_queried.join(", ") || "cache"}${res.warnings.length > 0 ? ` (partial warnings: ${res.warnings.join(" ")})` : ""}.`,
           });
           for (const img of retrievedImages) {
             groundingSources.push({
