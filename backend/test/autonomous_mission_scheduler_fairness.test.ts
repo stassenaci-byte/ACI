@@ -45,18 +45,20 @@ test("mission progress summary reports stage counts and completion accurately", 
     { status: "awaiting_approval", task_type: "submit_pr", updated_at: 25 },
     { status: "failed_exhausted", task_type: "repair", updated_at: 40 },
     { status: "cancelled", task_type: "learn", updated_at: 5 },
+    { status: "paused", task_type: "analyze", updated_at: 15 },
   ] as unknown as Parameters<typeof summarizeMissionTaskProgress>[0];
 
   assert.deepEqual(summarizeMissionTaskProgress(tasks), {
-    total: 6,
+    total: 7,
     completed: 1,
     running: 1,
+    paused: 1,
     queued: 0,
     retry_scheduled: 1,
     awaiting_approval: 1,
     failed: 1,
     cancelled: 1,
-    completion_percent: 17,
+    completion_percent: 14,
     current_stage: "generate_code",
     latest_update_at: 40,
   });
