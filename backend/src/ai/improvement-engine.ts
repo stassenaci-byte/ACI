@@ -1716,7 +1716,7 @@ export async function runMissionSchedulerStep(
       const refreshed = await getProposalById(env.DB, ownerId, task.proposal_id);
       if (refreshed?.status === "awaiting_approval") {
         // Do NOT enqueue generate_code while awaiting owner approval — releaseApprovedProposalTasks queues it only after approval!
-        await env.DB
+        const released = await env.DB
           .prepare(
             `UPDATE improvement_tasks
              SET status = 'completed', lease_owner = NULL, locked_until = NULL,
@@ -1725,22 +1725,17 @@ export async function runMissionSchedulerStep(
           )
           .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId, leaseOwner)
           .run();
-        await env.DB
-          .prepare(
-            `UPDATE improvement_missions
-             SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-             WHERE id = ? AND owner_id = ?`
-          )
-          .bind(now, missionId, ownerId)
-          .run();
-        await setMissionStatus(
-          env.DB,
-          ownerId,
-          missionId,
-          "awaiting_approval",
-          `Plan ready for "${proposal.title}"; awaiting owner approval before code generation.`,
-          now
-        );
+        if (Number(released.meta?.changes ?? 0) === 1) {
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+          await setMissionStatus(
+            env.DB,
+            ownerId,
+            missionId,
+            "awaiting_approval",
+            `Plan ready for "${proposal.title}"; awaiting owner approval before code generation.`,
+            now
+          );
+        }
         return {
           status: "awaiting_approval",
           taskId: task.id,
@@ -1779,7 +1774,7 @@ export async function runMissionSchedulerStep(
       if (ci.overallStatus === "pending" || ci.overallStatus === "missing") {
         const exhausted = task.attempt_count >= task.max_attempts;
         if (exhausted) {
-          await env.DB
+          const released = await env.DB
             .prepare(
               `UPDATE improvement_tasks
                SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
@@ -1795,15 +1790,17 @@ export async function runMissionSchedulerStep(
               leaseOwner
             )
             .run();
-          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-          await setMissionStatus(
-            env.DB,
-            ownerId,
-            missionId,
-            "awaiting_approval",
-            `CI stayed ${ci.overallStatus}; owner review required.`,
-            now
-          );
+          if (Number(released.meta?.changes ?? 0) === 1) {
+            await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+            await setMissionStatus(
+              env.DB,
+              ownerId,
+              missionId,
+              "awaiting_approval",
+              `CI stayed ${ci.overallStatus}; owner review required.`,
+              now
+            );
+          }
           return {
             status: "failed_exhausted",
             taskId: task.id,
@@ -1812,7 +1809,7 @@ export async function runMissionSchedulerStep(
             message: `CI remained ${ci.overallStatus} after max attempts; paused for owner review.`,
           };
         }
-        await env.DB
+        const released = await env.DB
           .prepare(
             `UPDATE improvement_tasks
              SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
@@ -1828,7 +1825,9 @@ export async function runMissionSchedulerStep(
             leaseOwner
           )
           .run();
-        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        if (Number(released.meta?.changes ?? 0) === 1) {
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        }
         return {
           status: "retry_scheduled",
           taskId: task.id,
@@ -1882,7 +1881,7 @@ export async function runMissionSchedulerStep(
         if (exhausted) {
           return pauseForGate(`Repair waited for CI (${repair.diagnosis}) and reached max attempts.`);
         }
-        await env.DB
+        const released = await env.DB
           .prepare(
             `UPDATE improvement_tasks
              SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
@@ -1898,7 +1897,9 @@ export async function runMissionSchedulerStep(
             leaseOwner
           )
           .run();
-        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        if (Number(released.meta?.changes ?? 0) === 1) {
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        }
         return {
           status: "retry_scheduled",
           taskId: task.id,
