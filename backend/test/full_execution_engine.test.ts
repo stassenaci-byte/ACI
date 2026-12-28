@@ -13,7 +13,7 @@ import {
   WorkersAiProvider,
 } from "../src/ai/workers-ai.js";
 import { ProviderError } from "../src/ai/provider.js";
-import { runDueTasksBatch } from "../src/ai/task-executor.js";
+import { ownsLiveTaskLease, releaseTaskLease, runDueTasksBatch } from "../src/ai/task-executor.js";
 import { generateRealCreationArtifact } from "../src/creations/generators.js";
 import {
   extractOfficeOpenXmlText,
@@ -425,6 +425,36 @@ test("End-to-end creations API generates, downloads with SHA-256, versions v2 WA
   assert.equal(discJson.zero_cost_default, true);
   assert.ok(discJson.resources.length > 0);
   assert.ok(discJson.resources.every((r) => r.zero_cost_tier));
+});
+
+test("Task lease release is fenced to the current worker owner", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Lease fencing test",
+    taskType: "integration",
+  });
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+     VALUES (?, ?, 'worker-new', ?, 1, ?)`
+  ).bind(task.id, ownerId, now + 60_000, now).run();
+
+  assert.equal(await ownsLiveTaskLease(env.DB, ownerId, task.id, "worker-new", now), true);
+  assert.equal(await ownsLiveTaskLease(env.DB, ownerId, task.id, "worker-old", now), false);
+
+  await releaseTaskLease(env.DB, ownerId, task.id, "worker-old");
+  const leaseAfterStaleRelease = await env.DB.prepare(
+    "SELECT lease_owner FROM aci_task_leases WHERE task_id = ? AND owner_id = ?"
+  ).bind(task.id, ownerId).first<{ lease_owner: string }>();
+  assert.equal(leaseAfterStaleRelease?.lease_owner, "worker-new");
+
+  await releaseTaskLease(env.DB, ownerId, task.id, "worker-new");
+  const leaseAfterOwnerRelease = await env.DB.prepare(
+    "SELECT lease_owner FROM aci_task_leases WHERE task_id = ? AND owner_id = ?"
+  ).bind(task.id, ownerId).first<{ lease_owner: string }>();
+  assert.equal(leaseAfterOwnerRelease, null);
 });
 
 test("Autonomous task executor enforces approval gates, recovers stale leases, backs off retries, and executes AI + artifact tasks", async () => {
