@@ -861,6 +861,19 @@ test("atomic follow-up enqueue rejects a replaced parent lease", async () => {
   });
   assert.equal(staleInsert, false);
 
+  const expiredInsert = await enqueueImprovementTaskIfLeaseOwned(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "generate_code",
+    priority: 80,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+    parentTaskId: parent.id,
+    leaseOwner: "replacement-worker",
+    now: 700_000,
+  });
+  assert.equal(expiredInsert, false, "an expired lease must not enqueue even when its token still matches");
+
   const currentInsert = await enqueueImprovementTaskIfLeaseOwned(env.DB, {
     ownerId,
     missionId: mission.id,
