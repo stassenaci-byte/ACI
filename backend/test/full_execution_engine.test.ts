@@ -13,7 +13,7 @@ import {
   WorkersAiProvider,
 } from "../src/ai/workers-ai.js";
 import { ProviderError } from "../src/ai/provider.js";
-import { ownsLiveTaskLease, releaseTaskLease, runDueTasksBatch } from "../src/ai/task-executor.js";
+import { ownsLiveTaskLease, releaseTaskLease, runDueTasksBatch, startTaskLeaseHeartbeat } from "../src/ai/task-executor.js";
 import { generateRealCreationArtifact } from "../src/creations/generators.js";
 import {
   extractOfficeOpenXmlText,
@@ -455,6 +455,30 @@ test("Task lease release is fenced to the current worker owner", async () => {
     "SELECT lease_owner FROM aci_task_leases WHERE task_id = ? AND owner_id = ?"
   ).bind(task.id, ownerId).first<{ lease_owner: string }>();
   assert.equal(leaseAfterOwnerRelease, null);
+});
+
+test("Task lease heartbeat extends only the current worker's live lease", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Lease heartbeat test",
+    taskType: "integration",
+  });
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+     VALUES (?, ?, 'heartbeat-worker', ?, 1, ?)`
+  ).bind(task.id, ownerId, now + 5_000, now).run();
+
+  const heartbeat = startTaskLeaseHeartbeat(env.DB, ownerId, task.id, "heartbeat-worker", 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await heartbeat.stop();
+
+  const lease = await env.DB.prepare(
+    "SELECT leased_until FROM aci_task_leases WHERE task_id = ? AND owner_id = ?"
+  ).bind(task.id, ownerId).first<{ leased_until: number }>();
+  assert.ok(lease?.leased_until && lease.leased_until > now + 5_000);
 });
 
 test("Autonomous task executor enforces approval gates, recovers stale leases, backs off retries, and executes AI + artifact tasks", async () => {
