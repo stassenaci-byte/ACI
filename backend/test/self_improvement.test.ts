@@ -693,6 +693,24 @@ test("mission cancellation clears active leases and exposes a cancelled terminal
   }
   assert.ok(rows.results.some((row) => row.id === running.id));
   assert.ok(rows.results.some((row) => row.id === queued.id));
+
+  await assert.rejects(
+    enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: proposal.proposal.id,
+      taskType: "repair",
+      priority: 40,
+      targetFiles: ["backend/src/db/improvements.ts"],
+      now: 100001,
+    }),
+    /Cannot enqueue tasks for a missing or inactive mission/
+  );
+  const taskCount = await env.DB
+    .prepare("SELECT COUNT(*) AS count FROM improvement_tasks WHERE owner_id = ? AND mission_id = ?")
+    .bind(ownerId, mission.id)
+    .first<{ count: number }>();
+  assert.equal(Number(taskCount?.count ?? 0), 2);
 });
 
 test("mission lifecycle reconciles completed, exhausted, approval, and retry states", async () => {
