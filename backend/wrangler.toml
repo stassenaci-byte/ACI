@@ -6,11 +6,12 @@ main = "src/index.ts"
 compatibility_date = "2025-05-01"
 workers_dev = true
 
-# Always-on owner background scheduler. Cloudflare invokes the existing durable
-# mission/task scheduler even when the Android app is closed or offline. The
-# scheduler remains bounded by Worker plan limits, durable task leases, and AI quotas.
+# Autonomous owner background cycles run every five minutes, independent of the Android app.
+# Each tick advances at most one improvement mission task and uses bounded task batches,
+# durable leases, assessment cooldowns, provider quotas, and owner approval gates.
+# More frequent ticks improve mission responsiveness; they do not remove safety or quota limits.
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["*/5 * * * *"]
 
 [vars]
 ACI_VERSION = "0.1.0"
