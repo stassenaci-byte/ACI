@@ -237,7 +237,16 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
       if (prMatch && method === "GET") {
         const pr = state.pullRequests.get(Number(prMatch[1]));
         if (!pr) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
-        return new Response(JSON.stringify(pr), { status: 200 });
+        return new Response(JSON.stringify({
+          ...pr,
+          head: { ref: pr.head, sha: state.branches.get(pr.head) ?? null },
+          base: { ref: pr.base, sha: state.baseSha },
+        }), { status: 200 });
+      }
+
+      const prFilesMatch = path.match(/^\\/pulls\\/(\\d+)\\/files$/);
+      if (prFilesMatch && method === "GET") {
+        return new Response(JSON.stringify([{ filename: "backend/src/helper.ts" }]), { status: 200 });
       }
 
       // PR update
