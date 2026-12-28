@@ -17,6 +17,7 @@ import {
   prepareRoutedStream,
   RoutedOutageError,
 } from "../ai/routed-inference.js";
+import { executeCognitiveChatTurn } from "../ai/cognitive-chat.js";
 import {
   ProviderError,
   type InferenceMessage,
@@ -953,7 +954,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     }
 
     // 4b. Standard non-streaming request-response mode (routed with automatic failover)
-    const routed = await executeRoutedInference(ctx.env, inferenceReq, {
+    const routed = await executeCognitiveChatTurn(ctx.env, inferenceReq, {
       ownerId: auth.owner.ownerId,
       promptText: prompt,
       taskType: validatedTaskType,
