@@ -606,6 +606,45 @@ export class GitHubClient {
         validation.reason ?? "PR head must be an isolated improvement branch."
       );
     }
+    // Recover a PR created by a previous worker whose response or D1 write was lost.
+    // GitHub filters by exact head owner:branch and base; verify both again locally.
+    const existing = await this.requestJson<Array<{
+      number: number;
+      html_url: string;
+      state: string;
+      title: string;
+      draft?: boolean;
+      head?: { ref?: string; repo?: { full_name?: string } };
+      base?: { ref?: string };
+    }>>(this.repoPath(
+      `/pulls?state=open&head=${encodeURIComponent(`${this.owner}:${params.headBranch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=10`
+    ));
+    const exactMatches = existing.filter((candidate) =>
+      candidate.state === "open" &&
+      candidate.head?.ref === params.headBranch &&
+      candidate.head.repo?.full_name?.toLowerCase() === this.repo.toLowerCase() &&
+      candidate.base?.ref === this.baseBranch
+    );
+    if (exactMatches.length > 1) {
+      throw new GitHubIntegrationError(
+        409,
+        "GITHUB_DUPLICATE_BRANCH_PRS",
+        "Multiple open pull requests already exist for this exact improvement branch and base; refusing to create or select another."
+      );
+    }
+    if (exactMatches.length === 1) {
+      const recovered = exactMatches[0]!;
+      return {
+        number: recovered.number,
+        url: recovered.html_url,
+        state: recovered.state,
+        headBranch: params.headBranch,
+        baseBranch: this.baseBranch,
+        title: recovered.title,
+        draft: Boolean(recovered.draft),
+      };
+    }
+
     const pr = await this.requestJson<{
       number: number;
       html_url: string;
