@@ -1814,6 +1814,7 @@ export async function runMissionSchedulerStep(
     throw new Error("Claimed improvement task has no lease owner; refusing an unguarded state transition.");
   }
   const updateClaimedTask = async (sql: string, values: unknown[]) => {
+    if (leaseRenewalLost) return false;
     const result = await env.DB
       .prepare(sql)
       .bind(...values, task.id, ownerId, leaseOwner)
@@ -1837,6 +1838,33 @@ export async function runMissionSchedulerStep(
     maxAttempts: task.max_attempts,
     now,
   });
+
+  // Keep long-running model/GitHub stages from losing their lease mid-flight.
+  // Renewal is conditional and never resurrects an already-expired or reassigned lease.
+  let leaseRenewalLost = false;
+  let heartbeatPromise: Promise<void> | null = null;
+  const leaseHeartbeat = setInterval(() => {
+    if (heartbeatPromise) return;
+    heartbeatPromise = (async () => {
+      const heartbeatNow = Date.now();
+      const renewed = await env.DB
+        .prepare(
+          `UPDATE improvement_tasks
+           SET locked_until = ?
+           WHERE id = ? AND owner_id = ? AND status = 'running'
+             AND lease_owner = ? AND locked_until >= ?`
+        )
+        .bind(heartbeatNow + 60_000, task.id, ownerId, leaseOwner, heartbeatNow)
+        .run();
+      if (Number(renewed.meta?.changes ?? 0) !== 1) leaseRenewalLost = true;
+    })()
+      .catch(() => {
+        leaseRenewalLost = true;
+      })
+      .finally(() => {
+        heartbeatPromise = null;
+      });
+  }, 20_000);
 
   const enqueueNext = async (nextType: "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn", targetFiles: string[]) => {
     // Queue failures must fail the current stage visibly; silently swallowing them can strand a mission.
@@ -2215,6 +2243,9 @@ export async function runMissionSchedulerStep(
       conflictFiles: [],
       message: safeError,
     };
+  } finally {
+    clearInterval(leaseHeartbeat);
+    if (heartbeatPromise) await heartbeatPromise;
   }
 }
 
