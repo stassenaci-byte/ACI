@@ -331,7 +331,12 @@ function extractFailureExcerptFromLogs(rawLog: string, maxChars = 4000): string 
 function describeGitHubReadFailure(
   operation: string,
   error: unknown,
-  requiredPermission: "Actions: Read" | "Checks: Read" | "Actions: Read and Checks: Read"
+  requiredPermission:
+    | "Actions: Read"
+    | "Checks: Read"
+    | "Contents: Read"
+    | "Pull requests: Read"
+    | "Administration: Read"
 ): string {
   const message = error instanceof Error ? error.message : "Unknown GitHub API error.";
   const safeMessage = message.slice(0, 500);
@@ -375,10 +380,17 @@ export async function fetchCiFailureDiagnostics(
 
   const client = new GitHubClient(env, options?.fetchImpl ?? fetch);
   const secrets = extraSecretsFromEnv(env);
-  const headSha = await client.getBranchHeadSha(branchName);
-
+  // The last recorded commit SHA is useful for diagnostics if reading the live
+  // branch ref is denied, but it is never sufficient to verify a passing result.
+  let headSha = latestChange?.commit_sha ? String(latestChange.commit_sha) : "";
   const apiErrors: string[] = [];
   let incomplete = false;
+  try {
+    headSha = await client.getBranchHeadSha(branchName);
+  } catch (error) {
+    incomplete = true;
+    apiErrors.push(describeGitHubReadFailure("Reading the isolated branch head", error, "Contents: Read"));
+  }
   let rawCheckRuns: Awaited<ReturnType<GitHubClient["listCheckRunsDetailed"]>>["checkRuns"] = [];
   try {
     const checkRunsResult = await client.listCheckRunsDetailed(headSha);
@@ -423,7 +435,7 @@ export async function fetchCiFailureDiagnostics(
     apiErrors.push(describeGitHubReadFailure(
       "Reading required branch-protection checks",
       new GitHubIntegrationError(statusCode, "GITHUB_STATUS_CHECKS_UNAVAILABLE", reason),
-      "Checks: Read"
+      "Administration: Read"
     ));
   }
 
@@ -558,7 +570,11 @@ export async function fetchCiFailureDiagnostics(
       }
     } catch (prErr) {
       overallStatus = "indeterminate";
-      pullRequestGuardMessage = `Could not confirm pull request #${prNumber} state and diff: ${sanitizeSecretText(prErr instanceof Error ? prErr.message : "unknown", secrets)}`;
+      pullRequestGuardMessage = describeGitHubReadFailure(
+        `Reading pull request #${prNumber} state and changed files`,
+        prErr,
+        "Pull requests: Read"
+      );
     }
   }
 
