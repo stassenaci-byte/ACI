@@ -1076,14 +1076,25 @@ export async function recoverExpiredTaskLeases(
 
   for (const row of expired.results) {
     const prior = safeParseJson<Record<string, unknown>>(row.checkpoint_json, {});
+    const priorRecovery =
+      prior.recovery && typeof prior.recovery === "object" && !Array.isArray(prior.recovery)
+        ? (prior.recovery as Record<string, unknown>)
+        : {};
+    // Read the current nested schema first, while accepting the earlier top-level
+    // field so checkpoints written by older builds continue their recovery history.
+    const storedRecoveryCount =
+      typeof priorRecovery.recovery_count === "number" && Number.isFinite(priorRecovery.recovery_count)
+        ? priorRecovery.recovery_count
+        : prior.recovery_count;
     const previousRecoveryCount =
-      typeof prior.recovery_count === "number" && Number.isFinite(prior.recovery_count)
-        ? Math.max(0, Math.floor(prior.recovery_count))
+      typeof storedRecoveryCount === "number" && Number.isFinite(storedRecoveryCount)
+        ? Math.max(0, Math.floor(storedRecoveryCount))
         : 0;
     const exhausted = row.attempt_count >= row.max_attempts;
     const checkpoint = {
       ...prior,
       recovery: {
+        ...priorRecovery,
         recovered_at: now,
         recovery_count: previousRecoveryCount + 1,
         reason: "execution_lease_expired",
