@@ -38,15 +38,18 @@ export class SqliteD1Database {
     await previous;
 
     const results: D1Result<T>[] = [];
-    this.raw.exec("BEGIN IMMEDIATE");
+    let transactionStarted = false;
     try {
+      this.raw.exec("BEGIN IMMEDIATE");
+      transactionStarted = true;
       for (const stmt of statements) {
         results.push(await stmt.all<T>());
       }
       this.raw.exec("COMMIT");
+      transactionStarted = false;
       return results;
     } catch (error) {
-      this.raw.exec("ROLLBACK");
+      if (transactionStarted) this.raw.exec("ROLLBACK");
       throw error;
     } finally {
       release();
