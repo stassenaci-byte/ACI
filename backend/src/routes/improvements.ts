@@ -637,6 +637,19 @@ export async function handleStartAutonomousMission(ctx: RouteContext): Promise<R
       maxAttempts: Math.max(1, mission.max_retries + 1),
     });
 
+    let firstStep: Awaited<ReturnType<typeof runMissionSchedulerStep>> | null = null;
+    let firstStepWarning: string | null = null;
+    try {
+      firstStep = await runMissionSchedulerStep(ctx.env, auth.owner.ownerId, mission.id, {
+        fetchImpl: ctx.fetchImpl,
+        leaseOwner: "chat-mission-bootstrap",
+      });
+    } catch (stepError) {
+      firstStepWarning = sanitizeSecretText(
+        stepError instanceof Error ? stepError.message : "Initial mission step failed; the queued task remains recoverable.",
+      );
+    }
+
     await appendAuditEvent(ctx.env.DB, {
       ownerId: auth.owner.ownerId,
       eventType: "autonomous_mission_started",
@@ -676,6 +689,8 @@ export async function handleStartAutonomousMission(ctx: RouteContext): Promise<R
       },
       execution: {
         queued_stage: "plan",
+        first_step: firstStep,
+        first_step_warning: firstStepWarning,
         background_execution: true,
         code_generation_requires_owner_approval: proposal.requires_owner_approval,
       },
