@@ -126,13 +126,6 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
     testPaths: ["backend/test/auth.test.ts"],
   },
   {
-    key: "google_drive_connector",
-    domain: "integrations",
-    name: "Five-Slot Google Drive OAuth & Sync",
-    matchPaths: ["backend/src/routes/drive.ts"],
-    testPaths: ["backend/test/drive_oauth.test.ts", "app/src/test/java/com/example/GoogleConnectorTest.kt"],
-  },
-  {
     key: "gemini_chat_runtime",
     domain: "ai",
     name: "Server-Side Gemini Chat Runtime",
@@ -1275,6 +1268,8 @@ export async function generateAndValidateCodeChange(
 
   const safety = evaluateCodeChangesSafety(candidateChanges, {
     extraSecrets: extraSecretsFromEnv(env),
+    originalContents: originalContentByPath,
+    requireOriginalContent: true,
   });
   const testGuard = evaluatePatchForTestWeakening(candidateChanges, originalContentByPath);
   const depFindings = reviewDependencyAndScriptChanges(candidateChanges, originalContentByPath);

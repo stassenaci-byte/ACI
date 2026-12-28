@@ -631,3 +631,28 @@ export async function handleGetMemoryItemVersions(ctx: RouteContext): Promise<Re
     versions,
   });
 }
+
+
+/**
+ * Deterministic, provenance-preserving memory compaction.
+ * Derived summaries remain unverified; compaction never promotes evidence status.
+ */
+export async function handleCompactMemory(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const { compactOwnerMemory } = await import("../ai/memory-compaction.js");
+  const result = await compactOwnerMemory(ctx.env.DB, auth.owner.ownerId, {
+    extraSecrets: extraSecrets(ctx.env),
+  });
+  const statusCode = result.status === "created" ? 201 : 200;
+  return jsonOk({
+    status: result.status,
+    compacted: result.status === "created",
+    memory_item_id: result.memoryItemId ?? null,
+    source_count: result.sourceIds.length,
+    source_ids: result.sourceIds,
+    duplicate_count: result.duplicateCount,
+    quarantined_count: result.quarantinedCount,
+    verification_status: result.status === "created" ? "unverified" : null,
+  }, statusCode);
+}

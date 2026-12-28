@@ -181,6 +181,11 @@ function makeMockGitHubFetch(state: {
       return json({ number: pr.number, html_url: pr.url, state: "open", draft: pr.draft, head: { ref: pr.head } }, 201);
     }
 
+    const prFilesMatch = path.match(/^\/repos\/example\/aci\/pulls\/(\d+)\/files$/);
+    if (prFilesMatch && method === "GET") {
+      return json([{ filename: "backend/src/util/calc.ts" }]);
+    }
+
     const prMatch = path.match(/^\/repos\/example\/aci\/pulls\/(\d+)$/);
     if (prMatch && (method === "GET" || method === "PATCH")) {
       const num = Number(prMatch[1]);

@@ -611,3 +611,52 @@ test("deterministic intelligence benchmarks report exact measured retrieval and 
   assert.equal(retrievalPrecision, 1);
   assert.equal(retrievalRecall, 1);
 });
+
+
+test("memory compaction endpoint persists an idempotent provenance-preserving record", async () => {
+  const { env } = createTestEnv();
+  const token = await bootstrapOwner(env, "compaction@aci.local");
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  for (const [title, content] of [
+    ["Deployment process", "The worker uses bounded retries and records completed outcomes."],
+    ["Memory process", "Memory retrieval ranks verified evidence and keeps source identifiers."],
+  ]) {
+    const created = await handleWorkerRequest(
+      new Request("https://aci.example.workers.dev/v1/memory/items", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          memory_type: "project_knowledge",
+          title,
+          content,
+          source_type: "owner_input",
+          verification_status: "corroborated",
+          confidence: 80,
+        }),
+      }),
+      env
+    );
+    assert.equal(created.status, 201);
+  }
+
+  const first = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/compact", { method: "POST", headers }),
+    env
+  );
+  assert.equal(first.status, 201);
+  const firstBody = (await first.json()) as {
+    status: string; memory_item_id: string; source_ids: string[]; verification_status: string;
+  };
+  assert.equal(firstBody.status, "created");
+  assert.equal(firstBody.source_ids.length, 2);
+  assert.equal(firstBody.verification_status, "unverified");
+
+  const second = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/memory/compact", { method: "POST", headers }),
+    env
+  );
+  assert.equal(second.status, 200);
+  const secondBody = (await second.json()) as { status: string; memory_item_id: string };
+  assert.equal(secondBody.status, "already_current");
+  assert.equal(secondBody.memory_item_id, firstBody.memory_item_id);
+});

@@ -96,7 +96,10 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     requiredContexts?: string[];
     totalCountOverride?: number;
     workflowRunsError?: boolean;
+    workflowRunsForbidden?: boolean;
     jobs?: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
+    prState?: string;
+    changedFiles?: string[];
     expectedStatus: string;
   }> = [
     {
@@ -172,12 +175,30 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       expectedStatus: "indeterminate",
     },
     {
+      name: "workflow permission denial explains missing GitHub token permissions",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      workflowRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
       name: "green check run but cancelled workflow job",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
       jobs: [
         { id: 10, name: "backend", status: "completed", conclusion: "success" },
         { id: 11, name: "android", status: "completed", conclusion: "cancelled" },
       ],
+      expectedStatus: "blocked",
+    },
+    {
+      name: "closed pull request cannot pass despite green CI",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      prState: "closed",
+      expectedStatus: "blocked",
+    },
+    {
+      name: "empty pull request cannot pass despite green CI",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      changedFiles: [],
       expectedStatus: "blocked",
     },
     {
@@ -232,6 +253,17 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       if (path.startsWith("/git/ref/heads/")) {
         return new Response(JSON.stringify({ object: { sha: "head-sha-abc" } }), { status: 200 });
       }
+      if (path === "/pulls/12") {
+        return new Response(JSON.stringify({
+          number: 12, html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/12",
+          state: s.prState ?? "open", title: "CI fixture", draft: true,
+          head: { ref: "aci-improve/ci-matrix", sha: "head-sha-abc" },
+          base: { ref: "main", sha: "base-sha-abc" },
+        }), { status: 200 });
+      }
+      if (path.startsWith("/pulls/12/files")) {
+        return new Response(JSON.stringify((s.changedFiles ?? ["backend/src/helper.ts"]).map((filename) => ({ filename }))), { status: 200 });
+      }
       if (path.includes("/check-runs")) {
         return new Response(
           JSON.stringify({
@@ -246,6 +278,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         return new Response(JSON.stringify({ contexts: s.requiredContexts }), { status: 200 });
       }
       if (path === "/actions/runs") {
+        if (s.workflowRunsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         if (s.workflowRunsError) return new Response("Internal Server Error", { status: 500 });
         return new Response(
           JSON.stringify({
@@ -274,6 +307,10 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
 
     const result = await fetchCiFailureDiagnostics(env, ownerId, proposal.id, { fetchImpl: mockFetch });
     assert.equal(result.overallStatus, s.expectedStatus, `Scenario "${s.name}" expected ${s.expectedStatus}, got ${result.overallStatus}`);
+    if (s.workflowRunsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Actions: Read"));
+      assert.ok(result.failingStepSummary.includes("Checks: Read"));
+    }
   }
 });
 

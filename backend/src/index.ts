@@ -87,6 +87,7 @@ import {
 import {
   handleArchiveMemoryItem,
   handleCreateMemoryItem,
+  handleCompactMemory,
   handleGetMemoryItemVersions,
   handleKnowledgeFreshnessStatus,
   handleListMemoryItems,
@@ -140,6 +141,7 @@ import {
 } from "./routes/improvements.js";
 import { appendAuditEvent, pickNextFairActiveMission } from "./db/improvements.js";
 import { runAutonomousAssessmentCycle, runMissionSchedulerStep } from "./ai/improvement-engine.js";
+import { compactOwnerMemory } from "./ai/memory-compaction.js";
 import { runDueTasksBatch } from "./ai/task-executor.js";
 import { handleListKnowledge, handleReadKnowledge, handleWriteKnowledge } from "./routes/knowledge.js";
 import {
@@ -373,6 +375,7 @@ export function createWorkerRouter(): Router {
   router.get("/v1/memory/items/:itemId/versions", withDatabase(handleGetMemoryItemVersions));
   router.patch("/v1/memory/items/:itemId", withDatabase(handleUpdateMemoryItem));
   router.delete("/v1/memory/items/:itemId", withDatabase(handleArchiveMemoryItem));
+  router.post("/v1/memory/compact", withDatabase(handleCompactMemory));
   router.post("/v1/memory/retrieve", withDatabase(handleRetrieveMemoryContext));
   router.get("/v1/memory/evaluations", withDatabase(handleListResponseEvaluations));
 
@@ -530,6 +533,16 @@ export async function runScheduledTick(
       maxConcurrency: 3,
       maxTasks: 6,
       leaseOwner: "cloudflare-cron",
+    })
+  );
+
+  await runPhase("knowledge_compaction", async () =>
+    compactOwnerMemory(env.DB, ownerId, {
+      extraSecrets: [
+        env.GEMINI_API_KEY,
+        env.TOKEN_ENCRYPTION_KEY,
+        env.ACI_BOOTSTRAP_SECRET,
+      ].filter((v): v is string => typeof v === "string" && v.trim().length > 0),
     })
   );
 

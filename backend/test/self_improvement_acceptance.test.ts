@@ -237,7 +237,15 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
       if (prMatch && method === "GET") {
         const pr = state.pullRequests.get(Number(prMatch[1]));
         if (!pr) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
-        return new Response(JSON.stringify(pr), { status: 200 });
+        return new Response(JSON.stringify({
+          ...pr,
+          head: { ref: pr.head, sha: state.branches.get(pr.head) ?? null },
+          base: { ref: pr.base, sha: state.baseSha },
+        }), { status: 200 });
+      }
+
+      if (path.includes("/pulls/") && path.endsWith("/files") && method === "GET") {
+        return new Response(JSON.stringify([{ filename: "backend/src/helper.ts" }]), { status: 200 });
       }
 
       // PR update
@@ -413,6 +421,28 @@ test("safety policy unconditionally blocks create, update, rename (from & to), d
     const evaluation = evaluateCodeChangesSafety(c.changes, { allowTestFileUpdate: true });
     assert.equal(evaluation.status, "blocked", `Expected safety policy to block: ${c.label}`);
   }
+
+  // Large complete-file replacements must preserve substantial existing modules.
+  const originalModule = "export function existingFeature() {\\n" + "  return true;\\n".repeat(250) + "}\\n";
+  const truncated = evaluateCodeChangesSafety(
+    [{ path: "backend/src/feature.ts", action: "update", content: "export const stub = true;\\n" }],
+    { originalContents: new Map([["backend/src/feature.ts", originalModule]]) }
+  );
+  assert.equal(truncated.status, "blocked");
+  assert.ok(truncated.findings.some((finding) => finding.rule === "large_source_truncation"));
+
+  const ordinaryEdit = evaluateCodeChangesSafety(
+    [{ path: "backend/src/feature.ts", action: "update", content: originalModule + "\\n// small addition\\n" }],
+    { originalContents: new Map([["backend/src/feature.ts", originalModule]]) }
+  );
+  assert.equal(ordinaryEdit.status, "passed");
+
+  const missingBaseline = evaluateCodeChangesSafety(
+    [{ path: "backend/src/unknown.ts", action: "update", content: "export const safe = true;" }],
+    { originalContents: new Map(), requireOriginalContent: true }
+  );
+  assert.equal(missingBaseline.status, "blocked");
+  assert.ok(missingBaseline.findings.some((finding) => finding.rule === "missing_original_source"));
 
   // Analyzer exclusions
   assert.ok(isExcludedRepoPath("backend/dist-test/built.js"));
