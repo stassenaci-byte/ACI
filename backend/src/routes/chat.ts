@@ -92,7 +92,7 @@ import {
   R2ValidationError,
 } from "../storage/r2.js";
 
-function isExplicitAutonomousMissionRequest(prompt: string): boolean {
+export function isExplicitAutonomousMissionRequest(prompt: string): boolean {
   const text = prompt.trim();
   if (text.length < 12 || text.length > 8_000) return false;
   const imperative = /\b(start|launch|begin|run|execute|kick off)\b/i;
