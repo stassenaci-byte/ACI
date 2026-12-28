@@ -298,7 +298,7 @@ function parseCurrencyPair(query: string): { from: string; to: string } | null {
   const upper = query.toUpperCase();
   const matched: Array<{ code: string; index: number }> = [];
   for (const code of codes) {
-    const match = new RegExp(`\\b${code}\\b`).exec(upper);
+    const match = new RegExp(`\b${code}\b`).exec(upper);
     if (match && typeof match.index === "number") {
       matched.push({ code, index: match.index });
     }
@@ -380,9 +380,9 @@ function safeHttpsSourceUrl(rawUrl: unknown, fallbackUrl: string, allowedHost?: 
 
 function extractWikidataSearchTerm(query: string): string {
   const cleaned = query
-    .replace(/\\b(?:what is|who is|tell me about|history of|background of|overview of|explain|define|latest|current|today|right now|about|the)\\b/gi, " ")
+    .replace(/\b(?:what is|who is|tell me about|history of|background of|overview of|explain|define|latest|current|today|right now|about|the)\b/gi, " ")
     .replace(/[?!.:,;]+/g, " ")
-    .replace(/\\s+/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
   return (cleaned || query.trim()).slice(0, 120);
 }
@@ -542,8 +542,8 @@ export async function retrieveLiveKnowledge(
               sourceName: "npm Registry",
               sourceTier: "official_registry",
               reliabilityScore: 95,
-              title: `${body.name} latest release`,
-              summary: `${body.name} ${body.version} published on npm.${body.description ? ` ${check.safe}` : ""}`.slice(0, 360),
+              title: extractSafeText(`${body.name} latest release`, 180, extraSecrets).safe,
+              summary: `${extractSafeText(`${body.name} ${body.version}`, 120, extraSecrets).safe} published on npm.${body.description ? ` ${check.safe}` : ""}`.slice(0, 360),
               sourceUrl: url,
               publishedAt: null,
               retrievedAt: clock.epochMs,
@@ -602,7 +602,7 @@ export async function retrieveLiveKnowledge(
               sourceName: "GitHub Public Releases",
               sourceTier: "official_registry",
               reliabilityScore: 92,
-              title: `${repo} ${body.tag_name}`,
+              title: extractSafeText(`${repo} ${body.tag_name}`, 180, extraSecrets).safe,
               summary: `Latest public release of ${repo} is ${body.tag_name}. ${check.safe}`.slice(0, 360),
               sourceUrl: safeHttpsSourceUrl(body.html_url, url, "github.com"),
               publishedAt: pubMs && Number.isFinite(pubMs) ? pubMs : null,
@@ -768,12 +768,12 @@ export async function retrieveLiveKnowledge(
         const normalizedTerm = extractWikidataSearchTerm(trimmedQuery).toLocaleLowerCase();
         const entity = candidates.find((entry) =>
           typeof entry.id === "string" &&
-          /^Q[1-9]\\d*$/.test(entry.id) &&
+          /^Q[1-9]\d*$/.test(entry.id) &&
           typeof entry.label === "string" &&
           entry.label.trim().toLocaleLowerCase() === normalizedTerm
         ) ?? candidates.find((entry) =>
           typeof entry.id === "string" &&
-          /^Q[1-9]\\d*$/.test(entry.id) &&
+          /^Q[1-9]\d*$/.test(entry.id) &&
           typeof entry.label === "string" &&
           Boolean(entry.label.trim())
         );
