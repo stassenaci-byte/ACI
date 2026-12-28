@@ -6,6 +6,11 @@ main = "src/index.ts"
 compatibility_date = "2025-05-01"
 workers_dev = true
 
+# Always-on owner background scheduler. Cloudflare invokes the existing durable
+# mission/task scheduler even when the Android app is closed or offline.
+[triggers]
+crons = ["*/30 * * * *"]
+
 [vars]
 ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
