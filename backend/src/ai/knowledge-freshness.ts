@@ -884,7 +884,7 @@ export async function retrieveLiveKnowledge(
         searchUrl.searchParams.set("select", "title,author,published,DOI,URL,abstract");
         url = searchUrl.toString();
         const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
-        const body = data as { message?: { items?: Array<{ title?: string[]; DOI?: string; URL?: string; abstract?: string; author?: Array<{ given?: string; family?: string }>; published?: { date-parts?: number[][] } }> } } | null;
+        const body = data as { message?: { items?: Array<{ title?: string[]; DOI?: string; URL?: string; abstract?: string; author?: Array<{ given?: string; family?: string }>; published?: { "date-parts"?: number[][] } }> } } | null;
         const records = Array.isArray(body?.message?.items) ? body.message.items : [];
         let added = 0;
         for (const record of records) {
