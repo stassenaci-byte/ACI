@@ -1312,6 +1312,17 @@ export async function claimNextRunnableTask(
     // Reserve a mission concurrency slot and claim the task in one D1 transaction.
     // The exact active-count/running-count equality prevents two workers from oversubscribing.
     const batchResults = await db.batch([
+      // Repair a stale active-task counter from interrupted legacy workers before reserving a slot.
+      db
+        .prepare(
+          `UPDATE improvement_missions
+           SET active_task_count = (
+             SELECT COUNT(*) FROM improvement_tasks
+             WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+           ), updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status = 'active'`
+        )
+        .bind(params.ownerId, params.missionId, now, params.missionId, params.ownerId),
       db
         .prepare(
           `UPDATE improvement_missions
@@ -1390,7 +1401,7 @@ export async function claimNextRunnableTask(
         ),
     ]);
 
-    if (Number(batchResults[1]?.meta?.changes ?? 0) === 1) {
+    if (Number(batchResults[2]?.meta?.changes ?? 0) === 1) {
       const updated = await db
         .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
         .bind(candidate.id, params.ownerId)
