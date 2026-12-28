@@ -206,11 +206,11 @@ export function rankOpportunity(
     score += 22;
     reasons.push("+22 Namibia explicitly eligible");
   } else if (input.namibia_eligibility === "likely_international") {
-    score += 14;
-    reasons.push("+14 Worldwide / international scope");
+    score += 8;
+    reasons.push("+8 Listing says worldwide/international; verify actual Namibia access and payout");
   } else if (input.namibia_eligibility === "unverified") {
-    score += 2;
-    reasons.push("+2 Namibia eligibility unverified (check before starting)");
+    score -= 8;
+    reasons.push("-8 Namibia eligibility is unverified; confirm country access before investing time");
   } else {
     score -= 35;
     reasons.push("-35 Ineligible or restricted region");
@@ -234,8 +234,15 @@ export function rankOpportunity(
       reasons.push(`-8 Below min reward threshold ($${minReward.toFixed(2)})`);
     }
   } else {
-    reasons.push("0 No explicit USD reward listed (not estimated)");
+    score -= 12;
+    reasons.push("-12 No explicit USD reward listed; do not treat this listing as paid work until compensation is verified");
   }
+
+  // 2b. Net payout and time-to-first-payment evidence
+  // Current public adapters do not consistently expose withdrawal fees, payout rails,
+  // or payment timing. Apply a visible confidence penalty instead of inventing them.
+  score -= 8;
+  reasons.push("-8 Net payout route, withdrawal fees, and time-to-first-payment are not verified by the listing data");
 
   if (estHourly !== null) {
     if (estHourly >= Math.max(6, minHourly)) {
