@@ -470,7 +470,7 @@ test(".github/workflows/aci-test-deploy.yml is branch-scoped or explicitly dispa
   assert.match(workflow, /GITHUB_REF:-/);
   assert.match(workflow, /refs\/heads\/aci\/mission-09-structured-codegen-schema-20261228/);
   assert.ok(
-    workflow.includes(`elif [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] && [ "${CONFIRM_TEST_DEPLOYMENT:-NO}" = "YES" ]`),
+    workflow.includes('elif [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] && [ "${CONFIRM_TEST_DEPLOYMENT:-NO}" = "YES" ]'),
     "Manual dispatch must require explicit YES"
   );
 
