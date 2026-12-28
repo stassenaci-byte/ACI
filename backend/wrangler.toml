@@ -7,7 +7,8 @@ compatibility_date = "2025-05-01"
 workers_dev = true
 
 # Always-on owner background scheduler. Cloudflare invokes the existing durable
-# mission/task scheduler even when the Android app is closed or offline.
+# mission/task scheduler even when the Android app is closed or offline. The
+# scheduler remains bounded by Worker plan limits, durable task leases, and AI quotas.
 [triggers]
 crons = ["*/30 * * * *"]
 
