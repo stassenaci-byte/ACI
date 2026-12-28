@@ -8,6 +8,7 @@ import {
   FREE_LIVE_SOURCES,
   getTrustedSystemTime,
   retrieveLiveKnowledge,
+  selectSourcesForQuery,
   shouldAllowSourceOverwrite,
 } from "../src/ai/knowledge-freshness.js";
 import {
@@ -201,6 +202,79 @@ test("zero-cost live retrieval uses only free keyless HTTPS sources and quaranti
   assert.ok(
     result.items.some((item) => item.sourceId === "frankfurter_fx" && item.summary.includes("1.09"))
   );
+});
+
+test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-reference", async () => {
+  assert.deepEqual(selectSourcesForQuery("history of Namibia"), ["wikipedia_rest", "wikidata_entities"]);
+
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("en.wikipedia.org/api/rest_v1/page/summary/")) {
+      return new Response(
+        JSON.stringify({
+          title: "History of Namibia",
+          extract: "Namibia's history includes precolonial societies and European colonial rule.",
+          content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/History_of_Namibia" } },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (url.includes("www.wikidata.org/w/api.php")) {
+      return new Response(
+        JSON.stringify({
+          search: [{
+            id: "Q1030",
+            label: "Namibia",
+            description: "country in southern Africa",
+            concepturi: "https://www.wikidata.org/entity/Q1030",
+          }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("unexpected URL", { status: 500 });
+  };
+
+  const result = await retrieveLiveKnowledge("history of Namibia", { fetchImpl: mockFetch });
+  assert.equal(result.succeededCount, 2);
+  assert.equal(result.failedCount, 0);
+  assert.ok(result.items.some((item) => item.sourceId === "wikipedia_rest"));
+  assert.ok(result.items.some((item) => item.sourceId === "wikidata_entities"));
+  assert.ok(
+    result.items.find((item) => item.sourceId === "wikidata_entities")?.summary.includes("not an independent narrative verification"),
+    "Wikidata entity metadata must not be overstated as independent narrative corroboration"
+  );
+});
+
+test("multi-source retrieval preserves a successful Wikidata result when Wikipedia is unavailable", async () => {
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("en.wikipedia.org")) return new Response("temporarily unavailable", { status: 503 });
+    if (url.includes("www.wikidata.org/w/api.php")) {
+      return new Response(
+        JSON.stringify({
+          search: [{
+            id: "Q1030",
+            label: "Namibia",
+            description: "country in southern Africa",
+            concepturi: "https://www.wikidata.org/entity/Q1030",
+          }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("unexpected URL", { status: 500 });
+  };
+
+  const result = await retrieveLiveKnowledge("history of Namibia", { fetchImpl: mockFetch });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]?.sourceId, "wikidata_entities");
+  assert.equal(result.succeededCount, 1);
+  assert.equal(result.failedCount, 1);
+  assert.match(result.disclosure, /1 free public source\(s\) responded/);
+  assert.match(result.disclosure, /1 failed/);
+  assert.ok(result.attempts.some((attempt) => attempt.sourceId === "wikipedia_rest" && attempt.status === "failed"));
+  assert.ok(result.attempts.some((attempt) => attempt.sourceId === "wikidata_entities" && attempt.status === "succeeded"));
 });
 
 test("Wikipedia retrieval falls back to search when an exact page-summary title returns 404", async () => {
