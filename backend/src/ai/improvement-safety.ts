@@ -411,6 +411,7 @@ export function evaluateCodeChangesSafety(
   options?: {
     allowTestFileUpdate?: boolean;
     extraSecrets?: string[];
+    originalContents?: ReadonlyMap<string, string>;
   }
 ): SafetyEvaluation {
   const findings: SafetyFinding[] = [];
@@ -458,6 +459,23 @@ export function evaluateCodeChangesSafety(
           path: normalized,
           message: `File exceeds the ${MAX_BYTES_PER_FILE}-byte autonomous change limit.`,
         });
+      }
+
+      // Fail closed when a generated complete-file replacement unexpectedly erases most of an existing module.
+      // This prevents a small stub from silently replacing a substantial, working source file.
+      if (change.action === "update" && options?.originalContents) {
+        const original = options.originalContents.get(normalized) ?? options.originalContents.get(change.path);
+        if (typeof original === "string") {
+          const originalBytes = new TextEncoder().encode(original).byteLength;
+          if (originalBytes >= 2_000 && byteLength < originalBytes * 0.6) {
+            findings.push({
+              rule: "large_source_truncation",
+              severity: "critical",
+              path: normalized,
+              message: `Refusing replacement that shrinks an existing ${originalBytes}-byte file to ${byteLength} bytes (more than 40% removed). Split the change or preserve the existing implementation.`,
+            });
+          }
+        }
       }
 
       for (const secretRule of SECRET_PATTERNS) {
