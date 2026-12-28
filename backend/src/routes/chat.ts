@@ -963,7 +963,16 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       queueOnOutage: Boolean(body.queue_on_outage),
       fetchImpl: ctx.fetchImpl,
       signal: ctx.request.signal,
+      sourceCount: grounding.sources.length,
+      retrievedMemoryCount: retrievedMemory.items.length,
     });
+    if (routed.qualityEvaluation.flags.includes("possible_secret_echo")) {
+      return jsonError(
+        502,
+        "AI_RESPONSE_SAFETY_BLOCKED",
+        "The generated response matched a credential-like secret pattern and was blocked before delivery."
+      );
+    }
     const result = routed.response;
 
     const completedAt = Math.max(Date.now(), now + 1);
@@ -1200,6 +1209,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       saved_creation: savedCreation,
       saved_drive_file: savedDriveFile,
       self_evaluation: selfEvaluation,
+      cognitive_quality_preflight: routed.qualityEvaluation,
       retrieved_memory_count: retrievedMemory.items.length,
       retrieved_memory_ids: retrievedMemory.items.map((m) => m.id),
       quarantined_memory_count: retrievedMemory.quarantinedCount,
