@@ -412,6 +412,7 @@ export function evaluateCodeChangesSafety(
     allowTestFileUpdate?: boolean;
     extraSecrets?: string[];
     originalContents?: ReadonlyMap<string, string>;
+    requireOriginalContent?: boolean;
   }
 ): SafetyEvaluation {
   const findings: SafetyFinding[] = [];
@@ -463,9 +464,18 @@ export function evaluateCodeChangesSafety(
 
       // Fail closed when a generated complete-file replacement unexpectedly erases most of an existing module.
       // This prevents a small stub from silently replacing a substantial, working source file.
-      if (change.action === "update" && options?.originalContents) {
-        const original = options.originalContents.get(normalized) ?? options.originalContents.get(change.path);
-        if (typeof original === "string") {
+      if (change.action === "update" && (options?.originalContents || options?.requireOriginalContent)) {
+        const original = options?.originalContents?.get(normalized) ?? options?.originalContents?.get(change.path);
+        if (typeof original !== "string") {
+          if (options?.requireOriginalContent) {
+            findings.push({
+              rule: "missing_original_source",
+              severity: "critical",
+              path: normalized,
+              message: "Refusing to replace a file whose current base-branch contents were not successfully retrieved and inspected.",
+            });
+          }
+        } else {
           const originalBytes = new TextEncoder().encode(original).byteLength;
           if (originalBytes >= 2_000 && byteLength < originalBytes * 0.6) {
             findings.push({
