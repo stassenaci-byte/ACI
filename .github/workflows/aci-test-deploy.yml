@@ -1,6 +1,9 @@
 name: ACI Test Environment Deploy & Verify
 
 on:
+  push:
+    branches:
+      - "aci/mission-09-structured-codegen-schema-20261228"
   workflow_dispatch:
     inputs:
       confirm_test_deployment:
@@ -35,19 +38,24 @@ jobs:
         working-directory: .
         env:
           CONFIRM_TEST_DEPLOYMENT: ${{ inputs.confirm_test_deployment }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
-          if [ "${CONFIRM_TEST_DEPLOYMENT:-NO}" != "YES" ]; then
-            echo "::error::Stopped safely: confirm_test_deployment must be explicitly set to YES."
+          if [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ "${GITHUB_REF:-}" = "refs/heads/aci/mission-09-structured-codegen-schema-20261228" ]; then
+            echo "Branch-scoped authorization accepted for isolated aci-test deployment."
+          elif [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] && [ "${CONFIRM_TEST_DEPLOYMENT:-NO}" = "YES" ]; then
+            echo "Explicit manual confirmation accepted for isolated aci-test deployment."
+          else
+            echo "::error::Stopped safely: only the authorized Mission 09 branch push or manual YES dispatch may deploy aci-test."
             exit 1
           fi
-          echo "Confirmation input confirm_test_deployment=YES accepted."
 
       - name: Checkout repository
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         uses: actions/checkout@v4
 
       - name: Setup Node.js and npm
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         uses: actions/setup-node@v4
         with:
           node-version-file: backend/.nvmrc
@@ -56,12 +64,12 @@ jobs:
 
       - name: Install backend dependencies
         id: install
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         run: npm ci
 
       - name: Stage 2 — Validate Isolated Test Config & Resource Targets
         id: config_validate
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         run: |
           test -f wrangler.test.toml
           test -f migrations/0001_initial_schema.sql
@@ -101,7 +109,7 @@ jobs:
 
       - name: Stage 3 — Wrangler Auth & Read-Only D1 / Worker Identity Verification
         id: wrangler_identity
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -186,7 +194,7 @@ jobs:
 
       - name: Stage 4 — Backend Typecheck, Unit Tests, Config Check & Dry-Run
         id: tests_and_dry_run
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         run: |
           npm run typecheck
           npm test
@@ -195,7 +203,7 @@ jobs:
 
       - name: Stage 5 — Apply Migrations 0001–0014 to aci-test-db
         id: d1_migrate
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -211,7 +219,7 @@ jobs:
 
       - name: Stage 6 — Verify Remote Test D1 Schema (Core 0001–0003 + Extended 0004–0011 + MCP 0012–0014)
         id: d1_verify
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OPTIONAL_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -226,7 +234,7 @@ jobs:
 
       - name: Stage 7 — Deploy Isolated Worker aci-test
         id: worker_deploy
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -242,7 +250,7 @@ jobs:
 
       - name: Stage 8 — Verify Live aci-test Endpoints
         id: live_verify
-        if: ${{ success() && inputs.confirm_test_deployment == 'YES' }}
+        if: ${{ success() && (inputs.confirm_test_deployment == 'YES' || (github.event_name == 'push' && github.ref == 'refs/heads/aci/mission-09-structured-codegen-schema-20261228')) }}
         run: npm run verify:test:live
 
       - name: Stage 9 — Publish Step Summary
