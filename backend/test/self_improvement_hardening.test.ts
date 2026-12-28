@@ -97,6 +97,13 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     totalCountOverride?: number;
     workflowRunsError?: boolean;
     workflowRunsForbidden?: boolean;
+    workflowRunsRateLimited?: boolean;
+    branchHeadForbidden?: boolean;
+    pullRequestForbidden?: boolean;
+    jobLogsForbidden?: boolean;
+    checkRunsForbidden?: boolean;
+    jobsForbidden?: boolean;
+    requiredChecksForbidden?: boolean;
     jobs?: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
     prState?: string;
     changedFiles?: string[];
@@ -181,6 +188,49 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       expectedStatus: "indeterminate",
     },
     {
+      name: "check-run permission denial is diagnosed and never triggers code repair",
+      checkRuns: [],
+      checkRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "failed CI with unreadable job logs pauses repair and identifies Actions: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "failure" }],
+      jobs: [{ id: 10, name: "backend", status: "completed", conclusion: "failure" }],
+      jobLogsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "branch-head permission denial identifies Contents: Read and prevents verification",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      branchHeadForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "pull-request permission denial identifies Pull requests: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      pullRequestForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "HTTP 429 rate limit is classified as a transient GitHub read failure",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      workflowRunsRateLimited: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "branch-protection permission denial identifies Checks: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      requiredChecksForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "workflow-job permission denial is diagnosed and never triggers code repair",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      jobsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
       name: "green check run but cancelled workflow job",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
       jobs: [
@@ -251,9 +301,11 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       const parsed = new URL(String(input));
       const path = parsed.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
       if (path.startsWith("/git/ref/heads/")) {
+        if (s.branchHeadForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(JSON.stringify({ object: { sha: "head-sha-abc" } }), { status: 200 });
       }
       if (path === "/pulls/12") {
+        if (s.pullRequestForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(JSON.stringify({
           number: 12, html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/12",
           state: s.prState ?? "open", title: "CI fixture", draft: true,
@@ -265,6 +317,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         return new Response(JSON.stringify((s.changedFiles ?? ["backend/src/helper.ts"]).map((filename) => ({ filename }))), { status: 200 });
       }
       if (path.includes("/check-runs")) {
+        if (s.checkRunsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(
           JSON.stringify({
             total_count: s.totalCountOverride ?? s.checkRuns.length,
@@ -274,11 +327,13 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path.includes("/protection/required_status_checks")) {
+        if (s.requiredChecksForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         if (!s.requiredContexts) return new Response("Not Found", { status: 404 });
         return new Response(JSON.stringify({ contexts: s.requiredContexts }), { status: 200 });
       }
       if (path === "/actions/runs") {
         if (s.workflowRunsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
+        if (s.workflowRunsRateLimited) return new Response("API rate limit exceeded", { status: 429 });
         if (s.workflowRunsError) return new Response("Internal Server Error", { status: 500 });
         return new Response(
           JSON.stringify({
@@ -291,6 +346,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path === "/actions/runs/50/jobs") {
+        if (s.jobsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(
           JSON.stringify({
             total_count: (s.jobs ?? []).length,
@@ -300,6 +356,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path.endsWith("/logs")) {
+        if (s.jobLogsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response("job log excerpt", { status: 200 });
       }
       return new Response("Not Found", { status: 404 });
@@ -309,7 +366,34 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     assert.equal(result.overallStatus, s.expectedStatus, `Scenario "${s.name}" expected ${s.expectedStatus}, got ${result.overallStatus}`);
     if (s.workflowRunsForbidden) {
       assert.ok(result.failingStepSummary.includes("Actions: Read"));
+    }
+    if (s.workflowRunsRateLimited) {
+      assert.ok(result.failingStepSummary.includes("rate-limited"));
+      assert.ok(result.failingStepSummary.includes("retry after the rate-limit reset"));
+    }
+    if (s.branchHeadForbidden) {
+      assert.ok(result.failingStepSummary.includes("Contents: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.pullRequestForbidden) {
+      assert.ok(result.failingStepSummary.includes("Pull requests: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.jobLogsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Actions: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.checkRunsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Administration: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.jobsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Actions: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.requiredChecksForbidden) {
       assert.ok(result.failingStepSummary.includes("Checks: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
   }
 });
@@ -940,7 +1024,8 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   assert.ok(cacheCols.some((c) => c.name === "content_sha256"));
   assert.ok(cacheCols.some((c) => c.name === "is_truncated"));
 
-  // Check generateAndValidateCodeChange works end-to-end with offline base/branch SHAs null
+  // Check generation persists a new file only after a complete, inspected repository tree.
+  // The target is absent from the complete tree, so creation is valid; GitHub itself is mocked.
   const { ownerId } = await bootstrapOwner(env);
   const { proposal } = await upsertProposalDeduplicated(env.DB, {
     ownerId,
@@ -961,7 +1046,19 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   });
   const gen = await generateAndValidateCodeChange(env, ownerId, proposal.id, {
     changes: [{ path: "backend/src/safe.ts", action: "create", content: "export const ok = 1;\n" }],
-    fetchImpl: async () => new Response("Offline", { status: 503 }),
+    fetchImpl: async (input) => {
+      const path = new URL(String(input)).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+      if (path === "/git/ref/heads/main") {
+        return new Response(JSON.stringify({ object: { sha: "base-commit-safe-test" } }), { status: 200 });
+      }
+      if (path.startsWith("/git/ref/heads/")) {
+        return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      }
+      if (path.startsWith("/git/trees/")) {
+        return new Response(JSON.stringify({ tree: [], truncated: false }), { status: 200 });
+      }
+      return new Response("Unexpected GitHub request", { status: 500 });
+    },
   });
   assert.equal(gen.safetyStatus, "passed");
 });
