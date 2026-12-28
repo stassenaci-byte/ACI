@@ -40,6 +40,7 @@ import {
   LEGACY_DEFAULT_SYSTEM_INSTRUCTION,
 } from "../ai/capability-registry.js";
 import { routeAndExecuteChatTools } from "../ai/chat-tool-router.js";
+import { handleStartAutonomousMission } from "./improvements.js";
 import {
   listEvaluationsForConversation,
   recordAndLinkResponseEvaluation,
@@ -90,6 +91,14 @@ import {
   R2StorageError,
   R2ValidationError,
 } from "../storage/r2.js";
+
+export function isExplicitAutonomousMissionRequest(prompt: string): boolean {
+  const text = prompt.trim();
+  if (text.length < 12 || text.length > 8_000) return false;
+  const imperative = /\b(start|launch|begin|run|execute|kick off)\b/i;
+  const missionTarget = /\b(autonomous execution|background execution|autonomous mission|self[- ]improvement|aci engine|repository improvement)\b/i;
+  return imperative.test(text) && missionTarget.test(text);
+}
 
 // Dynamic identity is built per turn via buildDynamicAciSystemInstruction(capabilitySnapshot).
 
@@ -722,6 +731,37 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       grounding.warnings.push(w);
     }
 
+    // Explicit owner instructions can start a durable ACI mission directly from chat.
+    // Ordinary questions and vague requests never trigger background execution.
+    let autonomousMissionContext = "";
+    if (isExplicitAutonomousMissionRequest(prompt)) {
+      try {
+        const missionRequest = new Request(ctx.request.url, {
+          method: "POST",
+          headers: new Headers(ctx.request.headers),
+          body: JSON.stringify({
+            title: "ACI chat-requested autonomous execution",
+            objective: prompt,
+            use_ai: false,
+          }),
+        });
+        const missionResponse = await handleStartAutonomousMission({
+          request: missionRequest,
+          env: ctx.env,
+          url: new URL(missionRequest.url),
+          params: {},
+          fetchImpl: ctx.fetchImpl,
+        });
+        const missionPayload = await missionResponse.json() as Record<string, unknown>;
+        autonomousMissionContext =
+          missionResponse.status === 202
+            ? `AUTONOMOUS MISSION STARTED: ${JSON.stringify(missionPayload).slice(0, 5000)}`
+            : `AUTONOMOUS MISSION NOT STARTED (HTTP ${missionResponse.status}): ${JSON.stringify(missionPayload).slice(0, 2500)}`;
+      } catch (missionError) {
+        autonomousMissionContext = "AUTONOMOUS MISSION START FAILED: Details were withheld for safety. Check the mission status and server diagnostics.";
+      }
+    }
+
     const knowledgeAwareInstruction = buildKnowledgeAwareSystemInstruction({
       baseInstruction: effectiveSystemInstruction,
       nowMs: clock.epochMs,
@@ -733,6 +773,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     const userParts: InferencePart[] = [...grounding.contextParts];
     if (toolRouting.verifiedContextBlock) {
       userParts.push({ type: "text", text: toolRouting.verifiedContextBlock });
+    }
+    if (autonomousMissionContext) {
+      userParts.push({ type: "text", text: autonomousMissionContext });
     }
     if (liveRetrieval) {
       const liveBlock = formatLiveRetrievalContextBlock(liveRetrieval);

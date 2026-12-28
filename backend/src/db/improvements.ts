@@ -37,7 +37,7 @@ export type ProposalStatus =
   | "failed"
   | "blocked";
 
-export type MissionStatus = "active" | "paused" | "completed" | "failed" | "awaiting_approval";
+export type MissionStatus = "active" | "paused" | "completed" | "failed" | "awaiting_approval" | "cancelled";
 export type TaskType = "analyze" | "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn";
 export type TaskStatus =
   | "queued"
@@ -820,6 +820,78 @@ export async function setMissionStatus(
   return getMissionById(db, ownerId, missionId);
 }
 
+export async function reconcileMissionLifecycle(
+  db: D1Database,
+  ownerId: string,
+  missionId: string,
+  now = Date.now()
+): Promise<MissionDto | null> {
+  const mission = await getMissionById(db, ownerId, missionId);
+  if (!mission || mission.status !== "active") return mission;
+
+  const counts = await db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total_count,
+         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
+         SUM(CASE WHEN status IN ('queued', 'running', 'retry_scheduled') THEN 1 ELSE 0 END) AS pending_count,
+         SUM(CASE WHEN status = 'awaiting_approval' THEN 1 ELSE 0 END) AS approval_count,
+         SUM(CASE WHEN status = 'failed_exhausted' THEN 1 ELSE 0 END) AS failed_count
+       FROM improvement_tasks
+       WHERE owner_id = ? AND mission_id = ?`
+    )
+    .bind(ownerId, missionId)
+    .first<{
+      total_count: number;
+      completed_count: number | null;
+      pending_count: number | null;
+      approval_count: number | null;
+      failed_count: number | null;
+    }>();
+
+  if (!counts || Number(counts.total_count ?? 0) === 0 || Number(counts.pending_count ?? 0) > 0) {
+    return mission;
+  }
+
+  const approvalCount = Number(counts.approval_count ?? 0);
+  const failedCount = Number(counts.failed_count ?? 0);
+  const completedCount = Number(counts.completed_count ?? 0);
+  const totalCount = Number(counts.total_count ?? 0);
+
+  if (approvalCount > 0) {
+    return setMissionStatus(
+      db,
+      ownerId,
+      missionId,
+      "awaiting_approval",
+      "Mission is waiting for an explicit owner decision.",
+      now
+    );
+  }
+  if (failedCount > 0) {
+    return setMissionStatus(
+      db,
+      ownerId,
+      missionId,
+      "failed",
+      `Mission stopped: ${failedCount} task(s) exhausted their retry limits.`,
+      now
+    );
+  }
+  if (completedCount === totalCount) {
+    return setMissionStatus(
+      db,
+      ownerId,
+      missionId,
+      "completed",
+      "All mission tasks completed.",
+      now
+    );
+  }
+
+  return mission;
+}
+
 export async function decrementMissionActiveCount(
   db: D1Database,
   ownerId: string,
@@ -889,13 +961,18 @@ export async function enqueueImprovementTask(
   const now = params.now ?? Date.now();
   const id = crypto.randomUUID();
   const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
-  await db
+  const result = await db
     .prepare(
       `INSERT INTO improvement_tasks (
          id, owner_id, mission_id, proposal_id, task_type, status, priority,
          depends_on_json, target_files_json, attempt_count, max_attempts,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?)`
+       )
+       SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM improvement_missions
+         WHERE id = ? AND owner_id = ? AND status = 'active'
+       )`
     )
     .bind(
       id,
@@ -908,15 +985,61 @@ export async function enqueueImprovementTask(
       JSON.stringify(params.targetFiles),
       maxAttempts,
       now,
-      now
+      now,
+      params.missionId,
+      params.ownerId
     )
     .run();
+
+  if (Number(result.meta?.changes ?? 0) !== 1) {
+    throw new Error("Cannot enqueue tasks for a missing or inactive mission.");
+  }
 
   const created = await db
     .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
     .bind(id, params.ownerId)
     .first<Record<string, unknown>>();
   return mapTask(created!);
+}
+
+
+/** Insert a follow-up only if the parent task still owns the supplied lease. */
+export async function enqueueImprovementTaskIfLeaseOwned(
+  db: D1Database,
+  params: {
+    ownerId: string; missionId: string; proposalId: string; taskType: TaskType;
+    priority: number; targetFiles: string[]; parentTaskId: string; leaseOwner: string;
+    dependsOn?: string[]; maxAttempts?: number; now?: number;
+  }
+): Promise<boolean> {
+  const now = params.now ?? Date.now();
+  const id = crypto.randomUUID();
+  const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
+  const result = await db.prepare(
+    `INSERT INTO improvement_tasks (
+       id, owner_id, mission_id, proposal_id, task_type, status, priority,
+       depends_on_json, target_files_json, attempt_count, max_attempts, created_at, updated_at
+     )
+     SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
+     WHERE EXISTS (
+       SELECT 1 FROM improvement_tasks
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?
+         AND locked_until IS NOT NULL AND locked_until > ?
+     )
+       AND NOT EXISTS (
+         SELECT 1 FROM improvement_tasks
+         WHERE owner_id = ? AND mission_id = ? AND task_type = ?
+           AND depends_on_json = ?
+       )`
+  ).bind(
+    id, params.ownerId, params.missionId, params.proposalId, params.taskType,
+    clampScore(params.priority), JSON.stringify(params.dependsOn ?? [params.parentTaskId]),
+    JSON.stringify(params.targetFiles), maxAttempts, now, now,
+    params.parentTaskId, params.ownerId, params.leaseOwner, now,
+    params.ownerId, params.missionId, params.taskType,
+    JSON.stringify(params.dependsOn ?? [params.parentTaskId])
+  ).run();
+  return Number(result.meta?.changes ?? 0) === 1;
 }
 
 export async function listTasksForMission(
@@ -942,27 +1065,90 @@ export async function recoverExpiredTaskLeases(
 ): Promise<number> {
   const expired = await db
     .prepare(
-      `SELECT DISTINCT mission_id FROM improvement_tasks
-       WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
+      `SELECT id, mission_id, checkpoint_json, attempt_count, max_attempts, lease_owner, locked_until
+       FROM improvement_tasks
+       WHERE owner_id = ? AND status = 'running'
+         AND locked_until IS NOT NULL AND locked_until < ?
+       ORDER BY locked_until ASC, created_at ASC`
     )
     .bind(ownerId, now)
-    .all<{ mission_id: string }>();
+    .all<{
+      id: string;
+      mission_id: string;
+      checkpoint_json: string | null;
+      attempt_count: number;
+      max_attempts: number;
+      lease_owner: string | null;
+      locked_until: number;
+    }>();
 
-  const res = await db
-    .prepare(
-      `UPDATE improvement_tasks
-       SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
-           lease_owner = NULL,
-           locked_until = NULL,
-           next_retry_at = ?,
-           last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
-           updated_at = ?
-       WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
-    )
-    .bind(now, now, ownerId, now)
-    .run();
+  const affectedMissions = new Set<string>();
+  let recovered = 0;
 
   for (const row of expired.results) {
+    const prior = safeParseJson<Record<string, unknown>>(row.checkpoint_json, {});
+    const priorRecovery =
+      prior.recovery && typeof prior.recovery === "object" && !Array.isArray(prior.recovery)
+        ? (prior.recovery as Record<string, unknown>)
+        : {};
+    // Read the current nested schema first, while accepting the earlier top-level
+    // field so checkpoints written by older builds continue their recovery history.
+    const storedRecoveryCount =
+      typeof priorRecovery.recovery_count === "number" && Number.isFinite(priorRecovery.recovery_count)
+        ? priorRecovery.recovery_count
+        : prior.recovery_count;
+    const previousRecoveryCount =
+      typeof storedRecoveryCount === "number" && Number.isFinite(storedRecoveryCount)
+        ? Math.max(0, Math.floor(storedRecoveryCount))
+        : 0;
+    const exhausted = row.attempt_count >= row.max_attempts;
+    const checkpoint = {
+      ...prior,
+      recovery: {
+        ...priorRecovery,
+        recovered_at: now,
+        recovery_count: previousRecoveryCount + 1,
+        reason: "execution_lease_expired",
+        attempt_count: row.attempt_count,
+        max_attempts: row.max_attempts,
+        resume_policy: "retry_same_stage",
+      },
+    };
+
+    const update = await db
+      .prepare(
+        `UPDATE improvement_tasks
+         SET status = ?,
+             lease_owner = NULL,
+             locked_until = NULL,
+             next_retry_at = ?,
+             checkpoint_json = ?,
+             last_error = COALESCE(last_error, 'Execution lease expired; task recovered using its saved checkpoint.'),
+             updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND lease_owner IS ? AND locked_until = ?
+           AND locked_until IS NOT NULL AND locked_until < ?`
+      )
+      .bind(
+        exhausted ? "failed_exhausted" : "retry_scheduled",
+        exhausted ? null : now + 30_000,
+        JSON.stringify(checkpoint),
+        now,
+        row.id,
+        ownerId,
+        row.lease_owner,
+        row.locked_until,
+        now
+      )
+      .run();
+
+    if (Number(update.meta?.changes ?? 0) === 1) {
+      recovered++;
+      affectedMissions.add(row.mission_id);
+    }
+  }
+
+  for (const missionId of affectedMissions) {
     await db
       .prepare(
         `UPDATE improvement_missions
@@ -972,11 +1158,13 @@ export async function recoverExpiredTaskLeases(
          ), updated_at = ?
          WHERE owner_id = ? AND id = ?`
       )
-      .bind(ownerId, row.mission_id, now, ownerId, row.mission_id)
+      .bind(ownerId, missionId, now, ownerId, missionId)
       .run();
+    // A lease that exhausted its retry budget must also close the parent mission.
+    await reconcileMissionLifecycle(db, ownerId, missionId, now);
   }
 
-  return Number(res.meta?.changes ?? 0);
+  return recovered;
 }
 
 export async function claimNextRunnableTask(
@@ -1031,9 +1219,35 @@ export async function claimNextRunnableTask(
              lease_owner = ?,
              locked_until = ?,
              updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')`
+         WHERE id = ? AND owner_id = ?
+           AND status IN ('queued', 'retry_scheduled')
+           AND (status != 'retry_scheduled' OR next_retry_at IS NULL OR next_retry_at <= ?)
+           AND attempt_count < max_attempts
+           AND NOT EXISTS (
+             SELECT 1
+             FROM improvement_tasks running
+             JOIN json_each(running.target_files_json) active_file
+             JOIN json_each(improvement_tasks.target_files_json) candidate_file
+             WHERE running.owner_id = improvement_tasks.owner_id
+               AND running.mission_id = improvement_tasks.mission_id
+               AND running.status = 'running'
+               AND lower(replace(replace(replace(replace(replace(replace(trim(CAST(active_file.value AS TEXT)), char(92), '/'), '/./', '/'), './', ''), '//', '/'), '//', '/'), '//', '/')) =
+                   lower(replace(replace(replace(replace(replace(replace(trim(CAST(candidate_file.value AS TEXT)), char(92), '/'), '/./', '/'), './', ''), '//', '/'), '//', '/'), '//', '/'))
+           )
+           AND EXISTS (
+             SELECT 1 FROM improvement_missions m
+             WHERE m.id = improvement_tasks.mission_id
+               AND m.owner_id = improvement_tasks.owner_id
+               AND m.status = 'active'
+               AND (
+                 SELECT COUNT(*) FROM improvement_tasks running
+                 WHERE running.owner_id = improvement_tasks.owner_id
+                   AND running.mission_id = improvement_tasks.mission_id
+                   AND running.status = 'running'
+               ) < m.concurrency_limit
+           )`
       )
-      .bind(params.leaseOwner, now + leaseDurationMs, now, candidate.id, params.ownerId)
+      .bind(params.leaseOwner, now + leaseDurationMs, now, candidate.id, params.ownerId, now)
       .run();
 
     if (Number(res.meta?.changes ?? 0) === 1) {
@@ -1044,10 +1258,14 @@ export async function claimNextRunnableTask(
       await db
         .prepare(
           `UPDATE improvement_missions
-           SET active_task_count = ?, last_run_at = ?, updated_at = ?
+           SET active_task_count = (
+                 SELECT COUNT(*) FROM improvement_tasks
+                 WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+               ),
+               last_run_at = ?, updated_at = ?
            WHERE id = ? AND owner_id = ?`
         )
-        .bind(runningTasks.length + 1, now, now, params.missionId, params.ownerId)
+        .bind(params.ownerId, params.missionId, now, now, params.missionId, params.ownerId)
         .run();
       return { task: updated ? mapTask(updated) : null, conflictFiles: [] };
     }
@@ -1679,26 +1897,33 @@ export async function releaseApprovedProposalTasks(
   // Re-queue any tasks explicitly paused awaiting owner approval
   const pausedRes = await db
     .prepare(
-      `SELECT id, mission_id FROM improvement_tasks
-       WHERE owner_id = ? AND proposal_id = ? AND status = 'awaiting_approval'`
+      `SELECT t.id, t.mission_id FROM improvement_tasks t
+       JOIN improvement_missions m
+         ON m.id = t.mission_id AND m.owner_id = t.owner_id
+       WHERE t.owner_id = ? AND t.proposal_id = ?
+         AND t.status = 'awaiting_approval' AND m.status = 'awaiting_approval'`
     )
     .bind(ownerId, proposalId)
     .all<{ id: string; mission_id: string }>();
 
   let reQueuedTasks = 0;
-  const missionIds = new Set<string>();
   for (const row of pausedRes.results) {
-    missionIds.add(String(row.mission_id));
-    await db
+    const updated = await db
       .prepare(
         `UPDATE improvement_tasks
          SET status = 'queued', lease_owner = NULL, locked_until = NULL,
              next_retry_at = NULL, updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
+         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'
+           AND EXISTS (
+             SELECT 1 FROM improvement_missions m
+             WHERE m.id = improvement_tasks.mission_id
+               AND m.owner_id = improvement_tasks.owner_id
+               AND m.status = 'awaiting_approval'
+           )`
       )
       .bind(now, String(row.id), ownerId)
       .run();
-    reQueuedTasks += 1;
+    if (Number(updated.meta?.changes ?? 0) === 1) reQueuedTasks += 1;
   }
 
   // Also check missions waiting for approval after a completed 'plan' task
@@ -1716,7 +1941,25 @@ export async function releaseApprovedProposalTasks(
   let releasedMissions = 0;
   let queuedTasks = 0;
   for (const m of awaitingMissions.results) {
-    missionIds.add(String(m.id));
+    // Activate the approved mission before inserting its next task; ordinary
+    // enqueue operations intentionally reject non-active missions.
+    const activated = await db
+      .prepare(
+        `UPDATE improvement_missions
+         SET status = 'active',
+             summary = 'Resumed after explicit owner approval.',
+             updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
+      )
+      .bind(now, String(m.id), ownerId)
+      .run();
+    if (Number(activated.meta?.changes ?? 0) !== 1) {
+      // Another approval request already activated this mission. Only the
+      // request that wins the conditional transition may create follow-up work.
+      continue;
+    }
+    releasedMissions += 1;
+
     // Only enqueue generate_code if no runnable/paused generate_code/submit_pr/verify/repair task exists
     const existingNext = await db
       .prepare(
@@ -1728,7 +1971,7 @@ export async function releaseApprovedProposalTasks(
       .bind(ownerId, String(m.id), proposalId)
       .first<{ cnt: number }>();
 
-    if (Number(existingNext?.cnt ?? 0) === 0 && reQueuedTasks === 0) {
+    if (Number(existingNext?.cnt ?? 0) === 0) {
       const targetFiles = safeParseJson<string[]>(m.target_files_json, []);
       await enqueueImprovementTask(db, {
         ownerId,
@@ -1742,20 +1985,6 @@ export async function releaseApprovedProposalTasks(
       });
       queuedTasks += 1;
     }
-  }
-
-  for (const missionId of missionIds) {
-    await db
-      .prepare(
-        `UPDATE improvement_missions
-         SET status = 'active',
-             summary = 'Resumed after explicit owner approval.',
-             updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
-      )
-      .bind(now, missionId, ownerId)
-      .run();
-    releasedMissions += 1;
   }
 
   return { releasedMissions, queuedTasks, reQueuedTasks };

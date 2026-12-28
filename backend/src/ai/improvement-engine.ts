@@ -15,6 +15,7 @@ import {
   computeAndPersistMetrics,
   decrementMissionActiveCount,
   enqueueImprovementTask,
+  enqueueImprovementTaskIfLeaseOwned,
   getMissionById,
   getProposalById,
   insertLearningRecord,
@@ -22,6 +23,7 @@ import {
   recordCodeChange,
   recordRepairAttempt,
   recordTestRun,
+  reconcileMissionLifecycle,
   releaseProposalLock,
   saveRepoSnapshot,
   searchLearningRecords,
@@ -1619,10 +1621,12 @@ export async function runMissionSchedulerStep(
   conflictFiles: string[];
   message: string;
 }> {
+  const leaseOwner = `${options?.leaseOwner ?? "worker"}:${crypto.randomUUID()}`;
   const claimed = await claimNextRunnableTask(env.DB, {
     ownerId,
     missionId,
-    leaseOwner: options?.leaseOwner ?? `worker-${crypto.randomUUID().slice(0, 8)}`,
+    leaseOwner,
+    leaseDurationMs: 5 * 60 * 1000,
   });
 
   if (!claimed.task) {
@@ -1641,24 +1645,31 @@ export async function runMissionSchedulerStep(
   const task = claimed.task;
   const now = Date.now();
   const mission = await getMissionById(env.DB, ownerId, missionId);
-  await enqueueJobIdempotent(env.DB, {
-    ownerId,
-    jobType: `self_improvement_${task.task_type}`,
-    idempotencyKey: `si-task-${task.id}-attempt-${task.attempt_count}`,
-    payload: { mission_id: missionId, proposal_id: task.proposal_id, task_id: task.id },
-    maxAttempts: task.max_attempts,
-    now,
-  });
+  const ownsLease = async (): Promise<boolean> => {
+    const active = await env.DB
+      .prepare(
+        "SELECT id FROM improvement_tasks WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ? AND locked_until IS NOT NULL AND locked_until > ? LIMIT 1"
+      )
+      .bind(task.id, ownerId, leaseOwner, Date.now())
+      .first<{ id: string }>();
+    return Boolean(active);
+  };
+
+  const assertLeaseOwned = async (): Promise<void> => {
+    if (!(await ownsLease())) throw new Error("MISSION_LEASE_LOST");
+  };
 
   const enqueueNext = async (nextType: "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn", targetFiles: string[]) => {
     try {
-      await enqueueImprovementTask(env.DB, {
+      await enqueueImprovementTaskIfLeaseOwned(env.DB, {
         ownerId,
         missionId,
         proposalId: task.proposal_id,
         taskType: nextType,
         priority: task.priority,
         targetFiles,
+        parentTaskId: task.id,
+        leaseOwner,
         maxAttempts: Math.max(1, (mission?.max_retries ?? 2) + 1),
       });
     } catch {
@@ -1667,17 +1678,19 @@ export async function runMissionSchedulerStep(
   };
 
   const pauseForGate = async (reason: string) => {
-    await env.DB
+    const released = await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = 'awaiting_approval', lease_owner = NULL, locked_until = NULL,
              checkpoint_json = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
       )
-      .bind(JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now, task.id, ownerId)
+      .bind(JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now, task.id, ownerId, leaseOwner)
       .run();
-    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-    await setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now);
+    if (Number(released.meta?.changes ?? 0) === 1) {
+      await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+      await setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now);
+    }
     return {
       status: "awaiting_approval",
       taskId: task.id,
@@ -1688,43 +1701,51 @@ export async function runMissionSchedulerStep(
   };
 
   try {
+    await enqueueJobIdempotent(env.DB, {
+      ownerId,
+      jobType: `self_improvement_${task.task_type}`,
+      idempotencyKey: `si-task-${task.id}-attempt-${task.attempt_count}`,
+      payload: { mission_id: missionId, proposal_id: task.proposal_id, task_id: task.id },
+      maxAttempts: task.max_attempts,
+      now,
+    });
+    await assertLeaseOwned();
     const proposal = await getProposalById(env.DB, ownerId, task.proposal_id);
     if (!proposal) throw new Error("Proposal not found for scheduled task.");
     let stageNote = `Executed task "${task.task_type}" successfully.`;
 
     if (task.task_type === "analyze") {
+      await assertLeaseOwned();
       await analyzeRepositoryAndDiscover(env, ownerId, { fetchImpl: options?.fetchImpl });
+      await assertLeaseOwned();
       await enqueueNext("plan", proposal.target_files);
     } else if (task.task_type === "plan") {
+      await assertLeaseOwned();
       await planProposalWithReasoning(env, ownerId, task.proposal_id, options?.fetchImpl);
+      await assertLeaseOwned();
       const refreshed = await getProposalById(env.DB, ownerId, task.proposal_id);
       if (refreshed?.status === "awaiting_approval") {
         // Do NOT enqueue generate_code while awaiting owner approval — releaseApprovedProposalTasks queues it only after approval!
-        await env.DB
+        const released = await env.DB
           .prepare(
             `UPDATE improvement_tasks
              SET status = 'completed', lease_owner = NULL, locked_until = NULL,
                  completed_at = ?, updated_at = ?, checkpoint_json = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
           )
-          .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId)
+          .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId, leaseOwner)
           .run();
-        await env.DB
-          .prepare(
-            `UPDATE improvement_missions
-             SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-             WHERE id = ? AND owner_id = ?`
-          )
-          .bind(now, missionId, ownerId)
-          .run();
-        await setMissionStatus(
-          env.DB,
-          ownerId,
-          missionId,
-          "awaiting_approval",
-          `Plan ready for "${proposal.title}"; awaiting owner approval before code generation.`,
-          now
-        );
+        if (Number(released.meta?.changes ?? 0) === 1) {
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+          await setMissionStatus(
+            env.DB,
+            ownerId,
+            missionId,
+            "awaiting_approval",
+            `Plan ready for "${proposal.title}"; awaiting owner approval before code generation.`,
+            now
+          );
+        }
         return {
           status: "awaiting_approval",
           taskId: task.id,
@@ -1738,10 +1759,12 @@ export async function runMissionSchedulerStep(
       if (proposal.requires_owner_approval && proposal.status === "awaiting_approval") {
         return pauseForGate(`Owner approval required before generating code for "${proposal.title}".`);
       }
+      await assertLeaseOwned();
       const gen = await generateAndValidateCodeChange(env, ownerId, task.proposal_id, {
         taskId: task.id,
         fetchImpl: options?.fetchImpl,
       });
+      await assertLeaseOwned();
       if (gen.safetyStatus === "blocked") {
         return pauseForGate(`Generated code was blocked by safety guardrails for "${proposal.title}".`);
       }
@@ -1751,42 +1774,48 @@ export async function runMissionSchedulerStep(
       if (proposal.status === "rejected" || (proposal.requires_owner_approval && proposal.status === "awaiting_approval")) {
         return pauseForGate(`Owner approval required before submitting PR for "${proposal.title}".`);
       }
+      await assertLeaseOwned();
       const pr = await submitProposalPullRequest(env, ownerId, task.proposal_id, {
         fetchImpl: options?.fetchImpl,
       });
+      await assertLeaseOwned();
       await enqueueNext("verify", proposal.target_files);
       stageNote = `${pr.prUpdated ? "Updated" : "Opened"} draft PR #${pr.prNumber} on ${pr.branchName}.`;
     } else if (task.task_type === "verify") {
+      await assertLeaseOwned();
       const ci = await fetchCiFailureDiagnostics(env, ownerId, task.proposal_id, {
         fetchImpl: options?.fetchImpl,
       });
       if (ci.overallStatus === "pending" || ci.overallStatus === "missing") {
         const exhausted = task.attempt_count >= task.max_attempts;
         if (exhausted) {
-          await env.DB
+          const released = await env.DB
             .prepare(
               `UPDATE improvement_tasks
                SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
                    last_error = ?, checkpoint_json = ?, updated_at = ?
-               WHERE id = ? AND owner_id = ?`
+               WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
             )
             .bind(
               `CI remained "${ci.overallStatus}" after ${task.attempt_count} attempt(s): ${ci.failingStepSummary}`,
               JSON.stringify({ stage: "verify", ci_status: ci.overallStatus, exhausted: true }),
               now,
               task.id,
-              ownerId
+              ownerId,
+              leaseOwner
             )
             .run();
-          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-          await setMissionStatus(
-            env.DB,
-            ownerId,
-            missionId,
-            "awaiting_approval",
-            `CI stayed ${ci.overallStatus}; owner review required.`,
-            now
-          );
+          if (Number(released.meta?.changes ?? 0) === 1) {
+            await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+            await setMissionStatus(
+              env.DB,
+              ownerId,
+              missionId,
+              "awaiting_approval",
+              `CI stayed ${ci.overallStatus}; owner review required.`,
+              now
+            );
+          }
           return {
             status: "failed_exhausted",
             taskId: task.id,
@@ -1795,22 +1824,25 @@ export async function runMissionSchedulerStep(
             message: `CI remained ${ci.overallStatus} after max attempts; paused for owner review.`,
           };
         }
-        await env.DB
+        const released = await env.DB
           .prepare(
             `UPDATE improvement_tasks
              SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
                  next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
           )
           .bind(
             now + 60_000,
             JSON.stringify({ stage: "verify", ci_status: ci.overallStatus }),
             now,
             task.id,
-            ownerId
+            ownerId,
+            leaseOwner
           )
           .run();
-        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        if (Number(released.meta?.changes ?? 0) === 1) {
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        }
         return {
           status: "retry_scheduled",
           taskId: task.id,
@@ -1819,6 +1851,7 @@ export async function runMissionSchedulerStep(
           message: `CI checks ${ci.overallStatus}; re-check scheduled.`,
         };
       }
+      await assertLeaseOwned();
       if (ci.overallStatus === "passed") {
         await recordTestRun(env.DB, {
           ownerId,
@@ -1844,11 +1877,13 @@ export async function runMissionSchedulerStep(
         );
       }
     } else if (task.task_type === "repair") {
+      await assertLeaseOwned();
       const repair = await diagnoseAndRepairProposalFromCi(env, ownerId, task.proposal_id, {
         maxRetries: mission?.max_retries,
         taskId: task.id,
         fetchImpl: options?.fetchImpl,
       });
+      await assertLeaseOwned();
       if (repair.outcome === "repaired_and_committed") {
         await enqueueNext("verify", proposal.target_files);
         stageNote = `Committed repair attempt #${repair.attemptNumber} (${repair.commitSha?.slice(0, 7) ?? ""}); queued CI re-verification.`;
@@ -1864,22 +1899,25 @@ export async function runMissionSchedulerStep(
         if (exhausted) {
           return pauseForGate(`Repair waited for CI (${repair.diagnosis}) and reached max attempts.`);
         }
-        await env.DB
+        const released = await env.DB
           .prepare(
             `UPDATE improvement_tasks
              SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
                  next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
           )
           .bind(
             now + 60_000,
             JSON.stringify({ stage: "repair", outcome: repair.outcome, diagnosis: repair.diagnosis }),
             now,
             task.id,
-            ownerId
+            ownerId,
+            leaseOwner
           )
           .run();
-        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        if (Number(released.meta?.changes ?? 0) === 1) {
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        }
         return {
           status: "retry_scheduled",
           taskId: task.id,
@@ -1890,6 +1928,7 @@ export async function runMissionSchedulerStep(
       }
     } else if (task.task_type === "learn") {
       const verified = proposal.status === "verified";
+      await assertLeaseOwned();
       await learnFromProposalOutcome(env, ownerId, task.proposal_id, {
         recordType: verified ? "success" : "lesson",
         title: `${verified ? "Verified" : "Completed"}: ${proposal.title}`,
@@ -1899,24 +1938,20 @@ export async function runMissionSchedulerStep(
       stageNote = `Recorded outcome lesson and refreshed metrics for "${proposal.title}".`;
     }
 
-    await env.DB
+    const completed = await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = 'completed', lease_owner = NULL, locked_until = NULL,
              completed_at = ?, updated_at = ?, checkpoint_json = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
       )
-      .bind(now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote }), task.id, ownerId)
+      .bind(now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote }), task.id, ownerId, leaseOwner)
       .run();
 
-    await env.DB
-      .prepare(
-        `UPDATE improvement_missions
-         SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-         WHERE id = ? AND owner_id = ?`
-      )
-      .bind(now, missionId, ownerId)
-      .run();
+    if (Number(completed.meta?.changes ?? 0) === 1) {
+      await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+      await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
+    }
 
     return {
       status: "completed",
@@ -1931,12 +1966,12 @@ export async function runMissionSchedulerStep(
       extraSecretsFromEnv(env)
     );
     const exhausted = task.attempt_count >= task.max_attempts;
-    await env.DB
+    const released = await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = ?, lease_owner = NULL, locked_until = NULL,
              last_error = ?, next_retry_at = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`
       )
       .bind(
         exhausted ? "failed_exhausted" : "retry_scheduled",
@@ -1944,10 +1979,16 @@ export async function runMissionSchedulerStep(
         exhausted ? null : now + 30_000,
         now,
         task.id,
-        ownerId
+        ownerId,
+        leaseOwner
       )
       .run();
+    if (Number(released.meta?.changes ?? 0) !== 1) {
+      return { status: "lease_lost", taskId: task.id, proposalId: task.proposal_id, conflictFiles: [],
+        message: "Task lease was replaced; stale worker made no retry or accounting update." };
+    }
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+    await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
     return {
       status: exhausted ? "failed_exhausted" : "retry_scheduled",
       taskId: task.id,

@@ -120,6 +120,7 @@ import {
   handleGetProposalDetail,
   handleGitHubCheck,
   handleImprovementsAnalyze,
+  handleStartAutonomousMission,
   handleImprovementsStatus,
   handleListCapabilities,
   handleListMissions,
@@ -198,6 +199,43 @@ function withDatabase(handler: RouteHandler): RouteHandler {
     }
     return handler(ctx);
   };
+}
+
+export function selectActiveMissionsForScheduledTick(
+  missions: Awaited<ReturnType<typeof listMissions>>,
+  maxMissions = 5,
+): Awaited<ReturnType<typeof listMissions>> {
+  const limit = Math.max(1, Math.min(10, Math.floor(maxMissions)));
+  return missions
+    .filter((mission) => mission.status === "active")
+    .sort((a, b) => a.updated_at - b.updated_at || b.priority - a.priority)
+    .slice(0, limit);
+}
+
+export function selectOwnersForScheduledTick(
+  ownerIds: string[],
+  maxOwners = 25,
+  startOffset = 0,
+): string[] {
+  const unique = [...new Set(ownerIds.map((id) => id.trim()).filter(Boolean))];
+  const limit = Math.max(1, Math.min(25, Math.floor(maxOwners)));
+  if (unique.length === 0) return [];
+  const offset = ((Math.floor(startOffset) % unique.length) + unique.length) % unique.length;
+  return [...unique.slice(offset), ...unique.slice(0, offset)].slice(0, limit);
+}
+
+export function calculateOwnerPageOffset(
+  ownerCount: number,
+  scheduledAt = Date.now(),
+  intervalMs = 30 * 60 * 1000,
+  pageSize = 25,
+): number {
+  const count = Math.max(0, Math.floor(ownerCount));
+  const page = Math.max(1, Math.ceil(Math.max(1, pageSize)));
+  if (count <= page) return 0;
+  const interval = Math.max(1, Math.floor(intervalMs));
+  const tick = Math.max(0, Math.floor(scheduledAt / interval));
+  return (tick * page) % count;
 }
 
 export function createWorkerRouter(): Router {
@@ -382,6 +420,7 @@ export function createWorkerRouter(): Router {
   // Autonomous Self-Improvement Engine (owner-authenticated)
   router.get("/v1/improvements/status", withDatabase(handleImprovementsStatus));
   router.post("/v1/improvements/analyze", withDatabase(handleImprovementsAnalyze));
+  router.post("/v1/improvements/missions/start", withDatabase(handleStartAutonomousMission));
   router.get("/v1/improvements/capabilities", withDatabase(handleListCapabilities));
   router.get("/v1/improvements/proposals", withDatabase(handleListProposals));
   router.post("/v1/improvements/proposals", withDatabase(handleCreateProposal));
@@ -429,32 +468,66 @@ export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     if (!env.DB || typeof env.DB.prepare !== "function") return;
     try {
-      const ownerRow = await env.DB
-        .prepare("SELECT id FROM aci_owners LIMIT 1")
-        .first<{ id: string }>();
-      if (!ownerRow?.id) return;
-      const missions = await listMissions(env.DB, ownerRow.id);
-      const active = missions.find((m) => m.status === "active");
-      if (active) {
-        await runMissionSchedulerStep(env, ownerRow.id, active.id, {
-          leaseOwner: "cloudflare-cron",
-        });
+      const ownerCountRow = await env.DB
+        .prepare("SELECT COUNT(*) AS count FROM aci_owners")
+        .first<{ count: number }>();
+      const ownerCount = Number(ownerCountRow?.count ?? 0);
+      const ownerOffset = calculateOwnerPageOffset(ownerCount, Date.now(), 30 * 60 * 1000, 25);
+      const firstPage = await env.DB
+        .prepare("SELECT id FROM aci_owners ORDER BY created_at ASC, id ASC LIMIT 25 OFFSET ?")
+        .bind(ownerOffset)
+        .all<{ id: string }>();
+      let ownerIds = firstPage.results.map((row) => row.id);
+      if (ownerIds.length < Math.min(25, ownerCount) && ownerOffset > 0) {
+        const remaining = Math.min(25, ownerCount) - ownerIds.length;
+        const wrappedPage = await env.DB
+          .prepare("SELECT id FROM aci_owners ORDER BY created_at ASC, id ASC LIMIT ? OFFSET 0")
+          .bind(remaining)
+          .all<{ id: string }>();
+        ownerIds = [...ownerIds, ...wrappedPage.results.map((row) => row.id)];
       }
-      await runDueTasksBatch(env, ownerRow.id, {
-        maxConcurrency: 3,
-        maxTasks: 6,
-        leaseOwner: "cloudflare-cron",
-      });
-      try {
-        await runOpportunityMonitorCycle(env, ownerRow.id, {
-          triggerSource: "cron",
-          force: false,
-        });
-      } catch (monErr) {
-        console.error(
-          "Scheduled opportunity monitor tick failed:",
-          monErr instanceof Error ? monErr.message : "unknown"
-        );
+      ownerIds = selectOwnersForScheduledTick(ownerIds, 25);
+      for (const ownerId of ownerIds) {
+        try {
+          const missions = await listMissions(env.DB, ownerId);
+          const activeMissions = selectActiveMissionsForScheduledTick(missions, 5);
+          for (const mission of activeMissions) {
+            try {
+              await runMissionSchedulerStep(env, ownerId, mission.id, {
+                leaseOwner: "cloudflare-cron",
+              });
+            } catch (missionError) {
+              // Isolate mission failures so one damaged/stalled mission cannot block others.
+              console.error(
+                "Scheduled mission step failed:",
+                mission.id,
+                missionError instanceof Error ? missionError.message : "unknown",
+              );
+            }
+          }
+          await runDueTasksBatch(env, ownerId, {
+            maxConcurrency: 3,
+            maxTasks: 6,
+            leaseOwner: "cloudflare-cron",
+          });
+          try {
+            await runOpportunityMonitorCycle(env, ownerId, {
+              triggerSource: "cron",
+              force: false,
+            });
+          } catch (monError) {
+            console.error(
+              "Scheduled opportunity monitor tick failed:",
+              monError instanceof Error ? monError.message : "unknown",
+            );
+          }
+        } catch (ownerError) {
+          console.error(
+            "Scheduled owner cycle failed:",
+            ownerId,
+            ownerError instanceof Error ? ownerError.message : "unknown",
+          );
+        }
       }
     } catch (err) {
       console.error(
