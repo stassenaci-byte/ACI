@@ -901,6 +901,28 @@ test("approval resume queues work independently for every affected mission", asy
     .bind(requeuedMission.id, ownerId)
     .run();
 
+  const cancelledMission = await createMission(env.DB, {
+    ownerId,
+    title: "Cancelled mission with stale approval task",
+    objective: "Ensure approval cannot revive terminal work.",
+  });
+  const staleApprovalTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: cancelledMission.id,
+    proposalId: proposalResult.proposal.id,
+    taskType: "generate_code",
+    priority: 45,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  await env.DB
+    .prepare("UPDATE improvement_tasks SET status = 'awaiting_approval' WHERE id = ? AND owner_id = ?")
+    .bind(staleApprovalTask.id, ownerId)
+    .run();
+  await env.DB
+    .prepare("UPDATE improvement_missions SET status = 'cancelled' WHERE id = ? AND owner_id = ?")
+    .bind(cancelledMission.id, ownerId)
+    .run();
+
   const newWorkMission = await createMission(env.DB, {
     ownerId,
     title: "Mission needing generated code task",
@@ -926,6 +948,11 @@ test("approval resume queues work independently for every affected mission", asy
   const result = await releaseApprovedProposalTasks(env.DB, ownerId, proposalResult.proposal.id, 40_000);
   assert.equal(result.reQueuedTasks, 1);
   assert.equal(result.queuedTasks, 1);
+  const staleTask = await env.DB
+    .prepare("SELECT status FROM improvement_tasks WHERE id = ? AND owner_id = ?")
+    .bind(staleApprovalTask.id, ownerId)
+    .first<{ status: string }>();
+  assert.equal(staleTask?.status, "awaiting_approval");
 
   const queuedCodeTasks = await env.DB
     .prepare(
