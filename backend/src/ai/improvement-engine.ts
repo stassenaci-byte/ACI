@@ -1269,6 +1269,7 @@ export async function generateAndValidateCodeChange(
   const safety = evaluateCodeChangesSafety(candidateChanges, {
     extraSecrets: extraSecretsFromEnv(env),
     originalContents: originalContentByPath,
+    requireOriginalContent: true,
   });
   const testGuard = evaluatePatchForTestWeakening(candidateChanges, originalContentByPath);
   const depFindings = reviewDependencyAndScriptChanges(candidateChanges, originalContentByPath);
