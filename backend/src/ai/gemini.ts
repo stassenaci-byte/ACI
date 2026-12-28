@@ -335,8 +335,11 @@ export class GeminiProvider implements InferenceProvider {
 
         let parsedJson: unknown = undefined;
         if (request.responseMimeType === "application/json" && extracted.text.trim().length > 0) {
+          // Some compatible Gemini endpoints wrap otherwise-valid JSON in Markdown fences.
+          // Normalize only the outer fence; never repair or guess malformed JSON.
+          const jsonText = extracted.text.trim().replace(/^```(?:json)?\\s*/i, "").replace(/\\s*```$/, "").trim();
           try {
-            parsedJson = JSON.parse(extracted.text);
+            parsedJson = JSON.parse(jsonText);
           } catch {
             throw new ProviderError(
               502,
