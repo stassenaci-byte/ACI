@@ -17,6 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
+import { classifyRepositoryTargets } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -548,4 +549,40 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
   const auditText = await auditRes.text();
   assert.ok(!auditText.includes("mock-gh-token-value-12345"));
   assert.ok(!auditText.includes("mock-gemini-key-value-12345"));
+});
+
+test("self-improvement classifies create/update targets only from a complete inspected repository tree", () => {
+  const tree = [
+    { path: "backend/src/ai/existing.ts", type: "blob" },
+    { path: "backend/src/ai", type: "tree" },
+  ];
+  const classified = classifyRepositoryTargets(
+    ["backend/src/ai/existing.ts", "backend/src/ai/new-module.ts"],
+    tree,
+    false,
+    new Set(["backend/src/ai/existing.ts"])
+  );
+  assert.deepEqual(classified, {
+    existingPaths: ["backend/src/ai/existing.ts"],
+    missingPaths: ["backend/src/ai/new-module.ts"],
+  });
+
+  assert.throws(
+    () => classifyRepositoryTargets(
+      ["backend/src/ai/existing.ts"],
+      tree,
+      true,
+      new Set(["backend/src/ai/existing.ts"])
+    ),
+    /SOURCE_TREE_INCOMPLETE/
+  );
+  assert.throws(
+    () => classifyRepositoryTargets(
+      ["backend/src/ai/existing.ts"],
+      tree,
+      false,
+      new Set()
+    ),
+    /SOURCE_INSPECTION_INCOMPLETE/
+  );
 });
