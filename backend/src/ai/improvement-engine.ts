@@ -1515,6 +1515,13 @@ export async function submitProposalPullRequest(
     }
   }
   const submitTree = await sourceClient.getRepoTree(submitSourceRef);
+  if (submitTree.truncated) {
+    throw new GitHubIntegrationError(
+      422,
+      "SOURCE_TREE_INCOMPLETE",
+      "Final patch validation received a truncated repository tree; refusing to submit changes without complete path evidence."
+    );
+  }
   if (expectedBranchHeadSha && submitTree.commitSha !== expectedBranchHeadSha) {
     throw new GitHubIntegrationError(
       409,
