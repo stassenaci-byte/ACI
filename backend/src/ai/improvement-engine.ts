@@ -1475,6 +1475,11 @@ export async function submitProposalPullRequest(
     existingPrNumber = stored.prNumber;
   }
 
+  // Resolve the isolated branch name once, before source inspection, so the
+  // exact branch later committed is also the branch validated here.
+  branchName = branchName ?? buildIsolatedBranchName(proposal.title);
+  let branchWasAbsentAtValidation = false;
+
   // Re-read the live base tree at the final commit boundary. This closes the
   // direct-submit path so caller-supplied and previously stored patches receive
   // the same source-integrity checks as freshly generated patches.
@@ -1505,6 +1510,7 @@ export async function submitProposalPullRequest(
       if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
         throw err;
       }
+      branchWasAbsentAtValidation = true;
       if (expectedBranchHeadSha) {
         throw new GitHubIntegrationError(
           409,
@@ -1598,7 +1604,7 @@ export async function submitProposalPullRequest(
     const client = new GitHubClient(env, params.fetchImpl ?? fetch);
     await client.verifyRepositoryIdentity();
 
-    const finalBranch = branchName ?? buildIsolatedBranchName(proposal.title);
+    const finalBranch = branchName;
     const liveBaseSha = await client.getBranchHeadSha(client.baseBranch);
 
     // ALWAYS verify base branch SHA when expectedBaseSha is known (even when reusing an existing isolated branch!)
@@ -1615,6 +1621,13 @@ export async function submitProposalPullRequest(
     try {
       const existingHead = await client.getBranchHeadSha(finalBranch);
       branchAlreadyExists = true;
+      if (branchWasAbsentAtValidation) {
+        throw new GitHubIntegrationError(
+          409,
+          "GITHUB_STALE_BASE_CONFLICT",
+          `Isolated branch "${finalBranch}" appeared after source inspection; refusing to commit against an uninspected branch.`
+        );
+      }
       if (expectedBranchHeadSha && existingHead !== expectedBranchHeadSha) {
         throw new GitHubIntegrationError(
           409,
@@ -1626,6 +1639,13 @@ export async function submitProposalPullRequest(
     } catch (err) {
       if (err instanceof GitHubIntegrationError && err.statusCode === 404) {
         branchAlreadyExists = false;
+        if (expectedBranchHeadSha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_STALE_BASE_CONFLICT",
+            `Inspected isolated branch "${finalBranch}" disappeared before commit; refusing to recreate it from a different source.`
+          );
+        }
         const created = await client.createIsolatedBranch(finalBranch);
         expectedParentSha = created.commitSha;
       } else {
