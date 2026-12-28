@@ -62,6 +62,8 @@ export interface RepositoryInspectionResult {
   commitSha: string;
   treeTruncated: boolean;
   totalTreeBlobs: number;
+  /** All paths from the fetched Git tree, including files omitted by inspection budgets. */
+  repositoryPaths: string[];
   inspectedFiles: InspectedSourceFile[];
   cachedSourceFiles: InspectedSourceFile[];
   cachedPaths: string[];
@@ -433,6 +435,7 @@ export async function fetchAndInspectRepositorySources(
     commitSha: tree.commitSha,
     treeTruncated: tree.truncated,
     totalTreeBlobs: blobs.length,
+    repositoryPaths: blobs.map((entry) => entry.path),
     inspectedFiles,
     cachedSourceFiles,
     cachedPaths,
