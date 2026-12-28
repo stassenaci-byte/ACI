@@ -383,7 +383,7 @@ test("mission auto-completes when last task finishes and supports cancelled stat
   assert.equal(doneCheck?.status, "completed");
 });
 
-test("two scheduled improvement cycles complete independently and persist verified learning", async () => {
+test("scheduler completes two pre-verified learning tasks across separate ticks", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwner(env);
   const now = Date.now();
