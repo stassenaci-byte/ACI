@@ -562,6 +562,72 @@ test("mission lifecycle reconciles completed, exhausted, approval, and retry sta
   assert.equal(failedMission?.status, "failed");
 });
 
+test("concurrent mission claims cannot run overlapping target files", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposalResult = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Concurrent file-claim fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Two queued tasks target the same source file.",
+    proposedSolution: "Enforce file exclusivity at atomic claim time.",
+    expectedBenefits: "Prevent parallel workers from editing the same file concurrently.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "At most one overlapping task receives a lease.",
+    verificationMethod: "Concurrent database claim test.",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["src/shared.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Parallel file conflict",
+    objective: "Exercise simultaneous claims for overlapping files.",
+    concurrencyLimit: 2,
+  });
+  await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposalResult.proposal.id,
+    taskType: "generate_code",
+    priority: 60,
+    targetFiles: ["src\\shared.ts"],
+  });
+  await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposalResult.proposal.id,
+    taskType: "verify",
+    priority: 50,
+    targetFiles: ["SRC/shared.ts"],
+  });
+
+  const [first, second] = await Promise.all([
+    claimNextRunnableTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      leaseOwner: "worker-a",
+      now: 50_000,
+    }),
+    claimNextRunnableTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      leaseOwner: "worker-b",
+      now: 50_000,
+    }),
+  ]);
+
+  assert.equal(Number(first.task !== null) + Number(second.task !== null), 1);
+  const running = await env.DB
+    .prepare("SELECT COUNT(*) AS cnt FROM improvement_tasks WHERE owner_id = ? AND mission_id = ? AND status = 'running'")
+    .bind(ownerId, mission.id)
+    .first<{ cnt: number }>();
+  assert.equal(Number(running?.cnt ?? 0), 1);
+});
+
 test("approval resume queues work independently for every affected mission", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
