@@ -1488,7 +1488,32 @@ export async function submitProposalPullRequest(
     );
   }
   expectedBaseSha = expectedBaseSha ?? liveBaseShaForValidation;
-  const submitSourceRef = branchName && expectedBranchHeadSha ? branchName : sourceClient.baseBranch;
+  let submitSourceRef = sourceClient.baseBranch;
+  if (branchName) {
+    try {
+      const liveBranchHead = await sourceClient.getBranchHeadSha(branchName);
+      if (expectedBranchHeadSha && liveBranchHead !== expectedBranchHeadSha) {
+        throw new GitHubIntegrationError(
+          409,
+          "GITHUB_STALE_BASE_CONFLICT",
+          `Isolated source branch moved from ${expectedBranchHeadSha.slice(0, 7)} to ${liveBranchHead.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
+        );
+      }
+      expectedBranchHeadSha = expectedBranchHeadSha ?? liveBranchHead;
+      submitSourceRef = branchName;
+    } catch (err) {
+      if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
+        throw err;
+      }
+      if (expectedBranchHeadSha) {
+        throw new GitHubIntegrationError(
+          409,
+          "GITHUB_STALE_BASE_CONFLICT",
+          "The expected isolated source branch no longer exists; refusing to submit against a different source."
+        );
+      }
+    }
+  }
   const submitTree = await sourceClient.getRepoTree(submitSourceRef);
   if (expectedBranchHeadSha && submitTree.commitSha !== expectedBranchHeadSha) {
     throw new GitHubIntegrationError(
