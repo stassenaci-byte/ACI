@@ -646,6 +646,7 @@ export async function handleCompactMemory(ctx: RouteContext): Promise<Response> 
     limit: 120,
   });
   const eligible = candidates.filter((item) =>
+    !item.tags.includes("aci-compacted") &&
     ["personal_memory", "project_knowledge", "learned_procedure", "verified_improvement"].includes(item.memory_type)
   );
   if (eligible.length < 2) {
