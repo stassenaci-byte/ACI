@@ -66,6 +66,11 @@ data class ImprovementProposalItem(
     val priorityScore: Int,
     val impactScore: Int,
     val targetFiles: List<String> = emptyList(),
+    val dependencies: List<String> = emptyList(),
+    val planApproach: String? = null,
+    val planSteps: List<String> = emptyList(),
+    val planTestPlan: List<String> = emptyList(),
+    val planRollback: String? = null,
     val requiresOwnerApproval: Boolean = true,
     val occurrenceCount: Int = 1,
     val updatedAtMillis: Long = 0L
@@ -142,12 +147,33 @@ data class ImprovementGitHubCheckResult(
     val baseBranchSha: String? = null
 )
 
+data class ImprovementApprovalItem(
+    val id: String,
+    val decision: String,
+    val ownerNote: String? = null,
+    val createdAtMillis: Long = 0L
+)
+
+data class ImprovementMissionTaskItem(
+    val id: String,
+    val taskType: String = "plan",
+    val status: String = "queued",
+    val attemptCount: Int = 0,
+    val maxAttempts: Int = 3,
+    val branchName: String? = null,
+    val prNumber: Int? = null,
+    val prUrl: String? = null,
+    val lastError: String? = null
+)
+
 data class ImprovementProposalDetail(
     val proposal: ImprovementProposalItem,
     val codeChanges: List<ImprovementCodeChangeItem> = emptyList(),
     val codePatches: List<ImprovementCodePatchItem> = emptyList(),
     val testRuns: List<ImprovementTestRunItem> = emptyList(),
-    val repairAttempts: List<ImprovementRepairAttemptItem> = emptyList()
+    val repairAttempts: List<ImprovementRepairAttemptItem> = emptyList(),
+    val approvals: List<ImprovementApprovalItem> = emptyList(),
+    val learningRecords: List<ImprovementLearningItem> = emptyList()
 )
 
 data class ImprovementMissionItem(
@@ -161,6 +187,7 @@ data class ImprovementMissionItem(
     val activeTaskCount: Int,
     val summary: String? = null,
     val taskCount: Int = 0,
+    val tasks: List<ImprovementMissionTaskItem> = emptyList(),
     val updatedAtMillis: Long = 0L
 )
 
@@ -185,3 +212,67 @@ data class ImprovementAuditItem(
     val eventHash: String,
     val createdAtMillis: Long = 0L
 )
+
+data class ImprovementEpistemicMemorySummary(
+    val total: Int = 0,
+    val verifiedFacts: Int = 0,
+    val hypotheses: Int = 0,
+    val historical: Int = 0,
+    val failedAssumptions: Int = 0,
+    val ownerDecisions: Int = 0,
+    val staleCount: Int = 0
+)
+
+data class ImprovementDependencyGraphSummary(
+    val totalFiles: Int = 0,
+    val edgeCount: Int = 0,
+    val backendRoutes: Int = 0,
+    val androidConsumers: Int = 0,
+    val crossLayerLinks: Int = 0,
+    val securitySensitiveFiles: Int = 0,
+    val untestedSourceFiles: Int = 0
+)
+
+data class ImprovementIntelligenceSummary(
+    val engineVersion: String = "2.0.0",
+    val worthwhilePriorityThreshold: Int = 45,
+    val dependencyGraph: ImprovementDependencyGraphSummary = ImprovementDependencyGraphSummary(),
+    val epistemicMemory: ImprovementEpistemicMemorySummary = ImprovementEpistemicMemorySummary(),
+    val safetyPrecisionPct: Double = 0.0,
+    val safetyRecallPct: Double = 0.0,
+    val safetyF1Pct: Double = 0.0,
+    val safetyTotalCases: Int = 0,
+    val googleDriveRequired: Boolean = false
+)
+
+data class ImprovementImpactSummary(
+    val blastRadiusScore: Int = 0,
+    val riskTier: String = "low",
+    val dependentModules: List<String> = emptyList(),
+    val uncoveredFiles: List<String> = emptyList(),
+    val dbRisks: List<String> = emptyList(),
+    val securityImplications: List<String> = emptyList(),
+    val crossLayerApiCount: Int = 0,
+    val overlappingMissionCount: Int = 0,
+    val summary: String = ""
+)
+
+data class ImprovementPipelineStageItem(
+    val stage: String,
+    val order: Int,
+    val status: String,
+    val summary: String,
+    val findings: List<String> = emptyList()
+)
+
+data class ImprovementPipelineReport(
+    val proposalId: String,
+    val executionMode: String = "deterministic_static",
+    val overallStatus: String = "in_progress",
+    val stages: List<ImprovementPipelineStageItem> = emptyList(),
+    val impact: ImprovementImpactSummary = ImprovementImpactSummary(),
+    val failureCategory: String? = null,
+    val codeFixable: Boolean? = null,
+    val selectedStrategy: String? = null
+)
+

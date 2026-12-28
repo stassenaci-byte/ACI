@@ -37,7 +37,13 @@ export type ProposalStatus =
   | "failed"
   | "blocked";
 
-export type MissionStatus = "active" | "paused" | "completed" | "failed" | "awaiting_approval";
+export type MissionStatus =
+  | "active"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "awaiting_approval"
+  | "cancelled";
 export type TaskType = "analyze" | "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn";
 export type TaskStatus =
   | "queued"
@@ -566,15 +572,24 @@ export async function upsertProposalDeduplicated(
     .first<Record<string, unknown>>();
 
   if (existing) {
+    const existingStatus = String(existing.status ?? "discovered");
     const newCount = Number(existing.occurrence_count ?? 1) + 1;
+    // Respect prior rejections and completed/verified work: do not inflate priority or reopen rejected proposals.
+    const existingPriority = Number(existing.priority_score ?? params.priorityScore);
+    const shouldKeepPriority =
+      existingStatus === "rejected" || existingStatus === "verified" || existingStatus === "blocked";
+    const adjustedPriority = shouldKeepPriority
+      ? existingPriority
+      : Math.min(99, Math.max(existingPriority, params.priorityScore) + (newCount >= 3 ? 2 : 0));
     await db
       .prepare(
         `UPDATE improvement_proposals
-         SET occurrence_count = ?, updated_at = ?, evidence_json = ?
+         SET occurrence_count = ?, priority_score = ?, updated_at = ?, evidence_json = ?
          WHERE id = ? AND owner_id = ?`
       )
       .bind(
         newCount,
+        adjustedPriority,
         now,
         JSON.stringify(params.evidence ?? safeParseJson(existing.evidence_json as string, [])),
         String(existing.id),
@@ -585,6 +600,42 @@ export async function upsertProposalDeduplicated(
     const updated = await getProposalById(db, params.ownerId, String(existing.id));
     return { proposal: updated!, deduplicated: true };
   }
+
+  // Factor historical verified outcomes and rejections into initial priority score (bounded 0..100).
+  let learningAdjustedPriority = params.priorityScore;
+  try {
+    const histRes = await db
+      .prepare(
+        `SELECT record_type, confidence, title, summary
+         FROM improvement_learning_records
+         WHERE owner_id = ?
+         ORDER BY created_at DESC
+         LIMIT 30`
+      )
+      .bind(params.ownerId)
+      .all<{ record_type: string; confidence: number; title: string; summary: string }>();
+    const titleLower = params.title.toLowerCase();
+    for (const h of histRes.results) {
+      const conf = Number(h.confidence ?? 0.5);
+      if (conf < 0.7) continue; // Ignore low-confidence / unverified guesses
+      const hay = `${h.title} ${h.summary}`.toLowerCase();
+      const targetMatch = targetFiles.some((tf) => {
+        const name = tf.split("/").pop()?.toLowerCase() ?? "";
+        return name.length >= 6 && hay.includes(name);
+      });
+      if (!targetMatch && !hay.includes(params.category.toLowerCase()) && !hay.includes(titleLower.slice(0, 18))) {
+        continue;
+      }
+      if (h.record_type === "rejection") {
+        learningAdjustedPriority -= 12;
+      } else if (h.record_type === "root_cause" || h.record_type === "failure") {
+        learningAdjustedPriority += 4;
+      }
+    }
+  } catch {
+    // Non-fatal if learning table unavailable
+  }
+  const finalPriority = clampScore(learningAdjustedPriority);
 
   const id = crypto.randomUUID();
   const requiresApproval = params.requiresOwnerApproval ?? true;
@@ -618,7 +669,7 @@ export async function upsertProposalDeduplicated(
       params.effortEstimate.trim().slice(0, 80),
       params.acceptanceCriteria.trim().slice(0, 1000),
       params.verificationMethod.trim().slice(0, 600),
-      clampScore(params.priorityScore),
+      clampScore(finalPriority),
       clampScore(params.impactScore),
       JSON.stringify(targetFiles.slice(0, 25)),
       "discovered",
@@ -820,6 +871,132 @@ export async function setMissionStatus(
   return getMissionById(db, ownerId, missionId);
 }
 
+/**
+ * Fair scheduler selector across active missions:
+ * prioritizes missions that have never run, then orders by least-recently-run
+ * (with priority tie-breaking so high-priority work wins ties without starving others).
+ */
+export async function pickNextFairActiveMission(
+  db: D1Database,
+  ownerId: string,
+  now = Date.now()
+): Promise<MissionDto | null> {
+  const res = await db
+    .prepare(
+      `SELECT * FROM improvement_missions
+       WHERE owner_id = ? AND status = 'active'
+         AND (next_run_at IS NULL OR next_run_at <= ?)
+       ORDER BY COALESCE(last_run_at, 0) ASC, priority DESC, created_at ASC
+       LIMIT 10`
+    )
+    .bind(ownerId, now)
+    .all<Record<string, unknown>>();
+  for (const row of res.results) {
+    const mission = mapMission(row);
+    const taskCountRow = await db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM improvement_tasks
+         WHERE owner_id = ? AND mission_id = ? AND status IN ('queued', 'retry_scheduled', 'running')`
+      )
+      .bind(ownerId, mission.id)
+      .first<{ cnt: number }>();
+    if (Number(taskCountRow?.cnt ?? 0) > 0) {
+      return mission;
+    }
+  }
+  return res.results.length > 0 ? mapMission(res.results[0]!) : null;
+}
+
+/**
+ * Transitions an active mission to 'completed' (or 'failed' if tasks exhausted
+ * and zero succeeded) when no queued, running, retry_scheduled, or awaiting_approval
+ * tasks remain.
+ */
+export async function completeMissionIfDone(
+  db: D1Database,
+  ownerId: string,
+  missionId: string,
+  now = Date.now()
+): Promise<MissionDto | null> {
+  const mission = await getMissionById(db, ownerId, missionId);
+  if (!mission || mission.status !== "active") return mission;
+
+  const tasks = await listTasksForMission(db, ownerId, missionId);
+  if (tasks.length === 0) return mission;
+
+  const stillOpen = tasks.some(
+    (t) =>
+      t.status === "queued" ||
+      t.status === "running" ||
+      t.status === "retry_scheduled" ||
+      t.status === "awaiting_approval"
+  );
+  if (stillOpen) return mission;
+
+  const completedCount = tasks.filter((t) => t.status === "completed").length;
+  const failedCount = tasks.filter((t) => t.status === "failed_exhausted").length;
+  const cancelledCount = tasks.filter((t) => t.status === "cancelled").length;
+
+  let nextStatus: MissionStatus = "completed";
+  let summary = `Completed ${completedCount} task(s)${failedCount > 0 ? `, ${failedCount} failed` : ""}${cancelledCount > 0 ? `, ${cancelledCount} cancelled` : ""}.`;
+  if (completedCount === 0 && failedCount > 0) {
+    nextStatus = "failed";
+    summary = `Mission failed: ${failedCount} task(s) exhausted retries.`;
+  } else if (completedCount === 0 && cancelledCount > 0) {
+    nextStatus = "cancelled";
+    summary = `Mission cancelled (${cancelledCount} task(s) cancelled).`;
+  }
+
+  return setMissionStatus(db, ownerId, missionId, nextStatus, summary, now);
+}
+
+/**
+ * Returns all target files currently leased by 'running' tasks across all missions
+ * for this owner, preventing cross-mission parallel edits on overlapping files.
+ */
+export async function getRunningTargetFilesAcrossMissions(
+  db: D1Database,
+  ownerId: string
+): Promise<string[]> {
+  const res = await db
+    .prepare(
+      `SELECT target_files_json FROM improvement_tasks
+       WHERE owner_id = ? AND status = 'running'`
+    )
+    .bind(ownerId)
+    .all<{ target_files_json: string }>();
+  const files: string[] = [];
+  for (const row of res.results) {
+    files.push(...safeParseJson<string[]>(row.target_files_json, []));
+  }
+  return files;
+}
+
+/**
+ * Looks up the original base-branch commit SHA recorded when a proposal patch
+ * was first generated or submitted (ignoring isolated repair branch commits).
+ */
+export async function getLatestBaseCommitShaForProposal(
+  db: D1Database,
+  ownerId: string,
+  proposalId: string
+): Promise<string | null> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT base_commit_sha FROM improvement_code_patches
+         WHERE owner_id = ? AND proposal_id = ? AND base_commit_sha IS NOT NULL
+         ORDER BY created_at ASC
+         LIMIT 1`
+      )
+      .bind(ownerId, proposalId)
+      .first<{ base_commit_sha: string | null }>();
+    return row?.base_commit_sha ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function decrementMissionActiveCount(
   db: D1Database,
   ownerId: string,
@@ -1013,7 +1190,7 @@ export async function claimNextRunnableTask(
     return t.depends_on.every((dep) => completedIds.has(dep));
   });
 
-  const runningFiles = runningTasks.flatMap((t) => t.target_files);
+  const runningFiles = await getRunningTargetFilesAcrossMissions(db, params.ownerId);
   let lastConflict: string[] = [];
 
   for (const candidate of candidates) {
@@ -1236,6 +1413,57 @@ export async function recordOwnerApproval(
   return id;
 }
 
+export type EpistemicStatus =
+  | "verified_fact"
+  | "hypothesis"
+  | "historical"
+  | "failed_assumption"
+  | "owner_decision";
+
+export function checkProposalDecisionTransition(
+  currentStatus: ProposalStatus,
+  decision: "approved" | "rejected" | "request_changes"
+): { allowed: boolean; reason?: string } {
+  if (decision === "approved") {
+    if (currentStatus === "blocked") {
+      return {
+        allowed: false,
+        reason: "Cannot approve a safety-blocked proposal until the blocking findings are resolved.",
+      };
+    }
+    if (currentStatus === "verified") {
+      return {
+        allowed: false,
+        reason: "Proposal is already verified; no further approval transition is allowed.",
+      };
+    }
+    if (currentStatus === "rejected") {
+      return {
+        allowed: false,
+        reason: "Rejected proposal must be re-planned before it can be approved.",
+      };
+    }
+    return { allowed: true };
+  }
+  if (decision === "rejected") {
+    if (currentStatus === "verified") {
+      return {
+        allowed: false,
+        reason: "Verified proposal cannot be retroactively rejected via approval transition.",
+      };
+    }
+    return { allowed: true };
+  }
+  // request_changes
+  if (currentStatus === "verified") {
+    return {
+      allowed: false,
+      reason: "Verified proposal cannot move back to planned via request_changes.",
+    };
+  }
+  return { allowed: true };
+}
+
 export async function insertLearningRecord(
   db: D1Database,
   params: {
@@ -1249,11 +1477,40 @@ export async function insertLearningRecord(
     sourceRef?: string | null;
     versionRef?: string | null;
     confidence?: number;
+    epistemicStatus?: EpistemicStatus;
+    referencedFiles?: string[];
+    strategyFingerprint?: string | null;
+    strategyOutcome?: "succeeded" | "failed" | "skipped" | null;
+    supersedesId?: string | null;
     now?: number;
   }
 ): Promise<string> {
   const id = crypto.randomUUID();
   const now = params.now ?? Date.now();
+  const defaultEpistemic: EpistemicStatus =
+    params.epistemicStatus ??
+    (params.recordType === "rejection"
+      ? "owner_decision"
+      : params.recordType === "success" || params.recordType === "benchmark"
+      ? "verified_fact"
+      : params.recordType === "failure"
+      ? "failed_assumption"
+      : "hypothesis");
+
+  const mergedEvidence: Record<string, unknown> = {
+    ...(params.evidence ?? {}),
+    epistemic_status: defaultEpistemic,
+    stale: false,
+    ...(params.referencedFiles?.length ? { referenced_files: params.referencedFiles } : {}),
+    ...(params.strategyFingerprint ? { strategy_fingerprint: params.strategyFingerprint } : {}),
+    ...(params.strategyOutcome ? { strategy_outcome: params.strategyOutcome } : {}),
+    ...(params.supersedesId ? { supersedes_id: params.supersedesId } : {}),
+  };
+
+  const mergedTags = Array.from(
+    new Set([...(params.tags ?? []), `epistemic:${defaultEpistemic}`])
+  );
+
   await db
     .prepare(
       `INSERT INTO improvement_learning_records (
@@ -1268,8 +1525,8 @@ export async function insertLearningRecord(
       params.recordType,
       sanitizeSecretText(params.title.slice(0, 180)),
       sanitizeSecretText(params.summary.slice(0, 2000)),
-      JSON.stringify(params.tags ?? []),
-      JSON.stringify(params.evidence ?? {}),
+      JSON.stringify(mergedTags),
+      JSON.stringify(mergedEvidence),
       params.sourceRef ?? null,
       params.versionRef ?? null,
       Math.min(1, Math.max(0, params.confidence ?? 0.6)),
@@ -1279,48 +1536,225 @@ export async function insertLearningRecord(
   return id;
 }
 
+export async function invalidateStaleMemoriesForFiles(
+  db: D1Database,
+  ownerId: string,
+  modifiedFiles: string[],
+  reason: string,
+  newVersionRef?: string | null
+): Promise<number> {
+  const normalizedTargets = new Set(
+    modifiedFiles.map((f) => f.trim().toLowerCase()).filter((f) => f.length >= 4)
+  );
+  if (normalizedTargets.size === 0) return 0;
+
+  const res = await db
+    .prepare(
+      `SELECT id, title, summary, tags_json, evidence_json, confidence
+       FROM improvement_learning_records
+       WHERE owner_id = ?
+       ORDER BY created_at DESC
+       LIMIT 120`
+    )
+    .bind(ownerId)
+    .all<Record<string, unknown>>();
+
+  let invalidated = 0;
+  for (const row of res.results) {
+    const ev = safeParseJson<Record<string, unknown>>(row.evidence_json as string, {});
+    if (ev.stale === true) continue;
+    // Never invalidate explicit owner decisions automatically
+    if (ev.epistemic_status === "owner_decision") continue;
+
+    const refs = Array.isArray(ev.referenced_files)
+      ? ev.referenced_files.map((x) => String(x).toLowerCase())
+      : [];
+    const text = `${String(row.title ?? "")} ${String(row.summary ?? "")}`.toLowerCase();
+    const matchesFile = Array.from(normalizedTargets).some((target) => {
+      const base = target.split("/").pop() ?? target;
+      return refs.includes(target) || (base.length >= 6 && text.includes(base));
+    });
+    if (!matchesFile) continue;
+
+    const nextConfidence = Math.min(Number(row.confidence ?? 0.5), 0.3);
+    const updatedEv = {
+      ...ev,
+      stale: true,
+      epistemic_status: "historical",
+      stale_reason: reason.slice(0, 300),
+      stale_at: Date.now(),
+      ...(newVersionRef ? { superseded_by_version: newVersionRef } : {}),
+    };
+    await db
+      .prepare(
+        `UPDATE improvement_learning_records
+         SET evidence_json = ?, confidence = ?
+         WHERE owner_id = ? AND id = ?`
+      )
+      .bind(JSON.stringify(updatedEv), nextConfidence, ownerId, String(row.id))
+      .run();
+    invalidated++;
+  }
+  return invalidated;
+}
+
+export async function listFailedRepairStrategyFingerprints(
+  db: D1Database,
+  ownerId: string,
+  proposalId?: string
+): Promise<string[]> {
+  const res = await db
+    .prepare(
+      proposalId
+        ? `SELECT evidence_json FROM improvement_learning_records
+           WHERE owner_id = ? AND proposal_id = ? AND record_type IN ('failure', 'root_cause')
+           ORDER BY created_at DESC LIMIT 80`
+        : `SELECT evidence_json FROM improvement_learning_records
+           WHERE owner_id = ? AND record_type IN ('failure', 'root_cause')
+           ORDER BY created_at DESC LIMIT 80`
+    )
+    .bind(...(proposalId ? [ownerId, proposalId] : [ownerId]))
+    .all<{ evidence_json: string }>();
+
+  const fps = new Set<string>();
+  for (const row of res.results) {
+    const ev = safeParseJson<Record<string, unknown>>(row.evidence_json, {});
+    if (
+      typeof ev.strategy_fingerprint === "string" &&
+      ev.strategy_fingerprint.length > 0 &&
+      ev.strategy_outcome === "failed"
+    ) {
+      fps.add(ev.strategy_fingerprint);
+    }
+  }
+  return Array.from(fps);
+}
+
+export interface EpistemicMemorySummary {
+  total: number;
+  verified_facts: number;
+  hypotheses: number;
+  historical: number;
+  failed_assumptions: number;
+  owner_decisions: number;
+  stale_count: number;
+}
+
+export async function summarizeEpistemicMemory(
+  db: D1Database,
+  ownerId: string
+): Promise<EpistemicMemorySummary> {
+  const res = await db
+    .prepare(
+      `SELECT record_type, evidence_json FROM improvement_learning_records
+       WHERE owner_id = ? ORDER BY created_at DESC LIMIT 300`
+    )
+    .bind(ownerId)
+    .all<{ record_type: string; evidence_json: string }>();
+
+  const summary: EpistemicMemorySummary = {
+    total: res.results.length,
+    verified_facts: 0,
+    hypotheses: 0,
+    historical: 0,
+    failed_assumptions: 0,
+    owner_decisions: 0,
+    stale_count: 0,
+  };
+
+  for (const row of res.results) {
+    const ev = safeParseJson<Record<string, unknown>>(row.evidence_json, {});
+    if (ev.stale === true) summary.stale_count++;
+    const status = String(
+      ev.epistemic_status ??
+        (row.record_type === "rejection"
+          ? "owner_decision"
+          : row.record_type === "success" || row.record_type === "benchmark"
+          ? "verified_fact"
+          : row.record_type === "failure"
+          ? "failed_assumption"
+          : "hypothesis")
+    );
+    switch (status) {
+      case "verified_fact":
+        summary.verified_facts++;
+        break;
+      case "historical":
+        summary.historical++;
+        break;
+      case "failed_assumption":
+        summary.failed_assumptions++;
+        break;
+      case "owner_decision":
+        summary.owner_decisions++;
+        break;
+      default:
+        summary.hypotheses++;
+        break;
+    }
+  }
+  return summary;
+}
+
 export async function searchLearningRecords(
   db: D1Database,
   ownerId: string,
   query = "",
-  limit = 40
+  limit = 40,
+  options?: { excludeStale?: boolean }
 ): Promise<Array<Record<string, unknown>>> {
   const bounded = Math.min(100, Math.max(1, Math.floor(limit)));
   const trimmed = query.trim().toLowerCase();
-  const res = trimmed
-    ? await db
-        .prepare(
-          `SELECT * FROM improvement_learning_records
+  const filtered = await db
+    .prepare(
+      trimmed
+        ? `SELECT * FROM improvement_learning_records
            WHERE owner_id = ?
              AND (LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(tags_json) LIKE ?)
-           ORDER BY created_at DESC
+           ORDER BY confidence DESC, created_at DESC
            LIMIT ?`
-        )
-        .bind(ownerId, `%${trimmed}%`, `%${trimmed}%`, `%${trimmed}%`, bounded)
-        .all<Record<string, unknown>>()
-    : await db
-        .prepare(
-          `SELECT * FROM improvement_learning_records
+        : `SELECT * FROM improvement_learning_records
            WHERE owner_id = ?
-           ORDER BY created_at DESC
+           ORDER BY confidence DESC, created_at DESC
            LIMIT ?`
-        )
-        .bind(ownerId, bounded)
-        .all<Record<string, unknown>>();
+    )
+    .bind(
+      ...(trimmed
+        ? [ownerId, `%${trimmed}%`, `%${trimmed}%`, `%${trimmed}%`, bounded]
+        : [ownerId, bounded])
+    )
+    .all<Record<string, unknown>>();
 
-  return res.results.map((r) => ({
-    id: r.id,
-    proposal_id: r.proposal_id,
-    record_type: r.record_type,
-    title: r.title,
-    summary: r.summary,
-    tags: safeParseJson<string[]>(r.tags_json as string, []),
-    evidence: safeParseJson<Record<string, unknown>>(r.evidence_json as string, {}),
-    source_ref: r.source_ref,
-    version_ref: r.version_ref,
-    confidence: Number(r.confidence ?? 0.5),
-    created_at: Number(r.created_at),
-  }));
+  return filtered.results
+    .map((r) => {
+      const ev = safeParseJson<Record<string, unknown>>(r.evidence_json as string, {});
+      const status = String(
+        ev.epistemic_status ??
+          (r.record_type === "rejection"
+            ? "owner_decision"
+            : r.record_type === "success" || r.record_type === "benchmark"
+            ? "verified_fact"
+            : r.record_type === "failure"
+            ? "failed_assumption"
+            : "hypothesis")
+      );
+      return {
+        id: r.id,
+        proposal_id: r.proposal_id,
+        record_type: r.record_type,
+        title: r.title,
+        summary: r.summary,
+        tags: safeParseJson<string[]>(r.tags_json as string, []),
+        evidence: ev,
+        epistemic_status: status,
+        stale: ev.stale === true,
+        source_ref: r.source_ref,
+        version_ref: r.version_ref,
+        confidence: Number(r.confidence ?? 0.5),
+        created_at: Number(r.created_at),
+      };
+    })
+    .filter((item) => (options?.excludeStale ? !item.stale : true));
 }
 
 export interface ProposalDetailDto {

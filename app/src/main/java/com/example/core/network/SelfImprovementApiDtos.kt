@@ -119,9 +119,45 @@ data class ImprovementProposalDto(
     @Json(name = "priority_score") val priorityScore: Int = 50,
     @Json(name = "impact_score") val impactScore: Int = 50,
     @Json(name = "target_files") val targetFiles: List<String> = emptyList(),
+    val dependencies: List<String> = emptyList(),
+    val plan: ImprovementPlanDto? = null,
     @Json(name = "requires_owner_approval") val requiresOwnerApproval: Boolean = true,
     @Json(name = "occurrence_count") val occurrenceCount: Int = 1,
     @Json(name = "updated_at") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementPlanDto(
+    @Json(name = "recommended_approach") val recommendedApproach: String? = null,
+    val steps: List<String> = emptyList(),
+    @Json(name = "test_plan") val testPlan: List<String> = emptyList(),
+    @Json(name = "rollback_plan") val rollbackPlan: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementApprovalDto(
+    val id: String = "",
+    val decision: String = "",
+    @Json(name = "owner_note") val ownerNote: String? = null,
+    @Json(name = "created_at") val createdAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementCycleRequest(
+    val force: Boolean = false,
+    @Json(name = "use_ai") val useAi: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementCycleResponse(
+    val ranAnalysis: Boolean = false,
+    val skippedReason: String? = null,
+    val proposalsCreated: Int = 0,
+    val proposalsDeduplicated: Int = 0,
+    val missionCreatedId: String? = null,
+    val missionProposalId: String? = null,
+    val cooldownRemainingMs: Long = 0L,
+    val activeMissionCount: Int = 0
 )
 
 @JsonClass(generateAdapter = true)
@@ -187,7 +223,9 @@ data class ImprovementProposalDetailResponse(
     @Json(name = "code_changes") val codeChanges: List<ImprovementCodeChangeDto> = emptyList(),
     @Json(name = "code_patches") val codePatches: List<ImprovementCodePatchDto> = emptyList(),
     @Json(name = "test_runs") val testRuns: List<ImprovementTestRunDto> = emptyList(),
-    @Json(name = "repair_attempts") val repairAttempts: List<ImprovementRepairAttemptDto> = emptyList()
+    @Json(name = "repair_attempts") val repairAttempts: List<ImprovementRepairAttemptDto> = emptyList(),
+    val approvals: List<ImprovementApprovalDto> = emptyList(),
+    @Json(name = "learning_records") val learningRecords: List<ImprovementLearningDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -308,7 +346,14 @@ data class ImprovementMissionDto(
 @JsonClass(generateAdapter = true)
 data class ImprovementTaskRefDto(
     val id: String = "",
-    val status: String = "queued"
+    @Json(name = "task_type") val taskType: String = "plan",
+    val status: String = "queued",
+    @Json(name = "attempt_count") val attemptCount: Int = 0,
+    @Json(name = "max_attempts") val maxAttempts: Int = 3,
+    @Json(name = "branch_name") val branchName: String? = null,
+    @Json(name = "pr_number") val prNumber: Int? = null,
+    @Json(name = "pr_url") val prUrl: String? = null,
+    @Json(name = "last_error") val lastError: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -373,3 +418,112 @@ data class ImprovementAuditResponse(
     @Json(name = "event_count") val eventCount: Int = 0,
     val events: List<ImprovementAuditEventDto> = emptyList()
 )
+
+@JsonClass(generateAdapter = true)
+data class ImprovementEpistemicMemoryDto(
+    val total: Int = 0,
+    @Json(name = "verified_facts") val verifiedFacts: Int = 0,
+    val hypotheses: Int = 0,
+    val historical: Int = 0,
+    @Json(name = "failed_assumptions") val failedAssumptions: Int = 0,
+    @Json(name = "owner_decisions") val ownerDecisions: Int = 0,
+    @Json(name = "stale_count") val staleCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementDependencyGraphDto(
+    @Json(name = "total_files") val totalFiles: Int = 0,
+    @Json(name = "edge_count") val edgeCount: Int = 0,
+    @Json(name = "backend_routes") val backendRoutes: Int = 0,
+    @Json(name = "android_consumers") val androidConsumers: Int = 0,
+    @Json(name = "cross_layer_links") val crossLayerLinks: Int = 0,
+    @Json(name = "security_sensitive_files") val securitySensitiveFiles: Int = 0,
+    @Json(name = "untested_source_files") val untestedSourceFiles: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementSafetyBenchmarkSummaryDto(
+    @Json(name = "total_cases") val totalCases: Int = 0,
+    @Json(name = "precision_pct") val precisionPct: Double = 0.0,
+    @Json(name = "recall_pct") val recallPct: Double = 0.0,
+    @Json(name = "f1_pct") val f1Pct: Double = 0.0
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementIntelligenceResponse(
+    @Json(name = "engine_version") val engineVersion: String = "2.0.0",
+    @Json(name = "worthwhile_priority_threshold") val worthwhilePriorityThreshold: Int = 45,
+    @Json(name = "dependency_graph") val dependencyGraph: ImprovementDependencyGraphDto = ImprovementDependencyGraphDto(),
+    @Json(name = "epistemic_memory") val epistemicMemory: ImprovementEpistemicMemoryDto = ImprovementEpistemicMemoryDto(),
+    @Json(name = "safety_benchmark") val safetyBenchmark: ImprovementSafetyBenchmarkSummaryDto = ImprovementSafetyBenchmarkSummaryDto(),
+    @Json(name = "active_missions") val activeMissions: Int = 0,
+    @Json(name = "open_proposals") val openProposals: Int = 0,
+    @Json(name = "google_drive_required") val googleDriveRequired: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementImpactRequest(
+    @Json(name = "proposal_id") val proposalId: String? = null,
+    @Json(name = "target_files") val targetFiles: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementImpactDto(
+    val blastRadiusScore: Int = 0,
+    val riskTier: String = "low",
+    val dependentModules: List<String> = emptyList(),
+    val uncoveredFiles: List<String> = emptyList(),
+    val databaseCompatibilityRisks: List<String> = emptyList(),
+    val securityImplications: List<String> = emptyList(),
+    val crossLayerApiImpacts: List<Map<String, Any>> = emptyList(),
+    val overlappingMissions: List<Map<String, Any>> = emptyList(),
+    val summary: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementImpactResponse(
+    val impact: ImprovementImpactDto = ImprovementImpactDto()
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementPipelineStageDto(
+    val stage: String = "",
+    val order: Int = 0,
+    val status: String = "pending",
+    val summary: String = "",
+    val findings: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementFailureDiagnosisDto(
+    val category: String = "",
+    val codeFixable: Boolean = false,
+    val confidence: Double = 0.0,
+    val recommendedAction: String = "",
+    val summary: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementRepairHypothesisDto(
+    val strategyKey: String = "",
+    val description: String = "",
+    val safetyScore: Int = 0,
+    val alreadyFailed: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementPipelineReportDto(
+    val proposalId: String = "",
+    val executionMode: String = "deterministic_static",
+    val overallStatus: String = "in_progress",
+    val stages: List<ImprovementPipelineStageDto> = emptyList(),
+    val impact: ImprovementImpactDto = ImprovementImpactDto(),
+    val failureDiagnosis: ImprovementFailureDiagnosisDto? = null,
+    val selectedRepairHypothesis: ImprovementRepairHypothesisDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ImprovementPipelineResponse(
+    val pipeline: ImprovementPipelineReportDto = ImprovementPipelineReportDto()
+)
+

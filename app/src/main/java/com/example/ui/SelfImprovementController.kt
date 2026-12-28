@@ -5,8 +5,10 @@ import com.example.core.di.AciDependencies
 import com.example.core.model.AciSettings
 import com.example.core.model.ImprovementAuditItem
 import com.example.core.model.ImprovementCapabilityItem
+import com.example.core.model.ImprovementIntelligenceSummary
 import com.example.core.model.ImprovementLearningItem
 import com.example.core.model.ImprovementMissionItem
+import com.example.core.model.ImprovementPipelineReport
 import com.example.core.model.ImprovementProposalDetail
 import com.example.core.model.ImprovementProposalItem
 import com.example.core.model.ImprovementReadinessStatus
@@ -18,6 +20,7 @@ import com.example.core.network.createImprovementMission
 import com.example.core.network.decideImprovementProposal
 import com.example.core.network.fetchImprovementAudit
 import com.example.core.network.fetchImprovementCapabilities
+import com.example.core.network.fetchImprovementIntelligence
 import com.example.core.network.fetchImprovementMetrics
 import com.example.core.network.fetchImprovementMissions
 import com.example.core.network.fetchImprovementProposalDetail
@@ -29,6 +32,8 @@ import com.example.core.network.planImprovementProposal
 import com.example.core.network.repairImprovementProposal
 import com.example.core.network.resumeImprovementMission
 import com.example.core.network.runImprovementAnalysis
+import com.example.core.network.runImprovementCycle
+import com.example.core.network.runProposalPipeline
 import com.example.core.network.searchImprovementLearning
 import com.example.core.network.stepImprovementMission
 import com.example.core.network.submitImprovementPr
@@ -50,6 +55,9 @@ data class SelfImprovementUiState(
     val learningQuery: String = "",
     val auditEvents: List<ImprovementAuditItem> = emptyList(),
     val auditChainValid: Boolean = true,
+    val intelligence: ImprovementIntelligenceSummary? = null,
+    val selectedPipeline: ImprovementPipelineReport? = null,
+    val isRunningPipeline: Boolean = false,
     val lastCiSummary: String? = null,
     val githubCheckNote: String? = null,
     val isLoading: Boolean = false,
@@ -102,6 +110,7 @@ class SelfImprovementController(
             val capsRes = gateway.fetchImprovementCapabilities(s.workerBaseUrl, s.timeoutSeconds)
             val learningRes = gateway.searchImprovementLearning(s.workerBaseUrl, s.timeoutSeconds, _state.value.learningQuery)
             val auditRes = gateway.fetchImprovementAudit(s.workerBaseUrl, s.timeoutSeconds)
+            val intelligenceRes = gateway.fetchImprovementIntelligence(s.workerBaseUrl, s.timeoutSeconds)
 
             val firstError = listOf(statusRes, proposalsRes, missionsRes, capsRes, learningRes, auditRes)
                 .firstNotNullOfOrNull { it.exceptionOrNull() }
@@ -129,6 +138,7 @@ class SelfImprovementController(
                     learningRecords = learningRes.getOrNull() ?: prev.learningRecords,
                     auditChainValid = auditRes.getOrNull()?.first ?: prev.auditChainValid,
                     auditEvents = auditRes.getOrNull()?.second ?: prev.auditEvents,
+                    intelligence = intelligenceRes.getOrNull() ?: prev.intelligence,
                     isLoading = false,
                     errorMessage = firstError?.let { (it as? BackendApiException)?.message ?: it.localizedMessage }
                 )
@@ -158,6 +168,30 @@ class SelfImprovementController(
         }
     }
 
+    fun runAutonomousCycle(force: Boolean = true) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("running autonomous assessment cycle") ?: return@launch
+            _state.update { it.copy(isAnalyzing = true, errorMessage = null) }
+            gateway.runImprovementCycle(s.workerBaseUrl, s.timeoutSeconds, force = force)
+                .onSuccess { res ->
+                    val msg = if (!res.ranAnalysis) {
+                        res.skippedReason ?: "Assessment cycle skipped (cooldown active)."
+                    } else {
+                        val missionPart = res.missionCreatedId?.let { " Scheduled mission ${it.take(8)}." } ?: ""
+                        "Cycle complete: ${res.proposalsCreated} new, ${res.proposalsDeduplicated} deduplicated.$missionPart"
+                    }
+                    onNotice(msg)
+                    _state.update { it.copy(isAnalyzing = false) }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "Assessment cycle failed."
+                    _state.update { it.copy(isAnalyzing = false, errorMessage = msg) }
+                    onNotice(msg)
+                }
+        }
+    }
+
     fun loadProposalDetail(proposalId: String) {
         scope.launch {
             val s = requireConfiguredAndSignedIn("inspecting proposal details") ?: return@launch
@@ -170,7 +204,30 @@ class SelfImprovementController(
     }
 
     fun dismissProposalDetail() {
-        _state.update { it.copy(selectedDetail = null, lastCiSummary = null) }
+        _state.update { it.copy(selectedDetail = null, selectedPipeline = null, lastCiSummary = null) }
+    }
+
+    fun runPipelineAudit(proposalId: String) {
+        scope.launch {
+            val s = requireConfiguredAndSignedIn("running 10-stage pipeline audit") ?: return@launch
+            _state.update { it.copy(isRunningPipeline = true, isWorkingProposal = true) }
+            gateway.runProposalPipeline(s.workerBaseUrl, s.timeoutSeconds, proposalId)
+                .onSuccess { report ->
+                    _state.update {
+                        it.copy(
+                            selectedPipeline = report,
+                            isRunningPipeline = false,
+                            isWorkingProposal = false
+                        )
+                    }
+                    onNotice("10-stage audit: ${report.overallStatus.uppercase()} (blast radius ${report.impact.blastRadiusScore}/100)")
+                }
+                .onFailure { err ->
+                    val msg = (err as? BackendApiException)?.message ?: err.localizedMessage ?: "10-stage audit failed."
+                    _state.update { it.copy(isRunningPipeline = false, isWorkingProposal = false) }
+                    onNotice(msg)
+                }
+        }
     }
 
     fun planProposal(proposalId: String) {

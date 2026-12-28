@@ -12,13 +12,17 @@ import {
   acquireProposalLock,
   appendAuditEvent,
   claimNextRunnableTask,
+  completeMissionIfDone,
   computeAndPersistMetrics,
+  createMission,
   decrementMissionActiveCount,
   enqueueImprovementTask,
   getMissionById,
   getProposalById,
   insertLearningRecord,
   listCapabilities,
+  listMissions,
+  listProposals,
   recordCodeChange,
   recordRepairAttempt,
   recordTestRun,
@@ -26,6 +30,7 @@ import {
   saveRepoSnapshot,
   searchLearningRecords,
   setMissionStatus,
+  summarizeEpistemicMemory,
   updateProposalStatusAndPlan,
   upsertProposalDeduplicated,
   type CapabilityStatus,
@@ -34,12 +39,19 @@ import {
   type ProposalSeverity,
 } from "../db/improvements.js";
 import { GitHubClient, GitHubIntegrationError } from "../integrations/github.js";
-import { GeminiProvider } from "./gemini.js";
+import { listProviderDescriptors } from "./provider-registry.js";
+import { executeRoutedInference } from "./routed-inference.js";
 import {
   buildBoundedSourceContext,
   fetchAndInspectRepositorySources,
   upsertFileCacheEntries,
 } from "./improvement-analyzer.js";
+import {
+  buildRepositoryDependencyGraph,
+  reviewDependencyAndScriptChanges,
+  scanUntrustedRepoContentForInjections,
+  summarizeDependencyGraph,
+} from "./improvement-intelligence.js";
 import {
   diagnoseAndRepairProposalFromCi,
   fetchCiFailureDiagnostics,
@@ -57,6 +69,7 @@ import {
   type FileChangeCandidate,
 } from "./improvement-safety.js";
 import { evaluatePatchForTestWeakening } from "./improvement-test-guard.js";
+import { selectVerificationPlan } from "./improvement-verification.js";
 
 export interface RepoManifestFile {
   path: string;
@@ -216,6 +229,41 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
       "backend/test/self_update.test.ts",
       "app/src/test/java/com/example/SelfUpdateAndroidTest.kt",
     ],
+  },
+  {
+    key: "microworker_mcp",
+    domain: "integrations",
+    name: "Official Microworker Employer MCP Client",
+    matchPaths: ["backend/src/integrations/microworker-mcp.ts", "backend/src/integrations/mcp-client.ts"],
+    testPaths: ["backend/test/microworker_mcp.test.ts"],
+  },
+  {
+    key: "opportunity_intelligence",
+    domain: "business",
+    name: "Worker-Side Opportunity Discovery & Monitoring",
+    matchPaths: ["backend/src/routes/opportunities.ts", "backend/src/ai/opportunity-monitor.ts"],
+    testPaths: ["backend/test/opportunity_intelligence.test.ts"],
+  },
+  {
+    key: "image_retrieval",
+    domain: "media",
+    name: "Openverse & Wikimedia Licensed Image Retrieval",
+    matchPaths: ["backend/src/integrations/image-search.ts"],
+    testPaths: ["backend/test/image_retrieval.test.ts"],
+  },
+  {
+    key: "chat_tool_router",
+    domain: "ai",
+    name: "Deterministic Capability & Self-Development Chat Router",
+    matchPaths: ["backend/src/ai/chat-tool-router.ts", "backend/src/ai/capability-registry.ts"],
+    testPaths: ["backend/test/capability_and_routing.test.ts"],
+  },
+  {
+    key: "openai_provider",
+    domain: "ai",
+    name: "Configurable OpenAI Adapter with Budget Safeguards",
+    matchPaths: ["backend/src/ai/openai.ts"],
+    testPaths: ["backend/test/model_router_and_adapters.test.ts"],
   },
 ];
 
@@ -634,10 +682,33 @@ export async function analyzeRepositoryAndDiscover(
 
   const filePaths = Array.from(new Set([...manifestFiles.map((f) => f.path), ...cachedFiles]));
   const filePathSet = new Set(filePaths);
+  let hasLiveVerification = false;
+  try {
+    const passedRow = await env.DB
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM improvement_test_runs
+         WHERE owner_id = ? AND status = 'passed' AND passed_count > 0`
+      )
+      .bind(ownerId)
+      .first<{ cnt: number }>();
+    const ghCheckRow = await env.DB
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM improvement_audit_events
+         WHERE owner_id = ? AND event_type = 'github_check_passed'`
+      )
+      .bind(ownerId)
+      .first<{ cnt: number }>();
+    hasLiveVerification = Number(passedRow?.cnt ?? 0) > 0 && (ghConfig.configured || Number(ghCheckRow?.cnt ?? 0) > 0);
+  } catch {
+    hasLiveVerification = false;
+  }
+  const configuredFreeAiProviders = listProviderDescriptors(env).filter(
+    (p) => p.configured && p.zero_cost_compatible
+  );
   const capabilities = buildCapabilityInventoryFromPaths(filePathSet, {
     githubConfigured: ghConfig.configured,
-    geminiConfigured: secrets.geminiConfigured,
-    hasLiveVerification: false,
+    geminiConfigured: secrets.geminiConfigured || configuredFreeAiProviders.length > 0,
+    hasLiveVerification,
   });
 
   const inventory = buildCrossLayerInventory(filePaths);
@@ -665,6 +736,10 @@ export async function analyzeRepositoryAndDiscover(
     });
   }
 
+  const dependencyGraph = buildRepositoryDependencyGraph(manifestFiles);
+  const dependencyGraphSummary = summarizeDependencyGraph(dependencyGraph);
+  const injectionScan = scanUntrustedRepoContentForInjections(manifestFiles);
+
   const healthSummary = {
     file_count: filePaths.length,
     inspected_file_count: inspectedFiles.length,
@@ -676,7 +751,14 @@ export async function analyzeRepositoryAndDiscover(
     tree_truncated: treeTruncated,
     timed_out: timedOut,
     inspected_files: inspectedFiles.slice(0, 50),
-    prompt_injection_warnings: deterministic.injectionWarnings,
+    prompt_injection_warnings: [
+      ...(deterministic.injectionWarnings > 0
+        ? [`${deterministic.injectionWarnings} deterministic prompt-injection warning(s) flagged during scan.`]
+        : []),
+      ...injectionScan.findings.map((f) => `${f.path ?? "unknown"}: ${f.message}`),
+    ],
+    dependency_graph: dependencyGraphSummary,
+    injection_flagged_files: injectionScan.flaggedFiles,
     github_configured: ghConfig.configured,
     gemini_configured: secrets.geminiConfigured,
     deterministic_findings: deterministic.findings.length,
@@ -728,17 +810,28 @@ export async function analyzeRepositoryAndDiscover(
   let aiAnalysisUsed = false;
   let aiWarning: string | null = null;
 
-  if (options.useAi && secrets.geminiConfigured) {
+  if (options.useAi && configuredFreeAiProviders.length > 0) {
     try {
-      const priorLessons = await searchLearningRecords(env.DB, ownerId, "", 10);
+      const priorLessons = await searchLearningRecords(env.DB, ownerId, "", 10, { excludeStale: true });
       const sourceContext = buildBoundedSourceContext(manifestFiles, {
         maxFiles: 8,
         maxCharsPerFile: 2000,
         maxTotalChars: 10_000,
         extraSecrets: extraSecretsFromEnv(env),
       });
-      const provider = new GeminiProvider(env);
-      const response = await provider.generate(
+      const promptText = `Analyze these actually inspected repository source files and inventory, and propose up to 3 high-value improvements.\n${quoteUntrustedTextForPrompt(
+        JSON.stringify({
+          commit_sha: commitSha,
+          inspected_files: inspectedFiles,
+          cached_files_not_re_read: cachedFiles.length,
+          uninspected_files_count: uninspectedFiles.length,
+          inventory,
+          capabilities: capabilities.map((c) => ({ key: c.key, status: c.status })),
+          prior_lessons: priorLessons.slice(0, 5),
+        })
+      )}\nSource excerpts:\n${quoteUntrustedTextForPrompt(sourceContext, 10000)}\nReturn JSON: {"proposals":[{"title":"...","category":"reliability|security|performance|testing|ux|architecture|simplification","severity":"low|medium|high","problem":"...","solution":"...","benefits":"...","risk_assessment":"...","effort":"...","acceptance_criteria":"...","verification_method":"...","target_files":["..."]}]}`;
+      const routed = await executeRoutedInference(
+        env,
         {
           model: getConfiguredGeminiModel(env),
           systemInstruction:
@@ -746,31 +839,20 @@ export async function analyzeRepositoryAndDiscover(
           responseMimeType: "application/json",
           maxOutputTokens: 1400,
           temperature: 0.2,
-          messages: [
-            {
-              role: "user",
-              parts: [
-                {
-                  type: "text",
-                  text: `Analyze these actually inspected repository source files and inventory, and propose up to 3 high-value improvements.\n${quoteUntrustedTextForPrompt(
-                    JSON.stringify({
-                      commit_sha: commitSha,
-                      inspected_files: inspectedFiles,
-                      cached_files_not_re_read: cachedFiles.length,
-                      uninspected_files_count: uninspectedFiles.length,
-                      inventory,
-                      capabilities: capabilities.map((c) => ({ key: c.key, status: c.status })),
-                      prior_lessons: priorLessons.slice(0, 5),
-                    })
-                  )}\nSource excerpts:\n${quoteUntrustedTextForPrompt(sourceContext, 10000)}\nReturn JSON: {"proposals":[{"title":"...","category":"reliability|security|performance|testing|ux|architecture|simplification","severity":"low|medium|high","problem":"...","solution":"...","benefits":"...","risk_assessment":"...","effort":"...","acceptance_criteria":"...","verification_method":"...","target_files":["..."]}]}`,
-                },
-              ],
-            },
-          ],
+          messages: [{ role: "user", parts: [{ type: "text", text: promptText }] }],
         },
-        { fetchImpl }
+        {
+          ownerId,
+          promptText,
+          taskType: "coding",
+          requiresJson: true,
+          preferLowCost: true,
+          allowPaidProviders: false,
+          fetchImpl,
+        }
       );
       aiAnalysisUsed = true;
+      const response = routed.response;
       const parsed = response.parsedJson as { proposals?: Array<Record<string, unknown>> } | undefined;
       for (const item of (parsed?.proposals ?? []).slice(0, 3)) {
         const title = typeof item.title === "string" ? item.title.trim() : "";
@@ -783,7 +865,15 @@ export async function analyzeRepositoryAndDiscover(
           category,
           severity,
           problemDescription: String(item.problem ?? "AI-discovered improvement opportunity."),
-          evidence: [{ source: "gemini", model: response.model, commit_sha: commitSha, inspected_files: inspectedFiles }],
+          evidence: [
+            {
+              source: routed.routing.selected_provider,
+              model: response.model,
+              fallback_used: routed.routing.fallback_used,
+              commit_sha: commitSha,
+              inspected_files: inspectedFiles,
+            },
+          ],
           proposedSolution: String(item.solution ?? "Apply targeted improvement on isolated branch."),
           expectedBenefits: String(item.benefits ?? "Improves ACI quality and maintainability."),
           riskLevel: severity === "critical" ? "high" : severity,
@@ -797,7 +887,7 @@ export async function analyzeRepositoryAndDiscover(
             ? item.target_files.filter((x): x is string => typeof x === "string").slice(0, 6)
             : [],
           requiresOwnerApproval: true,
-          sourceRef: `ai:${response.model}`,
+          sourceRef: `ai:${routed.routing.selected_provider}:${response.model}`,
         });
         if (res.deduplicated) deduplicated += 1;
         else created += 1;
@@ -808,8 +898,8 @@ export async function analyzeRepositoryAndDiscover(
         extraSecretsFromEnv(env)
       );
     }
-  } else if (options.useAi && !secrets.geminiConfigured) {
-    aiWarning = "GEMINI_API_KEY is not configured; used deterministic repository analyzers only.";
+  } else if (options.useAi && configuredFreeAiProviders.length === 0) {
+    aiWarning = "No zero-cost AI provider is configured (GEMINI_API_KEY, Workers AI, or OPENAI_COMPATIBLE_BASE_URL); used deterministic repository analyzers only.";
   }
 
   await appendAuditEvent(env.DB, {
@@ -877,16 +967,30 @@ export async function planProposalWithReasoning(
     throw new Error("Proposal not found.");
   }
 
-  const priorLessons = await searchLearningRecords(env.DB, ownerId, proposal.category, 8);
-  const secrets = inspectSecretStatus(env);
+  const priorLessons = await searchLearningRecords(env.DB, ownerId, proposal.category, 8, { excludeStale: true });
+  const verificationPlan = selectVerificationPlan(proposal.target_files);
+  const configuredFreeProviders = listProviderDescriptors(env).filter(
+    (p) => p.configured && p.zero_cost_compatible
+  );
   let plan: Record<string, unknown>;
   let aiUsed = false;
   let warning: string | null = null;
 
-  if (secrets.geminiConfigured) {
+  if (configuredFreeProviders.length > 0) {
     try {
-      const provider = new GeminiProvider(env);
-      const res = await provider.generate(
+      const promptText = `Design a safe implementation plan for this proposal.\n${quoteUntrustedTextForPrompt(
+        JSON.stringify({
+          title: proposal.title,
+          category: proposal.category,
+          problem: proposal.problem_description,
+          solution: proposal.proposed_solution,
+          target_files: proposal.target_files,
+          verification_checks: verificationPlan.checks.map((c) => c.label),
+          prior_lessons: priorLessons.slice(0, 5),
+        })
+      )}\nReturn JSON: {"recommended_approach":"...","alternatives":[{"name":"...","pros":"...","cons":"..."}],"steps":["..."],"test_plan":["..."],"rollback_plan":"..."}`;
+      const routed = await executeRoutedInference(
+        env,
         {
           model: getConfiguredGeminiModel(env),
           systemInstruction:
@@ -894,33 +998,24 @@ export async function planProposalWithReasoning(
           responseMimeType: "application/json",
           maxOutputTokens: 1400,
           temperature: 0.2,
-          messages: [
-            {
-              role: "user",
-              parts: [
-                {
-                  type: "text",
-                  text: `Design a safe implementation plan for this proposal.\n${quoteUntrustedTextForPrompt(
-                    JSON.stringify({
-                      title: proposal.title,
-                      category: proposal.category,
-                      problem: proposal.problem_description,
-                      solution: proposal.proposed_solution,
-                      target_files: proposal.target_files,
-                      prior_lessons: priorLessons.slice(0, 5),
-                    })
-                  )}\nReturn JSON: {"recommended_approach":"...","alternatives":[{"name":"...","pros":"...","cons":"..."}],"steps":["..."],"test_plan":["..."],"rollback_plan":"..."}`,
-                },
-              ],
-            },
-          ],
+          messages: [{ role: "user", parts: [{ type: "text", text: promptText }] }],
         },
-        { fetchImpl }
+        {
+          ownerId,
+          promptText,
+          taskType: "coding",
+          requiresJson: true,
+          preferLowCost: true,
+          allowPaidProviders: false,
+          fetchImpl,
+        }
       );
       aiUsed = true;
       plan = {
-        ...(res.parsedJson as Record<string, unknown>),
-        generated_by: res.model,
+        ...(routed.response.parsedJson as Record<string, unknown>),
+        verification_plan: verificationPlan,
+        generated_by: `${routed.routing.selected_provider}:${routed.routing.selected_model}`,
+        fallback_used: routed.routing.fallback_used,
         prior_lessons_considered: priorLessons.length,
         generated_at: Date.now(),
       };
@@ -929,11 +1024,17 @@ export async function planProposalWithReasoning(
         err instanceof Error ? err.message : "AI planning unavailable; fallback plan created.",
         extraSecretsFromEnv(env)
       );
-      plan = buildFallbackPlan(proposal, priorLessons.length);
+      plan = {
+        ...buildFallbackPlan(proposal, priorLessons.length),
+        verification_plan: verificationPlan,
+      };
     }
   } else {
-    warning = "GEMINI_API_KEY is not configured; generated structured deterministic plan.";
-    plan = buildFallbackPlan(proposal, priorLessons.length);
+    warning = "No zero-cost AI provider is configured; generated structured deterministic plan.";
+    plan = {
+      ...buildFallbackPlan(proposal, priorLessons.length),
+      verification_plan: verificationPlan,
+    };
   }
 
   const nextStatus = proposal.requires_owner_approval ? "awaiting_approval" : "planned";
@@ -1037,6 +1138,7 @@ export async function generateAndValidateCodeChange(
   let expectedBranchHeadSha: string | null = null;
   const originalContentByPath = new Map<string, string>();
 
+  let sourceReadWarning: string | null = null;
   // Capture base commit SHA & isolated branch head SHA (if branch already exists) whenever GitHub is configured
   if (ghConfig.configured) {
     try {
@@ -1063,15 +1165,20 @@ export async function generateAndValidateCodeChange(
           originalContentByPath.set(f.path, f.content);
         }
       }
-    } catch {
-      // Allow offline/local validation when GitHub is unreachable
+    } catch (err) {
+      sourceReadWarning = sanitizeSecretText(
+        err instanceof Error ? err.message : "Unable to retrieve remote target files from GitHub.",
+        extraSecretsFromEnv(env)
+      );
     }
   }
 
   if (candidateChanges.length === 0) {
-    const secrets = inspectSecretStatus(env);
-    if (!secrets.geminiConfigured) {
-      throw new Error("No code changes supplied and GEMINI_API_KEY is not configured for autonomous generation.");
+    const configuredFreeProviders = listProviderDescriptors(env).filter(
+      (p) => p.configured && p.zero_cost_compatible
+    );
+    if (configuredFreeProviders.length === 0) {
+      throw new Error("No code changes supplied and no zero-cost AI provider is configured (GEMINI_API_KEY, Workers AI, or OPENAI_COMPATIBLE_BASE_URL).");
     }
 
     const sourceContext =
@@ -1091,43 +1198,57 @@ export async function generateAndValidateCodeChange(
           )
         : "";
 
-    const provider = new GeminiProvider(env);
-    const res = await provider.generate(
+    const priorLessons = await searchLearningRecords(env.DB, ownerId, proposal.category, 6, { excludeStale: true });
+    const verificationPlan = selectVerificationPlan(proposal.target_files);
+    const promptText = `Proposal:\n${quoteUntrustedTextForPrompt(
+      JSON.stringify({
+        title: proposal.title,
+        problem: proposal.problem_description,
+        solution: proposal.proposed_solution,
+        plan: proposal.plan,
+        target_files: proposal.target_files,
+        acceptance_criteria: proposal.acceptance_criteria,
+        verification_checks: verificationPlan.checks.map((c) => c.label),
+        base_commit_sha: baseCommitSha,
+        source_read_warning: sourceReadWarning,
+      })
+    )}\nPrior lessons (verified outcomes & rejections to honor):\n${quoteUntrustedTextForPrompt(
+      JSON.stringify(
+        priorLessons.slice(0, 5).map((l) => ({
+          type: l.record_type,
+          title: l.title,
+          summary: l.summary,
+          confidence: l.confidence,
+        }))
+      ),
+      2000
+    )}\nCurrent target source files:\n${quoteUntrustedTextForPrompt(
+      sourceContext || "(No remote source files retrieved; generate minimal targeted patch only for listed target_files.)",
+      16000
+    )}\nReturn JSON: {"diff_summary":"...","files":[{"path":"...","action":"create|update","content":"..."}]}`;
+
+    const routed = await executeRoutedInference(
+      env,
       {
         model: getConfiguredGeminiModel(env),
         systemInstruction:
-          "Generate minimal, safe complete-file source code changes for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
+          "Generate minimal, safe complete-file source code changes (plus regression test updates when warranted) for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
         responseMimeType: "application/json",
         maxOutputTokens: 3200,
         temperature: 0.15,
-        messages: [
-          {
-            role: "user",
-            parts: [
-              {
-                type: "text",
-                text: `Proposal:\n${quoteUntrustedTextForPrompt(
-                  JSON.stringify({
-                    title: proposal.title,
-                    problem: proposal.problem_description,
-                    solution: proposal.proposed_solution,
-                    plan: proposal.plan,
-                    target_files: proposal.target_files,
-                    acceptance_criteria: proposal.acceptance_criteria,
-                    base_commit_sha: baseCommitSha,
-                  })
-                )}\nCurrent target source files:\n${quoteUntrustedTextForPrompt(
-                  sourceContext || "(No remote source files retrieved; generate minimal targeted patch only for listed target_files.)",
-                  16000
-                )}\nReturn JSON: {"diff_summary":"...","files":[{"path":"...","action":"create|update","content":"..."}]}`,
-              },
-            ],
-          },
-        ],
+        messages: [{ role: "user", parts: [{ type: "text", text: promptText }] }],
       },
-      { fetchImpl }
+      {
+        ownerId,
+        promptText,
+        taskType: "coding",
+        requiresJson: true,
+        preferLowCost: true,
+        allowPaidProviders: false,
+        fetchImpl,
+      }
     );
-    const parsed = res.parsedJson as {
+    const parsed = routed.response.parsedJson as {
       diff_summary?: string;
       files?: Array<{ path?: string; action?: string; content?: string }>;
     } | undefined;
@@ -1139,19 +1260,21 @@ export async function generateAndValidateCodeChange(
         action: f.action as FileChangeCandidate["action"],
         content: typeof f.content === "string" ? f.content : undefined,
       }));
-    providerName = "gemini";
-    modelName = res.model;
+    providerName = routed.routing.selected_provider;
+    modelName = routed.response.model;
   }
 
   const safety = evaluateCodeChangesSafety(candidateChanges, {
     extraSecrets: extraSecretsFromEnv(env),
   });
   const testGuard = evaluatePatchForTestWeakening(candidateChanges, originalContentByPath);
-  const combinedFindings = [...safety.findings, ...testGuard.findings];
+  const depFindings = reviewDependencyAndScriptChanges(candidateChanges, originalContentByPath);
+  const depBlocked = depFindings.some((f) => f.severity === "critical" || f.severity === "error");
+  const combinedFindings = [...safety.findings, ...depFindings, ...testGuard.findings];
   const combinedStatus: "passed" | "flagged" | "blocked" =
-    safety.status === "blocked" || testGuard.status === "blocked"
+    safety.status === "blocked" || testGuard.status === "blocked" || depBlocked
       ? "blocked"
-      : safety.status === "flagged" || testGuard.status === "flagged"
+      : safety.status === "flagged" || testGuard.status === "flagged" || depFindings.length > 0
       ? "flagged"
       : "passed";
 
@@ -1626,6 +1749,9 @@ export async function runMissionSchedulerStep(
   });
 
   if (!claimed.task) {
+    if (claimed.conflictFiles.length === 0) {
+      await completeMissionIfDone(env.DB, ownerId, missionId);
+    }
     return {
       status: claimed.conflictFiles.length > 0 ? "deferred_conflict" : "idle",
       taskId: null,
@@ -1918,12 +2044,18 @@ export async function runMissionSchedulerStep(
       .bind(now, missionId, ownerId)
       .run();
 
+    const maybeDone = await completeMissionIfDone(env.DB, ownerId, missionId, now);
+    const completionNote =
+      maybeDone && maybeDone.status === "completed"
+        ? ` Mission "${maybeDone.title}" completed.`
+        : "";
+
     return {
       status: "completed",
       taskId: task.id,
       proposalId: task.proposal_id,
       conflictFiles: [],
-      message: stageNote,
+      message: `${stageNote}${completionNote}`,
     };
   } catch (err) {
     const safeError = sanitizeSecretText(
@@ -1958,25 +2090,184 @@ export async function runMissionSchedulerStep(
   }
 }
 
+export const DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD = 45;
+
+export interface AutonomousAssessmentCycleResult {
+  ranAnalysis: boolean;
+  skippedReason: string | null;
+  proposalsCreated: number;
+  proposalsDeduplicated: number;
+  missionCreatedId: string | null;
+  missionProposalId: string | null;
+  cooldownRemainingMs: number;
+  activeMissionCount: number;
+}
+
+/**
+ * Continuous self-assessment cycle safe for both Cloudflare Cron and manual owner trigger.
+ * Enforces cooldowns, never auto-merges or deploys, and starts new missions at the 'plan'
+ * stage so medium/high/critical proposals pause cleanly at awaiting_approval.
+ */
+export async function runAutonomousAssessmentCycle(
+  env: Env,
+  ownerId: string,
+  options?: {
+    force?: boolean;
+    cooldownMs?: number;
+    useAi?: boolean;
+    files?: RepoManifestFile[];
+    fetchImpl?: typeof fetch;
+    nowMs?: number;
+  }
+): Promise<AutonomousAssessmentCycleResult> {
+  const now = options?.nowMs ?? Date.now();
+  const cooldownMs = Math.max(60_000, options?.cooldownMs ?? 30 * 60_000);
+  const limits = getSelfImprovementLimits(env);
+
+  const existingMissions = await listMissions(env.DB, ownerId);
+  const activeMissionCount = existingMissions.filter((m) => m.status === "active").length;
+
+  if (!options?.force) {
+    const lastRow = await env.DB
+      .prepare(
+        `SELECT created_at FROM improvement_audit_events
+         WHERE owner_id = ? AND event_type = 'repository_analyzed'
+         ORDER BY created_at DESC
+         LIMIT 1`
+      )
+      .bind(ownerId)
+      .first<{ created_at: number }>();
+    if (lastRow?.created_at && now - Number(lastRow.created_at) < cooldownMs) {
+      return {
+        ranAnalysis: false,
+        skippedReason: "Cooldown active since last repository assessment.",
+        proposalsCreated: 0,
+        proposalsDeduplicated: 0,
+        missionCreatedId: null,
+        missionProposalId: null,
+        cooldownRemainingMs: cooldownMs - (now - Number(lastRow.created_at)),
+        activeMissionCount,
+      };
+    }
+  }
+
+  const configuredFreeProviders = listProviderDescriptors(env).filter(
+    (p) => p.configured && p.zero_cost_compatible
+  );
+  const analysis = await analyzeRepositoryAndDiscover(env, ownerId, {
+    files: options?.files,
+    useAi: options?.useAi ?? configuredFreeProviders.length > 0,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  let missionCreatedId: string | null = null;
+  let missionProposalId: string | null = null;
+
+  if (activeMissionCount < limits.maxConcurrency) {
+    const openProposalRes = await env.DB
+      .prepare(
+        `SELECT DISTINCT proposal_id FROM improvement_tasks
+         WHERE owner_id = ? AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')`
+      )
+      .bind(ownerId)
+      .all<{ proposal_id: string }>();
+    const busyProposalIds = new Set(openProposalRes.results.map((r) => r.proposal_id));
+
+    const discovered = await listProposals(env.DB, ownerId, {
+      status: "discovered",
+      limit: 25,
+    });
+    const topEligible = discovered.find(
+      (p) =>
+        !busyProposalIds.has(p.id) &&
+        (p.priority_score >= DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD ||
+          p.severity === "high" ||
+          p.severity === "critical")
+    );
+    if (topEligible) {
+      const mission = await createMission(env.DB, {
+        ownerId,
+        title: `Auto-plan: ${topEligible.title}`.slice(0, 140),
+        objective: `Continuously discovered ${topEligible.severity} ${topEligible.category} finding. Plan safely before any code change or owner approval.`,
+        priority: topEligible.priority_score,
+        concurrencyLimit: 1,
+        maxRetries: limits.maxRetries,
+        now,
+      });
+      await enqueueImprovementTask(env.DB, {
+        ownerId,
+        missionId: mission.id,
+        proposalId: topEligible.id,
+        taskType: "plan",
+        priority: topEligible.priority_score,
+        targetFiles: topEligible.target_files,
+        maxAttempts: Math.max(1, limits.maxRetries + 1),
+        now,
+      });
+      missionCreatedId = mission.id;
+      missionProposalId = topEligible.id;
+    }
+  }
+
+  await appendAuditEvent(env.DB, {
+    ownerId,
+    eventType: "autonomous_assessment_cycle",
+    actor: "scheduler",
+    entityType: "repo_snapshot",
+    entityId: analysis.snapshotId,
+    summary: `Continuous self-assessment created ${analysis.proposalsCreated} proposal(s) (${analysis.proposalsDeduplicated} deduplicated)${missionCreatedId ? `; scheduled planning mission ${missionCreatedId.slice(0, 8)}.` : "."}`,
+    metadata: {
+      active_missions: activeMissionCount,
+      max_concurrency: limits.maxConcurrency,
+      mission_created_id: missionCreatedId,
+      mission_proposal_id: missionProposalId,
+      source_mode: analysis.sourceMode,
+    },
+    extraSecrets: extraSecretsFromEnv(env),
+  });
+
+  return {
+    ranAnalysis: true,
+    skippedReason: null,
+    proposalsCreated: analysis.proposalsCreated,
+    proposalsDeduplicated: analysis.proposalsDeduplicated,
+    missionCreatedId,
+    missionProposalId,
+    cooldownRemainingMs: 0,
+    activeMissionCount: activeMissionCount + (missionCreatedId ? 1 : 0),
+  };
+}
+
 export async function getEngineReadinessSummary(env: Env, ownerId: string): Promise<Record<string, unknown>> {
   const gh = inspectGitHubConfig(env);
   const secrets = inspectSecretStatus(env);
   const limits = getSelfImprovementLimits(env);
-  const [metrics, capabilities] = await Promise.all([
+  const allProviders = listProviderDescriptors(env);
+  const freeConfigured = allProviders.filter((p) => p.configured && p.zero_cost_compatible);
+  const primaryProvider = freeConfigured[0] ?? allProviders.find((p) => p.id === "gemini");
+  const [metrics, capabilities, epistemicMemory] = await Promise.all([
     computeAndPersistMetrics(env.DB, ownerId, { persist: false }),
     listCapabilities(env.DB, ownerId),
+    summarizeEpistemicMemory(env.DB, ownerId),
   ]);
 
   return {
-    engine_version: "1.0.0",
+    engine_version: "2.0.0",
+    pipeline_stages: 10,
+    intelligence_enabled: true,
+    worthwhile_priority_threshold: DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD,
+    epistemic_memory: epistemicMemory,
     ai: {
-      provider: "gemini",
-      configured: secrets.geminiConfigured,
-      model: getConfiguredGeminiModel(env),
+      provider: primaryProvider?.id ?? "gemini",
+      configured: freeConfigured.length > 0 || secrets.geminiConfigured,
+      model: primaryProvider?.default_model ?? getConfiguredGeminiModel(env),
       operational_verified: false,
-      note: secrets.geminiConfigured
-        ? "Secret is present; live call not yet verified by this status check."
-        : "GEMINI_API_KEY is not configured; deterministic analysis remains available.",
+      configured_free_providers: freeConfigured.map((p) => p.id),
+      paid_providers_auto_enabled: false,
+      note:
+        freeConfigured.length > 0
+          ? `Zero-cost provider(s) configured: ${freeConfigured.map((p) => p.id).join(", ")} (failover enabled; paid OpenAI disabled for autonomous tasks).`
+          : "No zero-cost AI provider configured; deterministic analysis and planning remain available.",
     },
     github: {
       configured: gh.configured,
@@ -1992,6 +2283,8 @@ export async function getEngineReadinessSummary(env: Env, ownerId: string): Prom
       production_deploy_blocked: true,
       test_skip_blocked: true,
       prompt_injection_defense: true,
+      dependency_script_audit: true,
+      stale_approval_protection: true,
       max_retries: limits.maxRetries,
       max_concurrency: limits.maxConcurrency,
     },

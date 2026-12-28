@@ -989,6 +989,11 @@ interface AciBackendApi {
         @Body request: ImprovementAnalyzeRequest
     ): Response<ImprovementAnalyzeResponse>
 
+    @POST("v1/improvements/cycle")
+    suspend fun runImprovementCycle(
+        @Body request: ImprovementCycleRequest = ImprovementCycleRequest()
+    ): Response<ImprovementCycleResponse>
+
     @GET("v1/improvements/capabilities")
     suspend fun listImprovementCapabilities(): Response<ImprovementCapabilitiesResponse>
 
@@ -1082,6 +1087,20 @@ interface AciBackendApi {
     suspend fun getImprovementAudit(
         @Query("limit") limit: Int = 60
     ): Response<ImprovementAuditResponse>
+
+    @GET("v1/improvements/intelligence")
+    suspend fun getImprovementIntelligence(): Response<ImprovementIntelligenceResponse>
+
+    @POST("v1/improvements/impact")
+    suspend fun computeImprovementImpact(
+        @Body request: ImprovementImpactRequest
+    ): Response<ImprovementImpactResponse>
+
+    @POST("v1/improvements/proposals/{proposalId}/pipeline")
+    suspend fun runImprovementProposalPipeline(
+        @Path("proposalId") proposalId: String,
+        @Body request: Map<String, String> = emptyMap()
+    ): Response<ImprovementPipelineResponse>
 
     @POST("v1/ai/route")
     suspend fun routeAiTask(

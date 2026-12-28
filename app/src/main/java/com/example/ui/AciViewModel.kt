@@ -1424,6 +1424,8 @@ class AciViewModel(
 
     fun runSelfImprovementAnalysis(useAi: Boolean = false) = selfImprovementController.runAnalysis(useAi)
 
+    fun runSelfImprovementCycle(force: Boolean = true) = selfImprovementController.runAutonomousCycle(force)
+
     fun loadImprovementProposalDetail(proposalId: String) = selfImprovementController.loadProposalDetail(proposalId)
 
     fun dismissImprovementProposalDetail() = selfImprovementController.dismissProposalDetail()
@@ -1437,6 +1439,8 @@ class AciViewModel(
     fun checkImprovementCi(proposalId: String) = selfImprovementController.checkCi(proposalId)
 
     fun repairImprovementProposal(proposalId: String) = selfImprovementController.repairProposal(proposalId)
+
+    fun runImprovementProposalPipeline(proposalId: String) = selfImprovementController.runPipelineAudit(proposalId)
 
     fun checkImprovementGitHub() = selfImprovementController.checkGitHubConnection()
 

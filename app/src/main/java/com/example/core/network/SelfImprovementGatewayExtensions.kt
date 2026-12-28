@@ -1,5 +1,6 @@
 package com.example.core.network
 
+import com.example.core.model.ImprovementApprovalItem
 import com.example.core.model.ImprovementAuditItem
 import com.example.core.model.ImprovementCapabilityItem
 import com.example.core.model.ImprovementCiDiagnostics
@@ -9,6 +10,7 @@ import com.example.core.model.ImprovementGitHubCheckResult
 import com.example.core.model.ImprovementLearningItem
 import com.example.core.model.ImprovementMetricsSummary
 import com.example.core.model.ImprovementMissionItem
+import com.example.core.model.ImprovementMissionTaskItem
 import com.example.core.model.ImprovementProposalDetail
 import com.example.core.model.ImprovementProposalItem
 import com.example.core.model.ImprovementReadinessStatus
@@ -84,6 +86,11 @@ private fun ImprovementProposalDto.toModel(): ImprovementProposalItem =
         priorityScore = priorityScore,
         impactScore = impactScore,
         targetFiles = targetFiles,
+        dependencies = dependencies,
+        planApproach = plan?.recommendedApproach,
+        planSteps = plan?.steps.orEmpty(),
+        planTestPlan = plan?.testPlan.orEmpty(),
+        planRollback = plan?.rollbackPlan,
         requiresOwnerApproval = requiresOwnerApproval,
         occurrenceCount = occurrenceCount,
         updatedAtMillis = updatedAt
@@ -101,6 +108,19 @@ private fun ImprovementMissionDto.toModel(): ImprovementMissionItem =
         activeTaskCount = activeTaskCount,
         summary = summary,
         taskCount = tasks.size,
+        tasks = tasks.map { t ->
+            ImprovementMissionTaskItem(
+                id = t.id,
+                taskType = t.taskType,
+                status = t.status,
+                attemptCount = t.attemptCount,
+                maxAttempts = t.maxAttempts,
+                branchName = t.branchName,
+                prNumber = t.prNumber,
+                prUrl = t.prUrl,
+                lastError = t.lastError
+            )
+        },
         updatedAtMillis = updatedAt
     )
 
@@ -135,6 +155,15 @@ suspend fun BackendGateway.runImprovementAnalysis(
     useAi: Boolean = false
 ): Result<ImprovementAnalyzeResponse> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
     api.analyzeImprovements(ImprovementAnalyzeRequest(useAi = useAi))
+}
+
+suspend fun BackendGateway.runImprovementCycle(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    force: Boolean = true,
+    useAi: Boolean? = null
+): Result<ImprovementCycleResponse> = executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+    api.runImprovementCycle(ImprovementCycleRequest(force = force, useAi = useAi))
 }
 
 suspend fun BackendGateway.fetchImprovementCapabilities(
@@ -222,6 +251,26 @@ suspend fun BackendGateway.fetchImprovementProposalDetail(
                 diagnosis = it.diagnosis,
                 proposedFix = it.proposedFix,
                 outcome = it.outcome,
+                createdAtMillis = it.createdAt
+            )
+        },
+        approvals = res.approvals.map {
+            ImprovementApprovalItem(
+                id = it.id,
+                decision = it.decision,
+                ownerNote = it.ownerNote,
+                createdAtMillis = it.createdAt
+            )
+        },
+        learningRecords = res.learningRecords.map {
+            ImprovementLearningItem(
+                id = it.id,
+                proposalId = it.proposalId,
+                recordType = it.recordType,
+                title = it.title,
+                summary = it.summary,
+                tags = it.tags,
+                confidence = it.confidence,
                 createdAtMillis = it.createdAt
             )
         }
@@ -413,3 +462,79 @@ suspend fun BackendGateway.fetchImprovementAudit(
         )
     }
 }
+
+suspend fun BackendGateway.fetchImprovementIntelligence(
+    rawUrl: String,
+    timeoutSeconds: Int
+): Result<com.example.core.model.ImprovementIntelligenceSummary> =
+    executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+        api.getImprovementIntelligence()
+    }.map { res ->
+        com.example.core.model.ImprovementIntelligenceSummary(
+            engineVersion = res.engineVersion,
+            worthwhilePriorityThreshold = res.worthwhilePriorityThreshold,
+            dependencyGraph = com.example.core.model.ImprovementDependencyGraphSummary(
+                totalFiles = res.dependencyGraph.totalFiles,
+                edgeCount = res.dependencyGraph.edgeCount,
+                backendRoutes = res.dependencyGraph.backendRoutes,
+                androidConsumers = res.dependencyGraph.androidConsumers,
+                crossLayerLinks = res.dependencyGraph.crossLayerLinks,
+                securitySensitiveFiles = res.dependencyGraph.securitySensitiveFiles,
+                untestedSourceFiles = res.dependencyGraph.untestedSourceFiles
+            ),
+            epistemicMemory = com.example.core.model.ImprovementEpistemicMemorySummary(
+                total = res.epistemicMemory.total,
+                verifiedFacts = res.epistemicMemory.verifiedFacts,
+                hypotheses = res.epistemicMemory.hypotheses,
+                historical = res.epistemicMemory.historical,
+                failedAssumptions = res.epistemicMemory.failedAssumptions,
+                ownerDecisions = res.epistemicMemory.ownerDecisions,
+                staleCount = res.epistemicMemory.staleCount
+            ),
+            safetyPrecisionPct = res.safetyBenchmark.precisionPct,
+            safetyRecallPct = res.safetyBenchmark.recallPct,
+            safetyF1Pct = res.safetyBenchmark.f1Pct,
+            safetyTotalCases = res.safetyBenchmark.totalCases,
+            googleDriveRequired = res.googleDriveRequired
+        )
+    }
+
+suspend fun BackendGateway.runProposalPipeline(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    proposalId: String
+): Result<com.example.core.model.ImprovementPipelineReport> =
+    executeImprovementProtected(rawUrl, timeoutSeconds) { api ->
+        api.runImprovementProposalPipeline(proposalId)
+    }.map { res ->
+        val p = res.pipeline
+        com.example.core.model.ImprovementPipelineReport(
+            proposalId = p.proposalId,
+            executionMode = p.executionMode,
+            overallStatus = p.overallStatus,
+            stages = p.stages.map { st ->
+                com.example.core.model.ImprovementPipelineStageItem(
+                    stage = st.stage,
+                    order = st.order,
+                    status = st.status,
+                    summary = st.summary,
+                    findings = st.findings
+                )
+            },
+            impact = com.example.core.model.ImprovementImpactSummary(
+                blastRadiusScore = p.impact.blastRadiusScore,
+                riskTier = p.impact.riskTier,
+                dependentModules = p.impact.dependentModules,
+                uncoveredFiles = p.impact.uncoveredFiles,
+                dbRisks = p.impact.databaseCompatibilityRisks,
+                securityImplications = p.impact.securityImplications,
+                crossLayerApiCount = p.impact.crossLayerApiImpacts.size,
+                overlappingMissionCount = p.impact.overlappingMissions.size,
+                summary = p.impact.summary
+            ),
+            failureCategory = p.failureDiagnosis?.category,
+            codeFixable = p.failureDiagnosis?.codeFixable,
+            selectedStrategy = p.selectedRepairHypothesis?.strategyKey
+        )
+    }
+

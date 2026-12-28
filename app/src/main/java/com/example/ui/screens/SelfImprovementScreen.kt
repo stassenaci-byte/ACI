@@ -5,12 +5,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.ImprovementMissionItem
+import com.example.core.model.ImprovementPipelineReport
 import com.example.core.model.ImprovementProposalDetail
 import com.example.core.model.ImprovementProposalItem
 import com.example.ui.SelfImprovementUiState
@@ -87,6 +91,7 @@ fun SelfImprovementScreen(
     state: SelfImprovementUiState,
     onRefresh: () -> Unit,
     onRunAnalysis: (Boolean) -> Unit,
+    onRunCycle: () -> Unit = {},
     onCheckGitHub: () -> Unit = {},
     onRefreshMetrics: () -> Unit = {},
     onOpenProposal: (String) -> Unit,
@@ -96,8 +101,12 @@ fun SelfImprovementScreen(
     onSubmitPr: (String) -> Unit = {},
     onCheckCi: (String) -> Unit = {},
     onRepairProposal: (String) -> Unit = {},
+    onRunPipeline: (String) -> Unit = {},
     onDecideProposal: (String, String, String?) -> Unit,
     onCreateMission: (String, String, String?) -> Unit,
+    onCreateMissionForProposal: (String, String, String?, String?) -> Unit = { title, objective, _, taskType ->
+        onCreateMission(title, objective, taskType)
+    },
     onPauseMission: (String) -> Unit,
     onResumeMission: (String) -> Unit,
     onStepMission: (String) -> Unit,
@@ -215,14 +224,26 @@ fun SelfImprovementScreen(
                             enabled = !state.isAnalyzing && status?.aiConfigured == true,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
                                 .testTag("si_ai_analyze_button")
                         ) {
                             Text("AI Scan")
                         }
                         OutlinedButton(
+                            onClick = onRunCycle,
+                            enabled = !state.isAnalyzing,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
+                                .testTag("si_cycle_button")
+                        ) {
+                            Text("Auto Cycle")
+                        }
+                        OutlinedButton(
                             onClick = onCheckGitHub,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
                                 .testTag("si_check_github_button")
                         ) {
                             Text("Check GitHub")
@@ -325,6 +346,53 @@ fun SelfImprovementScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+
+            state.intelligence?.let { intel ->
+                item(key = "si_intelligence") {
+                    AciCard(modifier = Modifier.testTag("si_intelligence_card")) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Engineering Intelligence v${intel.engineVersion}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!intel.googleDriveRequired) {
+                                StatusPill(
+                                    label = "NO DRIVE REQUIRED",
+                                    dotColor = StatusVerified,
+                                    containerColor = StatusVerifiedContainer,
+                                    contentColor = StatusVerified
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val g = intel.dependencyGraph
+                        Text(
+                            text = "Graph: ${g.totalFiles} files · ${g.edgeCount} edges · ${g.crossLayerLinks} API links · ${g.untestedSourceFiles} untested",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AciBlueBright
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val m = intel.epistemicMemory
+                        Text(
+                            text = "Memory: ${m.verifiedFacts} facts · ${m.hypotheses} hyp · ${m.failedAssumptions} failed · ${m.ownerDecisions} decisions · ${m.staleCount} stale",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Safety Bench (${intel.safetyTotalCases}): F1 ${intel.safetyF1Pct.roundToInt()}% · P ${intel.safetyPrecisionPct.roundToInt()}% · R ${intel.safetyRecallPct.roundToInt()}% · Min Priority ${intel.worthwhilePriorityThreshold}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -578,12 +646,14 @@ fun SelfImprovementScreen(
             detail = detail,
             isWorking = state.isWorkingProposal,
             lastCiSummary = state.lastCiSummary,
+            pipeline = state.selectedPipeline?.takeIf { it.proposalId == detail.proposal.id },
             onDismiss = onDismissProposal,
             onPlan = { onPlanProposal(detail.proposal.id) },
             onGenerateCode = { onGenerateCode(detail.proposal.id) },
             onSubmitPr = { onSubmitPr(detail.proposal.id) },
             onCheckCi = { onCheckCi(detail.proposal.id) },
             onRepair = { onRepairProposal(detail.proposal.id) },
+            onRunPipeline = { onRunPipeline(detail.proposal.id) },
             onApprove = { onDecideProposal(detail.proposal.id, "approved", "Approved from Android owner console") },
             onReject = { onDecideProposal(detail.proposal.id, "rejected", "Rejected from Android owner console") },
             onRequestChanges = { note ->
@@ -592,16 +662,30 @@ fun SelfImprovementScreen(
                     "request_changes",
                     note.trim().ifEmpty { "Revision requested from Android owner console" }
                 )
+            },
+            onStartMission = {
+                onCreateMissionForProposal(
+                    "Improve: ${detail.proposal.title}".take(120),
+                    detail.proposal.proposedSolution.ifBlank { detail.proposal.problemDescription },
+                    detail.proposal.id,
+                    "plan"
+                )
+                onDismissProposal()
             }
         )
     }
 
     if (showCreateMission) {
         CreateMissionDialog(
+            proposals = state.proposals,
             onDismiss = { showCreateMission = false },
-            onCreate = { title, objective, taskType ->
+            onCreate = { title, objective, proposalId, taskType ->
                 showCreateMission = false
-                onCreateMission(title, objective, taskType)
+                if (proposalId != null) {
+                    onCreateMissionForProposal(title, objective, proposalId, taskType)
+                } else {
+                    onCreateMission(title, objective, taskType)
+                }
             }
         )
     }
@@ -724,6 +808,35 @@ private fun MissionCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (!mission.summary.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = mission.summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = AciBlueBright
+            )
+        }
+        if (mission.tasks.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Tasks (${mission.tasks.size})",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                mission.tasks.take(6).forEach { task ->
+                    val prPart = task.prNumber?.let { " · PR #$it" } ?: ""
+                    val branchPart = task.branchName?.let { " · $it" } ?: ""
+                    val errPart = task.lastError?.take(80)?.let { " — $it" } ?: ""
+                    Text(
+                        text = "• ${task.taskType} [${task.status}] (${task.attemptCount}/${task.maxAttempts})$branchPart$prPart$errPart",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = capabilityColor(task.status)
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -775,20 +888,24 @@ private fun MissionCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProposalDetailDialog(
     detail: ImprovementProposalDetail,
     isWorking: Boolean,
     lastCiSummary: String?,
+    pipeline: ImprovementPipelineReport? = null,
     onDismiss: () -> Unit,
     onPlan: () -> Unit,
     onGenerateCode: () -> Unit,
     onSubmitPr: () -> Unit,
     onCheckCi: () -> Unit,
     onRepair: () -> Unit,
+    onRunPipeline: () -> Unit = {},
     onApprove: () -> Unit,
     onReject: () -> Unit,
-    onRequestChanges: (String) -> Unit
+    onRequestChanges: (String) -> Unit,
+    onStartMission: () -> Unit = {}
 ) {
     val p = detail.proposal
     var showRevisionNote by remember { mutableStateOf(false) }
@@ -812,6 +929,25 @@ private fun ProposalDetailDialog(
                 if (p.targetFiles.isNotEmpty()) {
                     Text("Targets: ${p.targetFiles.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }
+                if (p.dependencies.isNotEmpty()) {
+                    Text("Dependencies: ${p.dependencies.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                }
+                if (!p.planApproach.isNullOrBlank() || p.planSteps.isNotEmpty()) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    Text("Implementation Plan", style = MaterialTheme.typography.labelLarge)
+                    p.planApproach?.takeIf { it.isNotBlank() }?.let {
+                        Text("Approach: $it", style = MaterialTheme.typography.bodySmall)
+                    }
+                    p.planSteps.take(6).forEachIndexed { idx, step ->
+                        Text("${idx + 1}. $step", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (p.planTestPlan.isNotEmpty()) {
+                        Text("Tests: ${p.planTestPlan.joinToString("; ")}", style = MaterialTheme.typography.labelSmall, color = AciBlueBright)
+                    }
+                    p.planRollback?.takeIf { it.isNotBlank() }?.let {
+                        Text("Rollback: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 if (!lastCiSummary.isNullOrBlank()) {
                     HorizontalDivider(color = CharcoalHairlineSubtle)
                     Text("CI Diagnostics", style = MaterialTheme.typography.labelLarge)
@@ -819,30 +955,93 @@ private fun ProposalDetailDialog(
                 }
                 HorizontalDivider(color = CharcoalHairlineSubtle)
                 Text("Lifecycle Actions", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    OutlinedButton(
+                        onClick = onStartMission,
+                        enabled = !isWorking,
+                        modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp).testTag("si_start_mission_from_proposal_button")
+                    ) { Text("Start Mission") }
                     OutlinedButton(
                         onClick = onGenerateCode,
                         enabled = !isWorking,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("si_generate_code_button")
+                        modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp).testTag("si_generate_code_button")
                     ) { Text("Generate") }
                     OutlinedButton(
                         onClick = onSubmitPr,
                         enabled = !isWorking,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("si_submit_pr_button")
+                        modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp).testTag("si_submit_pr_button")
                     ) { Text("Submit PR") }
                     OutlinedButton(
                         onClick = onCheckCi,
                         enabled = !isWorking,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("si_check_ci_button")
+                        modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp).testTag("si_check_ci_button")
                     ) { Text("Check CI") }
                     OutlinedButton(
                         onClick = onRepair,
                         enabled = !isWorking,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("si_repair_button")
+                        modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp).testTag("si_repair_button")
                     ) { Text("Repair") }
+                    OutlinedButton(
+                        onClick = onRunPipeline,
+                        enabled = !isWorking,
+                        modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp).testTag("si_run_pipeline_button")
+                    ) { Text("10-Stage Audit") }
+                }
+                if (pipeline != null) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.testTag("si_pipeline_report_section")
+                    ) {
+                        Text(
+                            "10-Stage Pipeline (${pipeline.overallStatus.uppercase().replace("_", " ")})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AciBlueBright
+                        )
+                        Text(
+                            "Mode: ${pipeline.executionMode} · Blast radius: ${pipeline.impact.blastRadiusScore}/100 (${pipeline.impact.riskTier.uppercase()})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (pipeline.impact.crossLayerApiCount > 0 || pipeline.impact.overlappingMissionCount > 0) {
+                            Text(
+                                "Cross-layer APIs: ${pipeline.impact.crossLayerApiCount} · Overlapping missions: ${pipeline.impact.overlappingMissionCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        pipeline.failureCategory?.let { cat ->
+                            val fixText = if (pipeline.codeFixable == true) "code-fixable" else "non-code"
+                            Text(
+                                "Failure class: $cat ($fixText)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (pipeline.codeFixable == true) StatusWarning else StatusError
+                            )
+                        }
+                        pipeline.selectedStrategy?.let { strat ->
+                            Text(
+                                "Selected strategy: $strat",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusVerified
+                            )
+                        }
+                        pipeline.stages.sortedBy { it.order }.forEach { st ->
+                            Text(
+                                "${st.order}. ${st.stage} [${st.status.uppercase()}] — ${st.summary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = when (st.status) {
+                                    "passed" -> StatusVerified
+                                    "blocked" -> StatusError
+                                    "warning" -> StatusWarning
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
                 }
                 if (detail.codeChanges.isNotEmpty()) {
                     HorizontalDivider(color = CharcoalHairlineSubtle)
@@ -894,6 +1093,24 @@ private fun ProposalDetailDialog(
                     Text("Repairs (${detail.repairAttempts.size})", style = MaterialTheme.typography.labelLarge)
                     detail.repairAttempts.take(3).forEach { ra ->
                         Text("• #${ra.attemptNumber} [${ra.outcome}]: ${ra.diagnosis}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (detail.approvals.isNotEmpty()) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    Text("Owner Decisions (${detail.approvals.size})", style = MaterialTheme.typography.labelLarge)
+                    detail.approvals.take(3).forEach { ap ->
+                        val notePart = ap.ownerNote?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+                        Text("• ${ap.decision.uppercase()}$notePart", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (detail.learningRecords.isNotEmpty()) {
+                    HorizontalDivider(color = CharcoalHairlineSubtle)
+                    Text("Lessons Learned (${detail.learningRecords.size})", style = MaterialTheme.typography.labelLarge)
+                    detail.learningRecords.take(3).forEach { lr ->
+                        Text(
+                            "• [${lr.recordType}] ${lr.title} (${(lr.confidence * 100).roundToInt()}%): ${lr.summary}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
                 if (showRevisionNote) {
@@ -967,18 +1184,55 @@ private fun ProposalDetailDialog(
 
 @Composable
 private fun CreateMissionDialog(
+    proposals: List<ImprovementProposalItem> = emptyList(),
     onDismiss: () -> Unit,
-    onCreate: (String, String, String?) -> Unit
+    onCreate: (String, String, String?, String?) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var objective by remember { mutableStateOf("") }
     var selectedTaskType by remember { mutableStateOf("plan") }
+    var selectedProposalId by remember { mutableStateOf<String?>(null) }
     val taskTypes = listOf("analyze", "plan", "generate_code", "submit_pr", "verify", "repair", "learn")
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New Improvement Mission") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (proposals.isNotEmpty()) {
+                    Text("Link Proposal (optional)", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedProposalId == null,
+                            onClick = { selectedProposalId = null },
+                            label = { Text("Auto-select top") },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
+                                .testTag("si_mission_proposal_auto")
+                        )
+                        proposals.take(8).forEach { proposal ->
+                            FilterChip(
+                                selected = selectedProposalId == proposal.id,
+                                onClick = {
+                                    selectedProposalId = proposal.id
+                                    if (title.isBlank()) title = "Improve: ${proposal.title}".take(120)
+                                    if (objective.isBlank()) objective = proposal.proposedSolution.ifBlank { proposal.problemDescription }
+                                },
+                                label = { Text(proposal.title.take(26)) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("si_mission_proposal_${proposal.id}")
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -1004,6 +1258,7 @@ private fun CreateMissionDialog(
                             label = { Text(stage) },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
                                 .testTag("si_mission_stage_$stage")
                         )
                     }
@@ -1012,13 +1267,13 @@ private fun CreateMissionDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(title, objective, selectedTaskType) },
+                onClick = { onCreate(title, objective, selectedProposalId, selectedTaskType) },
                 enabled = title.isNotBlank() && objective.isNotBlank(),
-                modifier = Modifier.minimumInteractiveComponentSize().testTag("si_mission_create_confirm")
+                modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp).testTag("si_mission_create_confirm")
             ) { Text("Create") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
+            TextButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp)) {
                 Text("Cancel")
             }
         }

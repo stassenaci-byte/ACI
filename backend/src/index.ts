@@ -115,10 +115,14 @@ import {
   handleGenerateCodeChange,
   handleGetAuditTrail,
   handleCancelMission,
+  handleComputeImpact,
   handleGetBenchmarks,
+  handleGetIntelligence,
   handleGetMetrics,
   handleGetProposalDetail,
   handleGitHubCheck,
+  handleAutonomousCycle,
+  handleRunProposalPipeline,
   handleImprovementsAnalyze,
   handleImprovementsStatus,
   handleListCapabilities,
@@ -134,8 +138,8 @@ import {
   handleSubmitProposalPr,
   handleVerifyProposal,
 } from "./routes/improvements.js";
-import { listMissions } from "./db/improvements.js";
-import { runMissionSchedulerStep } from "./ai/improvement-engine.js";
+import { pickNextFairActiveMission } from "./db/improvements.js";
+import { runAutonomousAssessmentCycle, runMissionSchedulerStep } from "./ai/improvement-engine.js";
 import { runDueTasksBatch } from "./ai/task-executor.js";
 import { handleListKnowledge, handleReadKnowledge, handleWriteKnowledge } from "./routes/knowledge.js";
 import {
@@ -382,6 +386,7 @@ export function createWorkerRouter(): Router {
   // Autonomous Self-Improvement Engine (owner-authenticated)
   router.get("/v1/improvements/status", withDatabase(handleImprovementsStatus));
   router.post("/v1/improvements/analyze", withDatabase(handleImprovementsAnalyze));
+  router.post("/v1/improvements/cycle", withDatabase(handleAutonomousCycle));
   router.get("/v1/improvements/capabilities", withDatabase(handleListCapabilities));
   router.get("/v1/improvements/proposals", withDatabase(handleListProposals));
   router.post("/v1/improvements/proposals", withDatabase(handleCreateProposal));
@@ -401,6 +406,9 @@ export function createWorkerRouter(): Router {
   router.post("/v1/improvements/missions/:missionId/step", withDatabase(handleStepMission));
   router.get("/v1/improvements/metrics", withDatabase(handleGetMetrics));
   router.get("/v1/improvements/benchmarks", withDatabase(handleGetBenchmarks));
+  router.get("/v1/improvements/intelligence", withDatabase(handleGetIntelligence));
+  router.post("/v1/improvements/impact", withDatabase(handleComputeImpact));
+  router.post("/v1/improvements/proposals/:proposalId/pipeline", withDatabase(handleRunProposalPipeline));
   router.get("/v1/improvements/learning", withDatabase(handleSearchLearning));
   router.get("/v1/improvements/audit", withDatabase(handleGetAuditTrail));
   router.post("/v1/improvements/github/check", withDatabase(handleGitHubCheck));
@@ -433,12 +441,21 @@ export default {
         .prepare("SELECT id FROM aci_owners LIMIT 1")
         .first<{ id: string }>();
       if (!ownerRow?.id) return;
-      const missions = await listMissions(env.DB, ownerRow.id);
-      const active = missions.find((m) => m.status === "active");
+      const active = await pickNextFairActiveMission(env.DB, ownerRow.id);
       if (active) {
         await runMissionSchedulerStep(env, ownerRow.id, active.id, {
           leaseOwner: "cloudflare-cron",
         });
+      }
+      try {
+        await runAutonomousAssessmentCycle(env, ownerRow.id, {
+          force: false,
+        });
+      } catch (assessErr) {
+        console.error(
+          "Scheduled self-assessment cycle failed:",
+          assessErr instanceof Error ? assessErr.message : "unknown"
+        );
       }
       await runDueTasksBatch(env, ownerRow.id, {
         maxConcurrency: 3,

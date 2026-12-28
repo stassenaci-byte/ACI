@@ -3,8 +3,10 @@ import type { RouteContext } from "../http/router.js";
 import { requireOwnerSession } from "../security/auth.js";
 import { sha256Hex } from "../security/crypto.js";
 import {
+  acquireProposalLock,
   appendAuditEvent,
   cancelMission,
+  checkProposalDecisionTransition,
   computeAndPersistMetrics,
   computeOperationalBenchmarks,
   createMission,
@@ -20,8 +22,10 @@ import {
   listTasksForMission,
   recordOwnerApproval,
   releaseApprovedProposalTasks,
+  releaseProposalLock,
   searchLearningRecords,
   setMissionStatus,
+  summarizeEpistemicMemory,
   updateProposalStatusAndPlan,
   upsertProposalDeduplicated,
   verifyAuditChainIntegrity,
@@ -31,15 +35,23 @@ import {
 } from "../db/improvements.js";
 import { runSafetyGuardBenchmark } from "../ai/improvement-benchmarks.js";
 import {
+  DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD,
   analyzeRepositoryAndDiscover,
   generateAndValidateCodeChange,
   getEngineReadinessSummary,
   planProposalWithReasoning,
   recordVerificationAndMaybeRepair,
+  runAutonomousAssessmentCycle,
   runMissionSchedulerStep,
   submitProposalPullRequest,
   type RepoManifestFile,
 } from "../ai/improvement-engine.js";
+import {
+  analyzeChangeImpact,
+  buildRepositoryDependencyGraph,
+  summarizeDependencyGraph,
+} from "../ai/improvement-intelligence.js";
+import { runTenStagePipelineReview } from "../ai/improvement-pipeline.js";
 import {
   diagnoseAndRepairProposalFromCi,
   fetchCiFailureDiagnostics,
@@ -169,6 +181,38 @@ export async function handleImprovementsAnalyze(ctx: RouteContext): Promise<Resp
       branchName: typeof body.branch_name === "string" ? body.branch_name : undefined,
       commitSha: typeof body.commit_sha === "string" ? body.commit_sha : null,
       useAi: body.use_ai === true,
+      fetchImpl: ctx.fetchImpl,
+    });
+    return jsonOk(result, 200);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleAutonomousCycle(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    let body: Record<string, unknown> = {};
+    try {
+      body = await readJsonBody(ctx.request);
+    } catch {
+      body = {};
+    }
+    const filesRaw = Array.isArray(body.files) ? body.files : undefined;
+    const files: RepoManifestFile[] | undefined = filesRaw
+      ?.filter((f): f is Record<string, unknown> => Boolean(f && typeof f === "object" && typeof (f as Record<string, unknown>).path === "string"))
+      .slice(0, 500)
+      .map((f) => ({
+        path: String(f.path),
+        sizeBytes: typeof f.sizeBytes === "number" ? f.sizeBytes : undefined,
+        content: typeof f.content === "string" ? f.content.slice(0, 80_000) : undefined,
+      }));
+    const result = await runAutonomousAssessmentCycle(ctx.env, auth.owner.ownerId, {
+      force: body.force === true,
+      useAi: typeof body.use_ai === "boolean" ? body.use_ai : undefined,
+      files,
       fetchImpl: ctx.fetchImpl,
     });
     return jsonOk(result, 200);
@@ -427,8 +471,24 @@ export async function handleProposalDecision(ctx: RouteContext): Promise<Respons
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
+  const proposalId = ctx.params.proposalId ?? "";
+  const leaseOwner = `decision-${crypto.randomUUID().slice(0, 8)}`;
+  const locked = await acquireProposalLock(ctx.env.DB, {
+    ownerId: auth.owner.ownerId,
+    proposalId,
+    leaseOwner,
+    operation: "owner_decision",
+    ttlMs: 30_000,
+  });
+  if (!locked) {
+    return jsonError(
+      409,
+      "PROPOSAL_BUSY",
+      "Another decision, repair, or commit is currently running for this proposal."
+    );
+  }
+
   try {
-    const proposalId = ctx.params.proposalId ?? "";
     const proposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, proposalId);
     if (!proposal) return jsonError(404, "NOT_FOUND", "Proposal not found.");
 
@@ -437,6 +497,36 @@ export async function handleProposalDecision(ctx: RouteContext): Promise<Respons
     if (decision !== "approved" && decision !== "rejected" && decision !== "request_changes") {
       return jsonError(400, "INVALID_INPUT", "decision must be approved, rejected, or request_changes.");
     }
+
+    // Stale approval checks (when client supplies expected snapshot fields)
+    if (
+      typeof body.expected_fingerprint === "string" &&
+      body.expected_fingerprint.trim() &&
+      body.expected_fingerprint.trim() !== proposal.fingerprint
+    ) {
+      return jsonError(
+        409,
+        "STALE_APPROVAL_CONFLICT",
+        "Proposal content changed since review screen loaded; reload and re-review before deciding."
+      );
+    }
+    if (
+      typeof body.expected_status === "string" &&
+      body.expected_status.trim() &&
+      body.expected_status.trim() !== proposal.status
+    ) {
+      return jsonError(
+        409,
+        "STALE_APPROVAL_CONFLICT",
+        `Proposal status changed from "${body.expected_status}" to "${proposal.status}"; reload before deciding.`
+      );
+    }
+
+    const transition = checkProposalDecisionTransition(proposal.status, decision);
+    if (!transition.allowed) {
+      return jsonError(409, "INVALID_TRANSITION", transition.reason ?? "Invalid proposal decision transition.");
+    }
+
     const note = typeof body.note === "string" ? body.note.trim() : null;
     const actionType = typeof body.action_type === "string" ? body.action_type : "code_proposal";
     const evidenceHash = await sha256Hex(`${proposal.id}|${proposal.fingerprint}|${decision}|${note ?? ""}`);
@@ -474,9 +564,11 @@ export async function handleProposalDecision(ctx: RouteContext): Promise<Respons
         ownerId: auth.owner.ownerId,
         proposalId,
         recordType: "rejection",
+        epistemicStatus: "owner_decision",
         title: `Owner rejected: ${proposal.title}`,
         summary: note || "Rejected by owner during review.",
         tags: [proposal.category, "rejected"],
+        referencedFiles: proposal.target_files,
         confidence: 0.9,
       });
     }
@@ -494,6 +586,8 @@ export async function handleProposalDecision(ctx: RouteContext): Promise<Respons
     return jsonOk({ approval_id: approvalId, proposal: updated, released_tasks: releasedTasksInfo });
   } catch (err) {
     return handleError(err);
+  } finally {
+    await releaseProposalLock(ctx.env.DB, auth.owner.ownerId, proposalId, leaseOwner);
   }
 }
 
@@ -552,6 +646,7 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       scheduleCron: typeof body.schedule_cron === "string" ? body.schedule_cron : null,
     });
 
+    let queuedTaskCount = 0;
     if (targetProposal) {
       await enqueueImprovementTask(ctx.env.DB, {
         ownerId: auth.owner.ownerId,
@@ -562,6 +657,30 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
         targetFiles: targetProposal.target_files,
         maxAttempts: Math.max(1, mission.max_retries + 1),
       });
+      queuedTaskCount = 1;
+    } else if (requestedTaskType === "analyze" || !hasProposalId) {
+      // Avoid creating a permanently idle mission when the owner omits proposal_id:
+      // link the highest-priority open proposal if one exists.
+      const candidates = await listProposals(ctx.env.DB, auth.owner.ownerId, {
+        status: "discovered",
+        limit: 1,
+      });
+      const topProposal = candidates[0];
+      if (topProposal) {
+        const autoTaskType: TaskType = VALID_TASK_TYPES.has(requestedTaskType as TaskType)
+          ? (requestedTaskType as TaskType)
+          : "plan";
+        await enqueueImprovementTask(ctx.env.DB, {
+          ownerId: auth.owner.ownerId,
+          missionId: mission.id,
+          proposalId: topProposal.id,
+          taskType: autoTaskType,
+          priority: topProposal.priority_score,
+          targetFiles: topProposal.target_files,
+          maxAttempts: Math.max(1, mission.max_retries + 1),
+        });
+        queuedTaskCount = 1;
+      }
     }
 
     await appendAuditEvent(ctx.env.DB, {
@@ -570,10 +689,21 @@ export async function handleCreateMission(ctx: RouteContext): Promise<Response> 
       actor: "owner",
       entityType: "mission",
       entityId: mission.id,
-      summary: `Created improvement mission "${mission.title}".`,
+      summary: `Created improvement mission "${mission.title}" (${queuedTaskCount} task(s) queued).`,
     });
 
-    return jsonOk({ mission }, 201);
+    const tasks = await listTasksForMission(ctx.env.DB, auth.owner.ownerId, mission.id);
+    return jsonOk(
+      {
+        mission: { ...mission, tasks },
+        queued_tasks: queuedTaskCount,
+        warning:
+          queuedTaskCount === 0
+            ? "No open proposal was linked or discovered yet; run an analysis or select a proposal to queue tasks."
+            : null,
+      },
+      201
+    );
   } catch (err) {
     return handleError(err);
   }
@@ -724,6 +854,154 @@ export async function handleGitHubCheck(ctx: RouteContext): Promise<Response> {
       metadata: { permissions: result.permissions, default_branch: result.defaultBranch },
     });
     return jsonOk(result);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleGetIntelligence(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    let cachedFiles: Array<{ path: string; content?: string; sizeBytes?: number }> = [];
+    try {
+      const res = await ctx.env.DB
+        .prepare(
+          `SELECT file_path, cached_content, size_bytes FROM improvement_file_cache
+           WHERE owner_id = ? ORDER BY analyzed_at DESC LIMIT 80`
+        )
+        .bind(auth.owner.ownerId)
+        .all<{ file_path: string; cached_content: string | null; size_bytes: number }>();
+      cachedFiles = res.results.map((r) => ({
+        path: r.file_path,
+        content: r.cached_content ?? undefined,
+        sizeBytes: r.size_bytes,
+      }));
+    } catch {
+      cachedFiles = [];
+    }
+
+    const [memorySummary, missions, proposals] = await Promise.all([
+      summarizeEpistemicMemory(ctx.env.DB, auth.owner.ownerId),
+      listMissions(ctx.env.DB, auth.owner.ownerId),
+      listProposals(ctx.env.DB, auth.owner.ownerId, { limit: 30 }),
+    ]);
+    const graph = buildRepositoryDependencyGraph(cachedFiles);
+    const safetyBenchmark = runSafetyGuardBenchmark();
+
+    return jsonOk({
+      engine_version: "2.0.0",
+      worthwhile_priority_threshold: DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD,
+      dependency_graph: summarizeDependencyGraph(graph),
+      epistemic_memory: memorySummary,
+      safety_benchmark: {
+        total_cases: safetyBenchmark.totalCases,
+        precision_pct: safetyBenchmark.precisionPct,
+        recall_pct: safetyBenchmark.recallPct,
+        f1_pct: safetyBenchmark.f1Pct,
+      },
+      active_missions: missions.filter((m) => m.status === "active").length,
+      open_proposals: proposals.filter((p) => !["verified", "rejected"].includes(p.status)).length,
+      google_drive_required: false,
+    });
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleComputeImpact(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    let targetFiles: string[] = Array.isArray(body.target_files)
+      ? body.target_files.filter((x): x is string => typeof x === "string")
+      : [];
+    if (targetFiles.length === 0 && typeof body.proposal_id === "string" && body.proposal_id.trim()) {
+      const proposal = await getProposalById(ctx.env.DB, auth.owner.ownerId, body.proposal_id.trim());
+      if (!proposal) return jsonError(404, "NOT_FOUND", "Proposal not found.");
+      targetFiles = proposal.target_files;
+    }
+
+    const suppliedFiles: Array<{ path: string; content?: string }> = Array.isArray(body.files)
+      ? body.files
+          .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === "object" && typeof (f as Record<string, unknown>).path === "string"))
+          .slice(0, 120)
+          .map((f) => ({
+            path: String(f.path),
+            content: typeof f.content === "string" ? f.content.slice(0, 80_000) : undefined,
+          }))
+      : [];
+
+    let sourceFiles = suppliedFiles;
+    if (sourceFiles.length === 0) {
+      try {
+        const res = await ctx.env.DB
+          .prepare(
+            `SELECT file_path, cached_content FROM improvement_file_cache
+             WHERE owner_id = ? ORDER BY analyzed_at DESC LIMIT 80`
+          )
+          .bind(auth.owner.ownerId)
+          .all<{ file_path: string; cached_content: string | null }>();
+        sourceFiles = res.results.map((r) => ({
+          path: r.file_path,
+          content: r.cached_content ?? undefined,
+        }));
+      } catch {
+        sourceFiles = [];
+      }
+    }
+
+    const missions = await listMissions(ctx.env.DB, auth.owner.ownerId);
+    const activeMissionTargets = await Promise.all(
+      missions
+        .filter((m) => m.status === "active")
+        .map(async (m) => {
+          const tasks = await listTasksForMission(ctx.env.DB, auth.owner.ownerId, m.id);
+          return {
+            id: m.id,
+            title: m.title,
+            targetFiles: Array.from(new Set(tasks.flatMap((t) => t.target_files))),
+          };
+        })
+    );
+
+    const graph = buildRepositoryDependencyGraph(sourceFiles);
+    const impact = analyzeChangeImpact(graph, targetFiles, activeMissionTargets);
+    return jsonOk({ impact });
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleRunProposalPipeline(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const proposalId = ctx.params.proposalId ?? "";
+    let body: Record<string, unknown> = {};
+    try {
+      body = await readJsonBody(ctx.request);
+    } catch {
+      body = {};
+    }
+    const sourceFiles: Array<{ path: string; content?: string }> | undefined = Array.isArray(body.files)
+      ? body.files
+          .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === "object" && typeof (f as Record<string, unknown>).path === "string"))
+          .slice(0, 120)
+          .map((f) => ({
+            path: String(f.path),
+            content: typeof f.content === "string" ? f.content.slice(0, 80_000) : undefined,
+          }))
+      : undefined;
+
+    const report = await runTenStagePipelineReview(ctx.env, auth.owner.ownerId, proposalId, {
+      sourceFiles,
+    });
+    return jsonOk({ pipeline: report });
   } catch (err) {
     return handleError(err);
   }

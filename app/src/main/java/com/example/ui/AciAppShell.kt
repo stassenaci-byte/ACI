@@ -572,6 +572,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 state = selfImprovementState,
                                 onRefresh = viewModel::refreshSelfImprovements,
                                 onRunAnalysis = viewModel::runSelfImprovementAnalysis,
+                                onRunCycle = { viewModel.runSelfImprovementCycle(force = true) },
                                 onCheckGitHub = viewModel::checkImprovementGitHub,
                                 onRefreshMetrics = viewModel::refreshImprovementMetrics,
                                 onOpenProposal = viewModel::loadImprovementProposalDetail,
@@ -581,9 +582,13 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onSubmitPr = viewModel::submitImprovementPr,
                                 onCheckCi = viewModel::checkImprovementCi,
                                 onRepairProposal = viewModel::repairImprovementProposal,
+                                onRunPipeline = viewModel::runImprovementProposalPipeline,
                                 onDecideProposal = viewModel::decideImprovementProposal,
                                 onCreateMission = { title, obj, taskType ->
                                     viewModel.createImprovementMission(title, obj, null, taskType)
+                                },
+                                onCreateMissionForProposal = { title, obj, proposalId, taskType ->
+                                    viewModel.createImprovementMission(title, obj, proposalId, taskType)
                                 },
                                 onPauseMission = viewModel::pauseImprovementMission,
                                 onResumeMission = viewModel::resumeImprovementMission,

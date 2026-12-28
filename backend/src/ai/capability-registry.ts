@@ -574,13 +574,21 @@ export async function buildDynamicCapabilitySnapshot(
     configured: ghInfo.configured,
     connected: ghInfo.configured,
     summary: ghInfo.configured
-      ? `Connected to ${ghInfo.repo} (base branch: ${ghInfo.baseBranch}) for code inspection, improvement proposals, PRs, CI checks, and APK update checks.`
-      : `Self-improvement and GitHub inspection routes are implemented, waiting for: ${ghInfo.missing.join(", ")}.`,
+      ? `Connected to ${ghInfo.repo} (base branch: ${ghInfo.baseBranch}) for continuous self-assessment, isolated aci-improve/ branches, PRs, bounded CI repair, learning memory, and APK update checks (no Google Drive dependency).`
+      : `Self-improvement engine (discovery, planning, safety guardrails, learning memory, missions) is implemented independently of Google Drive; live GitHub PR/CI automation waits for: ${ghInfo.missing.join(", ")}.`,
     limitations: [
       "Production deployments, database migrations, and merges always require explicit human approval.",
     ],
     missing_requirements: ghInfo.missing.map((m) => `${m} Worker setting/secret`),
-    available_tools: ["improvements.analyze", "improvements.proposals", "knowledge.github", "updates.latest"],
+    available_tools: [
+      "improvements.analyze",
+      "improvements.cycle",
+      "improvements.proposals",
+      "improvements.missions",
+      "improvements.learning",
+      "knowledge.github",
+      "updates.latest",
+    ],
     endpoint: "/v1/improvements/status",
     requires_approval: true,
   });

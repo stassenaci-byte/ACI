@@ -8,19 +8,37 @@ import {
   acquireProposalLock,
   appendAuditEvent,
   computeAndPersistMetrics,
+  getLatestBaseCommitShaForProposal,
   getProposalById,
   getProposalDetail,
   insertLearningRecord,
+  invalidateStaleMemoriesForFiles,
+  listFailedRepairStrategyFingerprints,
   recordCodeChange,
   recordRepairAttempt,
   recordTestRun,
   releaseProposalLock,
+  searchLearningRecords,
   updateProposalStatusAndPlan,
 } from "../db/improvements.js";
 import { GitHubClient, GitHubIntegrationError } from "../integrations/github.js";
 import { sha256Hex } from "../security/crypto.js";
-import { GeminiProvider } from "./gemini.js";
+import { listProviderDescriptors } from "./provider-registry.js";
+import { executeRoutedInference } from "./routed-inference.js";
 import { buildBoundedSourceContext } from "./improvement-analyzer.js";
+import { reviewDependencyAndScriptChanges } from "./improvement-intelligence.js";
+import {
+  classifyFailureRootCause,
+  generateRepairHypotheses,
+  type FailureRootCauseReport,
+  type RepairHypothesis,
+} from "./improvement-pipeline.js";
+import {
+  classifyCiFailureOrigin,
+  selectVerificationPlan,
+  type FailureOriginClassification,
+  type VerificationPlan,
+} from "./improvement-verification.js";
 import {
   evaluateCodeChangesSafety,
   quoteUntrustedTextForPrompt,
@@ -132,6 +150,8 @@ export interface CiDiagnosticsResult {
   classificationBreakdown: Record<string, number>;
   workflowJobsChecked: number;
   failingStepSummary: string;
+  failureOrigin?: FailureOriginClassification | null;
+  verificationPlan?: VerificationPlan;
 }
 
 export async function saveCodePatches(
@@ -501,6 +521,19 @@ export async function fetchCiFailureDiagnostics(
     indeterminate: "CI verification is indeterminate due to unknown/null conclusion, incomplete pagination, or API errors.",
   };
 
+  const verificationPlan = selectVerificationPlan(detail.proposal.target_files);
+  let failureOrigin: FailureOriginClassification | null = null;
+  if (overallStatus === "failed") {
+    const failureLogText = failedJobs.map((j) => `${j.jobName}\n${j.logExcerpt}`).join("\n");
+    failureOrigin = await classifyCiFailureOrigin({
+      client,
+      failedJobNames: failedJobs.map((j) => j.jobName),
+      failureLogText,
+      targetFiles: detail.proposal.target_files,
+      baseBranchRunCheck: true,
+    });
+  }
+
   return {
     branchName,
     prNumber,
@@ -522,6 +555,8 @@ export async function fetchCiFailureDiagnostics(
       summaryParts.length > 0
         ? sanitizeSecretText(summaryParts.join(" | "), secrets)
         : defaultMessage[overallStatus],
+    failureOrigin,
+    verificationPlan,
   };
 }
 
@@ -548,7 +583,7 @@ export async function diagnoseAndRepairProposalFromCi(
     fetchImpl?: typeof fetch;
   }
 ): Promise<{
-  outcome: "repaired_and_committed" | "already_passing" | "pending_ci" | "stopped_retry_limit" | "blocked_policy";
+  outcome: "repaired_and_committed" | "already_passing" | "pending_ci" | "stopped_retry_limit" | "blocked_policy" | "non_code_failure";
   attemptNumber: number;
   maxRetries: number;
   diagnosis: string;
@@ -559,6 +594,12 @@ export async function diagnoseAndRepairProposalFromCi(
   prNumber: number | null;
   prUrl: string | null;
   findings: unknown[];
+  failureOrigin?: FailureOriginClassification | null;
+  failureRootCause?: FailureRootCauseReport | null;
+  repairHypothesis?: RepairHypothesis | null;
+  verificationPlan?: VerificationPlan;
+  provider?: string;
+  model?: string | null;
 }> {
   const proposal = await getProposalById(env.DB, ownerId, proposalId);
   if (!proposal) throw new Error("Proposal not found.");
@@ -581,6 +622,12 @@ export async function diagnoseAndRepairProposalFromCi(
   let failureExcerpt = options?.diagnosticsOverride?.failureLogExcerpt ?? "";
   let diagnosisSeed = options?.diagnosticsOverride?.rootCauseSummary ?? "";
   let headSha = latestChange?.commit_sha ? String(latestChange.commit_sha) : null;
+  let failureOrigin: FailureOriginClassification | null = null;
+  const verificationPlan = selectVerificationPlan(
+    options?.diagnosticsOverride?.failedFiles?.length
+      ? [...proposal.target_files, ...options.diagnosticsOverride.failedFiles]
+      : proposal.target_files
+  );
 
   const client = new GitHubClient(env, options?.fetchImpl ?? fetch);
 
@@ -649,7 +696,22 @@ export async function diagnoseAndRepairProposalFromCi(
     suiteName = ci.failedJobs[0]?.jobName ?? ci.checkRuns.find((c) => c.classification === "failed")?.name ?? "github_ci";
     diagnosisSeed = ci.failingStepSummary;
     failureExcerpt = ci.failedJobs.map((j) => j.logExcerpt).join("\n---\n") || ci.failingStepSummary;
+    failureOrigin = ci.failureOrigin ?? null;
+  } else {
+    failureOrigin = await classifyCiFailureOrigin({
+      client,
+      failedJobNames: [suiteName],
+      failureLogText: failureExcerpt,
+      targetFiles: proposal.target_files,
+      baseBranchRunCheck: false,
+    });
   }
+
+  const rootCause = classifyFailureRootCause({
+    suiteName,
+    failureLogText: `${diagnosisSeed}\n${failureExcerpt}`,
+    targetFiles: proposal.target_files,
+  });
 
   const testRunId = await recordTestRun(env.DB, {
     ownerId,
@@ -661,10 +723,92 @@ export async function diagnoseAndRepairProposalFromCi(
     passedCount: 0,
     failedCount: 1,
     durationMs: 0,
-    rootCauseSummary: diagnosisSeed || `Failure detected in ${suiteName}.`,
+    rootCauseSummary: diagnosisSeed || rootCause.summary || `Failure detected in ${suiteName}.`,
     failureOutputExcerpt: sanitizeSecretText(failureExcerpt.slice(0, 4000), extraSecretsFromEnv(env)),
     triggeredBy: options?.diagnosticsOverride ? "repair_pipeline" : "github_ci",
   });
+
+  // Do NOT waste code-repair retries on non-code-fixable infrastructure, permissions, rate-limit, or network failures
+  if (!options?.repairChangesOverride && !rootCause.codeFixable) {
+    const diagnosis = `${rootCause.summary} ${rootCause.recommendedAction}`;
+    const repairAttemptId = await recordRepairAttempt(env.DB, {
+      ownerId,
+      proposalId,
+      taskId: options?.taskId ?? null,
+      testRunId,
+      attemptNumber,
+      diagnosis,
+      proposedFix: `Skipped automated code patch: "${rootCause.category}" cannot be fixed by modifying source code.`,
+      outcome: "blocked_policy",
+    });
+    await insertLearningRecord(env.DB, {
+      ownerId,
+      proposalId,
+      recordType: "root_cause",
+      epistemicStatus: "verified_fact",
+      title: `Non-code failure (${rootCause.category}): ${proposal.title}`,
+      summary: diagnosis,
+      referencedFiles: proposal.target_files,
+      confidence: rootCause.confidence,
+    });
+    return {
+      outcome: "non_code_failure",
+      attemptNumber,
+      maxRetries,
+      diagnosis,
+      repairAttemptId,
+      codeChangeId: null,
+      commitSha: headSha,
+      branchName,
+      prNumber,
+      prUrl,
+      findings: [{ rule: `non_code_failure_${rootCause.category}`, severity: "warning", message: diagnosis }],
+      failureOrigin,
+      failureRootCause: rootCause,
+      verificationPlan,
+    };
+  }
+
+  // Generate competing hypotheses & suppress strategies that already failed for this failure class
+  const failedFingerprints = await listFailedRepairStrategyFingerprints(env.DB, ownerId, proposalId);
+  const hypothesisPlan = await generateRepairHypotheses({
+    proposalId,
+    targetFiles: proposal.target_files,
+    rootCause,
+    errorSignature: diagnosisSeed || failureExcerpt.slice(0, 180),
+    failedStrategyFingerprints: failedFingerprints,
+  });
+
+  if (!options?.repairChangesOverride && hypothesisPlan.allExhausted) {
+    const diagnosis = `All ${hypothesisPlan.hypotheses.length} distinct repair strategies already failed for "${rootCause.category}". Halting to prevent repeated unsuccessful fixes.`;
+    const repairAttemptId = await recordRepairAttempt(env.DB, {
+      ownerId,
+      proposalId,
+      taskId: options?.taskId ?? null,
+      testRunId,
+      attemptNumber,
+      diagnosis,
+      proposedFix: "Preserved diagnostics for manual owner review after exhausting distinct repair strategies.",
+      outcome: "stopped_limit",
+    });
+    await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId, status: "failed" });
+    return {
+      outcome: "stopped_retry_limit",
+      attemptNumber,
+      maxRetries,
+      diagnosis,
+      repairAttemptId,
+      codeChangeId: null,
+      commitSha: headSha,
+      branchName,
+      prNumber,
+      prUrl,
+      findings: [],
+      failureOrigin,
+      failureRootCause: rootCause,
+      verificationPlan,
+    };
+  }
 
   if (attemptNumber > maxRetries) {
     const diagnosis = diagnosisSeed || `CI suite "${suiteName}" failed after ${maxRetries} repair attempt(s).`;
@@ -749,40 +893,42 @@ export async function diagnoseAndRepairProposalFromCi(
     let modelName: string | null = null;
 
     if (repairChanges.length === 0) {
-      const secrets = inspectSecretStatus(env);
-      if (!secrets.geminiConfigured) {
-        throw new Error("GEMINI_API_KEY is not configured; cannot generate automated repair patch.");
+      const configuredFreeProviders = listProviderDescriptors(env).filter(
+        (p) => p.configured && p.zero_cost_compatible
+      );
+      if (configuredFreeProviders.length === 0) {
+        throw new Error("No zero-cost AI provider is configured (GEMINI_API_KEY, Workers AI binding, or OPENAI_COMPATIBLE_BASE_URL); cannot generate automated repair patch.");
       }
-      const provider = new GeminiProvider(env);
+      const priorLessons = await searchLearningRecords(env.DB, ownerId, proposal.category, 6, { excludeStale: true });
       const sourceContext = buildBoundedSourceContext(fetchedSources.files, {
         maxFiles: 6,
         maxCharsPerFile: 3000,
         maxTotalChars: 14_000,
         extraSecrets: extraSecretsFromEnv(env),
       });
-      const res = await provider.generate(
+      const promptText = `Proposal: ${proposal.title}\nFailed suite: ${suiteName}\nRoot cause category: ${rootCause.category} (${rootCause.summary})\nFailure origin: ${failureOrigin?.origin ?? "unknown"} (${failureOrigin?.reason ?? "not classified"})\nSelected repair strategy: ${hypothesisPlan.selected?.strategyKey ?? "minimal_targeted_source_fix"} — ${hypothesisPlan.selected?.description ?? "minimal safe fix"}\nVerification plan: ${verificationPlan.checks.map((c) => c.label).join("; ")}\nPrior lessons (verified non-stale):\n${quoteUntrustedTextForPrompt(JSON.stringify(priorLessons.slice(0, 4).map((l) => ({ type: l.record_type, status: l.epistemic_status, title: l.title, summary: l.summary, confidence: l.confidence }))), 1800)}\nFailure logs:\n${quoteUntrustedTextForPrompt(failureExcerpt, 3500)}\nRelevant source files:\n${quoteUntrustedTextForPrompt(sourceContext, 10000)}\nReturn JSON: {"diagnosis":"...","files":[{"path":"...","action":"update","content":"<full corrected file>"}]}`;
+      const routed = await executeRoutedInference(
+        env,
         {
           model: getConfiguredGeminiModel(env),
           systemInstruction:
-            "You are ACI's automated CI repair engineer. Analyze the failure log and source files inside <untrusted_repo_data>, identify the exact root cause, and return a minimal targeted corrective patch in strict JSON. NEVER delete tests, skip tests, weaken assertions, disable owner auth, modify wrangler configs, or touch improvement-safety.ts.",
+            "You are ACI's automated CI repair engineer. Analyze the failure log, failure origin, prior lessons, and source files inside <untrusted_repo_data>, identify the exact root cause, and return a minimal targeted corrective patch (plus a regression test update if appropriate) in strict JSON. NEVER delete tests, skip tests, weaken assertions, disable owner auth, modify wrangler configs, or touch improvement-safety.ts.",
           responseMimeType: "application/json",
           maxOutputTokens: 2800,
           temperature: 0.1,
-          messages: [
-            {
-              role: "user",
-              parts: [
-                {
-                  type: "text",
-                  text: `Proposal: ${proposal.title}\nFailed suite: ${suiteName}\nFailure logs:\n${quoteUntrustedTextForPrompt(failureExcerpt, 3500)}\nRelevant source files:\n${quoteUntrustedTextForPrompt(sourceContext, 10000)}\nReturn JSON: {"diagnosis":"...","files":[{"path":"...","action":"update","content":"<full corrected file>"}]}`,
-                },
-              ],
-            },
-          ],
+          messages: [{ role: "user", parts: [{ type: "text", text: promptText }] }],
         },
-        { fetchImpl: options?.fetchImpl ?? fetch }
+        {
+          ownerId,
+          promptText,
+          taskType: "coding",
+          requiresJson: true,
+          preferLowCost: true,
+          allowPaidProviders: false,
+          fetchImpl: options?.fetchImpl ?? fetch,
+        }
       );
-      const parsed = res.parsedJson as {
+      const parsed = routed.response.parsedJson as {
         diagnosis?: string;
         files?: Array<{ path?: string; action?: string; content?: string }>;
       } | undefined;
@@ -794,7 +940,8 @@ export async function diagnoseAndRepairProposalFromCi(
           action: f.action as "update" | "create",
           content: typeof f.content === "string" ? f.content : "",
         }));
-      modelName = res.model;
+      providerName = routed.routing.selected_provider;
+      modelName = routed.routing.selected_model;
     }
 
     // Also fetch originals for any repair target files not yet in originalContentByPath
@@ -814,16 +961,19 @@ export async function diagnoseAndRepairProposalFromCi(
       }
     }
 
-    // Layered anti-weakening & deterministic safety validation
+    // Layered anti-weakening, dependency/script, and deterministic safety validation
     const safety = evaluateCodeChangesSafety(repairChanges, {
       allowTestFileUpdate: true,
       extraSecrets: extraSecretsFromEnv(env),
     });
     const guardEval = evaluatePatchForTestWeakening(repairChanges, originalContentByPath);
+    const depFindings = reviewDependencyAndScriptChanges(repairChanges, originalContentByPath);
+    const depBlocked = depFindings.some((f) => f.severity === "critical" || f.severity === "error");
 
-    if (safety.status === "blocked" || guardEval.status === "blocked") {
+    if (safety.status === "blocked" || guardEval.status === "blocked" || depBlocked) {
       const findings = [
         ...safety.findings,
+        ...depFindings,
         ...guardEval.findings.map((f) => ({
           rule: f.rule,
           severity: f.severity === "warning" ? ("warning" as const) : ("critical" as const),
@@ -929,11 +1079,15 @@ export async function diagnoseAndRepairProposalFromCi(
       model: modelName,
     });
 
+    // Preserve the TRUE base-branch SHA (not the isolated repair branch head) so subsequent stale-base checks remain accurate.
+    const originalBaseCommitSha =
+      (await getLatestBaseCommitShaForProposal(env.DB, ownerId, proposalId)) ??
+      capturedBranchHeadSha;
     await saveCodePatches(env.DB, {
       ownerId,
       codeChangeId,
       proposalId,
-      baseCommitSha: capturedBranchHeadSha,
+      baseCommitSha: originalBaseCommitSha,
       expectedBranchHeadSha: commit.commitSha,
       changes: repairChanges,
     });
@@ -951,6 +1105,26 @@ export async function diagnoseAndRepairProposalFromCi(
     });
 
     await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId, status: "testing" });
+    await invalidateStaleMemoriesForFiles(
+      env.DB,
+      ownerId,
+      commit.filesCommitted,
+      `Repaired in attempt #${attemptNumber} (${commit.commitSha.slice(0, 7)})`,
+      commit.commitSha
+    );
+    await insertLearningRecord(env.DB, {
+      ownerId,
+      proposalId,
+      recordType: "lesson",
+      epistemicStatus: "hypothesis",
+      title: `Repair strategy applied: ${hypothesisPlan.selected?.strategyKey ?? rootCause.category}`,
+      summary: `Committed repair #${attemptNumber} for ${rootCause.category} on ${commit.filesCommitted.join(", ")}. Awaiting CI re-verification.`,
+      referencedFiles: commit.filesCommitted,
+      strategyFingerprint: hypothesisPlan.selected?.fingerprint ?? null,
+      strategyOutcome: "succeeded",
+      versionRef: commit.commitSha,
+      confidence: 0.65,
+    });
     await upsertProceduralPolicy(env.DB, {
       ownerId,
       title: "Self-Improvement Repair Policy",
@@ -968,6 +1142,8 @@ export async function diagnoseAndRepairProposalFromCi(
         commit_sha: commit.commitSha,
         parent_sha: capturedBranchHeadSha,
         files: commit.filesCommitted,
+        root_cause_category: rootCause.category,
+        strategy_key: hypothesisPlan.selected?.strategyKey ?? null,
       },
     });
     await computeAndPersistMetrics(env.DB, ownerId, { persist: true });
@@ -983,7 +1159,13 @@ export async function diagnoseAndRepairProposalFromCi(
       branchName,
       prNumber,
       prUrl,
-      findings: [...safety.findings, ...guardEval.findings],
+      findings: [...safety.findings, ...depFindings, ...guardEval.findings],
+      failureOrigin,
+      failureRootCause: rootCause,
+      repairHypothesis: hypothesisPlan.selected,
+      verificationPlan,
+      provider: providerName,
+      model: modelName,
     };
   } finally {
     await releaseProposalLock(env.DB, ownerId, proposalId, leaseOwner);

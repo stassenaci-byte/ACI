@@ -23,6 +23,17 @@ import {
   redactMicroworkerSecret,
 } from "../integrations/microworker.js";
 import {
+  listMissions,
+  listProposals,
+  listTasksForMission,
+  searchLearningRecords,
+  verifyAuditChainIntegrity,
+} from "../db/improvements.js";
+import {
+  analyzeRepositoryAndDiscover,
+  getEngineReadinessSummary,
+} from "./improvement-engine.js";
+import {
   formatCapabilityReportText,
   type CapabilitySnapshot,
 } from "./capability-registry.js";
@@ -169,6 +180,24 @@ function isCapabilityQuestion(prompt: string): boolean {
 
 function isMicroworkerIntent(prompt: string): boolean {
   return /\b(microworker|microworkers|microworker\.app|mwk_|micro-?task|proofs?|employer mcp)\b/i.test(prompt);
+}
+
+function isSelfDevelopmentIntent(prompt: string): boolean {
+  return /\b(self[- ]?improv|self[- ]?develop|self[- ]?assess|assess yourself|improve yourself|what are you improving|improvement mission|improvement proposal|pull request|open pr|repair attempt|what have you learned|lessons learned|learning memory|audit chain|ci failure|regression test|autonomy status)\b/i.test(
+    prompt
+  );
+}
+
+function isSelfDevMutatingIntent(prompt: string): boolean {
+  return /\b(start (a |an )?(new )?(improvement )?mission|create (a |an )?(improvement )?mission|cancel (the )?(mission|task)|pause (the )?(mission|self)|resume (the )?(mission|self)|approve (the )?(proposal|pr|change)|reject (the )?(proposal|pr)|merge (the )?pr|auto[- ]?merge|deploy (to )?prod|push to main)\b/i.test(
+    prompt
+  );
+}
+
+function isSelfDevAssessmentTrigger(prompt: string): boolean {
+  return /\b(assess yourself|run (a )?(self[- ]?assessment|repository analysis|improvement scan)|analyze (your(self| repo| codebase)))\b/i.test(
+    prompt
+  );
 }
 
 function isMicroworkerWorkerSideIntent(prompt: string): boolean {
@@ -477,6 +506,137 @@ export async function routeAndExecuteChatTools(params: {
           }
         }
       }
+    }
+  }
+
+  // 4. Autonomous self-development conversational interface (real D1 data, NO Drive dependency, mutating actions gated)
+  if (isSelfDevelopmentIntent(prompt) || isSelfDevMutatingIntent(prompt)) {
+    if (isSelfDevMutatingIntent(prompt)) {
+      toolInvocations.push({
+        tool: "self_improvement.safety_gate",
+        status: "blocked_requires_approval",
+        error_code: "OWNER_APPROVAL_REQUIRED",
+        summary:
+          "Blocked direct mutation (mission start/pause/resume/cancel, proposal approval, PR merge, or deploy) from chat. Use the Self-Improvement screen or owner-authenticated endpoints with explicit approval.",
+      });
+      contextSections.push(
+        [
+          "TOOL RESULT — self_improvement.safety_gate (status: blocked_requires_approval):",
+          "ACI NEVER starts/cancels missions, approves proposals, merges PRs, or deploys to production directly from unconfirmed chat text.",
+          "Guide the owner to the Self-Improvement screen (Missions / Proposals) to confirm the action explicitly.",
+        ].join("\n")
+      );
+    } else if (isSelfDevAssessmentTrigger(prompt)) {
+      try {
+        const analysis = await analyzeRepositoryAndDiscover(env, ownerId, {
+          useAi: false,
+          fetchImpl,
+        });
+        toolInvocations.push({
+          tool: "self_improvement.analyze",
+          status: "ok",
+          summary: `Self-assessment ran (${analysis.sourceMode}, ${analysis.fileCount} files): ${analysis.proposalsCreated} new proposal(s), ${analysis.proposalsDeduplicated} deduplicated.`,
+        });
+        contextSections.push(
+          [
+            `TOOL RESULT — self_improvement.analyze (status: ok, mode=${analysis.sourceMode}):`,
+            `Inspected: ${analysis.inspectedFiles.length}, cached: ${analysis.cachedFiles.length}, uninspected: ${analysis.uninspectedFiles.length}.`,
+            `Proposals created: ${analysis.proposalsCreated}, deduplicated: ${analysis.proposalsDeduplicated}.`,
+            analysis.sourceMode !== "github"
+              ? "Note: GitHub credentials are not configured in this environment, so live repository inspection could not pull remote commits."
+              : `Repo: ${analysis.repoName} @ ${analysis.commitSha?.slice(0, 7) ?? "unknown"}.`,
+          ].join("\n")
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Self-assessment failed.";
+        warnings.push(`Self-assessment error: ${msg}`);
+        toolInvocations.push({
+          tool: "self_improvement.analyze",
+          status: "error",
+          error_code: "SELF_ASSESSMENT_ERROR",
+          summary: msg,
+        });
+        contextSections.push(`TOOL RESULT — self_improvement.analyze (status: error): ${msg}`);
+      }
+    }
+
+    try {
+      const [readiness, missions, proposals, awaitingApproval, learning, audit] = await Promise.all([
+        getEngineReadinessSummary(env, ownerId),
+        listMissions(env.DB, ownerId),
+        listProposals(env.DB, ownerId, { limit: 10 }),
+        listProposals(env.DB, ownerId, { status: "awaiting_approval", limit: 10 }),
+        searchLearningRecords(env.DB, ownerId, "", 8),
+        verifyAuditChainIntegrity(env.DB, ownerId),
+      ]);
+      const activeMissions = missions.filter((m) => m.status === "active");
+      const completedMissions = missions.filter((m) => m.status === "completed");
+      const missionLines = await Promise.all(
+        missions.slice(0, 6).map(async (m) => {
+          const tasks = await listTasksForMission(env.DB, ownerId, m.id);
+          const taskSummary = tasks.map((t) => `${t.task_type}:${t.status}`).join(", ") || "no tasks";
+          return `- [${m.status}] ${m.title} (priority ${m.priority}; tasks: ${taskSummary})`;
+        })
+      );
+      const proposalLines = proposals.slice(0, 6).map(
+        (p) => `- [${p.status}] (${p.severity}, p=${p.priority_score}) ${p.title}`
+      );
+      const learningLines = learning.slice(0, 5).map(
+        (l) => `- [${String(l.record_type)}] ${String(l.title)} (conf=${String(l.confidence)}): ${String(l.summary).slice(0, 120)}`
+      );
+
+      let repairSummary = "0 recent repair attempts";
+      let testSummary = "0 recorded test runs";
+      let prSummary = "0 PRs recorded";
+      try {
+        const [repRow, testRow, prRow] = await Promise.all([
+          env.DB.prepare("SELECT COUNT(*) AS cnt FROM improvement_repair_attempts WHERE owner_id = ?").bind(ownerId).first<{ cnt: number }>(),
+          env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'passed' THEN 1 ELSE 0 END) AS passed FROM improvement_test_runs WHERE owner_id = ?").bind(ownerId).first<{ total: number; passed: number | null }>(),
+          env.DB.prepare("SELECT COUNT(*) AS cnt FROM improvement_code_changes WHERE owner_id = ? AND pr_number IS NOT NULL").bind(ownerId).first<{ cnt: number }>(),
+        ]);
+        repairSummary = `${Number(repRow?.cnt ?? 0)} repair attempt(s)`;
+        testSummary = `${Number(testRow?.passed ?? 0)}/${Number(testRow?.total ?? 0)} passing test run(s)`;
+        prSummary = `${Number(prRow?.cnt ?? 0)} PR(s) recorded`;
+      } catch {
+        // Older D1 schema fallback
+      }
+
+      const aiInfo = readiness.ai as { configured_free_providers?: string[] } | undefined;
+      const ghInfo = readiness.github as { configured?: boolean; repo?: string | null; missing?: string[] } | undefined;
+      const memInfo = readiness.epistemic_memory as
+        | { verified_facts?: number; hypotheses?: number; failed_assumptions?: number; owner_decisions?: number; stale_count?: number }
+        | undefined;
+
+      toolInvocations.push({
+        tool: "self_improvement.inspect",
+        status: "ok",
+        summary: `Inspected self-improvement state: ${activeMissions.length} active / ${completedMissions.length} completed missions, ${proposals.length} proposals (${awaitingApproval.length} awaiting approval), ${learning.length} learning records, audit valid=${audit.valid}.`,
+      });
+      contextSections.push(
+        [
+          "TOOL RESULT — self_improvement.inspect (status: ok, real D1 telemetry):",
+          `Engine v${String(readiness.engine_version ?? "2.0.0")} (${String(readiness.pipeline_stages ?? 10)}-stage pipeline) | Audit chain valid: ${audit.valid} (${audit.eventCount} events)`,
+          `GitHub: ${ghInfo?.configured ? `configured (${ghInfo.repo})` : `disconnected (missing: ${(ghInfo?.missing ?? []).join(", ")})`} | Zero-cost AI providers: ${(aiInfo?.configured_free_providers ?? []).join(", ") || "none (deterministic mode)"}`,
+          `Metrics: ${activeMissions.length} active mission(s), ${completedMissions.length} completed, ${proposals.length} recent proposal(s), ${awaitingApproval.length} awaiting approval, ${prSummary}, ${testSummary}, ${repairSummary}.`,
+          memInfo
+            ? `Engineering Memory: ${Number(memInfo.verified_facts ?? 0)} verified fact(s), ${Number(memInfo.hypotheses ?? 0)} hypothesis(es), ${Number(memInfo.failed_assumptions ?? 0)} failed assumption(s), ${Number(memInfo.owner_decisions ?? 0)} owner decision(s), ${Number(memInfo.stale_count ?? 0)} stale.`
+            : "Engineering Memory: summary unavailable.",
+          missionLines.length > 0 ? `Missions:\n${missionLines.join("\n")}` : "Missions: none recorded yet.",
+          proposalLines.length > 0 ? `Top Proposals:\n${proposalLines.join("\n")}` : "Proposals: none discovered yet.",
+          learningLines.length > 0 ? `Recent Learning:\n${learningLines.join("\n")}` : "Learning: no records yet.",
+          "Cite these exact real counts and statuses honestly. Do NOT claim PRs/CI ran if GitHub is disconnected.",
+        ].join("\n")
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not read self-improvement telemetry.";
+      warnings.push(`Self-improvement telemetry unavailable: ${msg}`);
+      toolInvocations.push({
+        tool: "self_improvement.inspect",
+        status: "error",
+        error_code: "SELF_IMPROVEMENT_DB_ERROR",
+        summary: msg,
+      });
+      contextSections.push(`TOOL RESULT — self_improvement.inspect (status: error): ${msg}`);
     }
   }
 
