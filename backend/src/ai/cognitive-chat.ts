@@ -4,6 +4,7 @@ import {
   executeCognitivePlan,
   type CognitiveGoal,
   type CognitiveEngine,
+  type CognitiveExecutionReport,
 } from "./cognitive-core.js";
 import {
   executeRoutedInference,
@@ -11,6 +12,24 @@ import {
   type RoutedInferenceResult,
 } from "./routed-inference.js";
 import { evaluateResponseQuality } from "./self-evaluator.js";
+import { appendAuditEvent } from "../db/improvements.js";
+
+
+/** Allowlisted checkpoint fields; response text and raw engine payloads never enter audit metadata. */
+export function toCognitiveCheckpointAuditMetadata(checkpoint: CognitiveExecutionReport) {
+  return {
+    schema_version: 1,
+    goal_id: checkpoint.goalId,
+    status: checkpoint.status,
+    completed_step_ids: checkpoint.completedStepIds,
+    steps: checkpoint.evidence.map((item) => ({
+      step_id: item.stepId,
+      engine_id: item.engineId,
+      engine_version: item.engineVersion,
+      status: item.status,
+    })),
+  };
+}
 
 export interface CognitiveChatOptions extends RoutedInferenceOptions {
   sourceCount?: number;
@@ -129,6 +148,22 @@ export async function executeCognitiveChatTurn(
   }, [routerEngine, evaluatorEngine], {
     signal: options.signal,
     maxSteps: 2,
+    onCheckpoint: async (checkpoint) => {
+      try {
+        await appendAuditEvent(env.DB, {
+          ownerId: options.ownerId,
+          eventType: "cognitive_execution_checkpoint",
+          actor: "engine",
+          entityType: "cognitive_goal",
+          entityId: goal.id,
+          severity: checkpoint.status === "failed" || checkpoint.status === "blocked" || checkpoint.status === "cancelled" ? "warning" : "info",
+          summary: `Cognitive chat execution checkpoint: ${checkpoint.status}.`,
+          metadata: toCognitiveCheckpointAuditMetadata(checkpoint),
+        });
+      } catch {
+        // Audit observability must not make otherwise-valid chat unavailable.
+      }
+    },
   });
 
   if (report.status !== "completed") {
