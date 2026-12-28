@@ -44,6 +44,9 @@ test("memory creation returns existing ID for exact and normalized duplicates", 
 
 test("duplicate detection is owner-scoped and archived memories do not block recreation", async () => {
   const { env } = createTestEnv();
+  // The product currently enforces one owner account; remove that unrelated singleton guard
+  // only inside this isolated in-memory test so owner_id isolation can be exercised.
+  await env.DB.exec("DROP INDEX IF EXISTS idx_aci_owners_singleton_role");
   await seedOwner(env.DB, "owner-one");
   await seedOwner(env.DB, "owner-two");
 
