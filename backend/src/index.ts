@@ -138,7 +138,7 @@ import {
   handleSubmitProposalPr,
   handleVerifyProposal,
 } from "./routes/improvements.js";
-import { pickNextFairActiveMission } from "./db/improvements.js";
+import { appendAuditEvent, pickNextFairActiveMission } from "./db/improvements.js";
 import { runAutonomousAssessmentCycle, runMissionSchedulerStep } from "./ai/improvement-engine.js";
 import { runDueTasksBatch } from "./ai/task-executor.js";
 import { handleListKnowledge, handleReadKnowledge, handleWriteKnowledge } from "./routes/knowledge.js";
@@ -430,54 +430,141 @@ export async function handleWorkerRequest(
   }
 }
 
+/**
+ * Runs each scheduled subsystem independently and persists a durable heartbeat.
+ * A failure in one subsystem must not prevent the remaining scheduled work.
+ */
+export async function runScheduledTick(
+  env: Env,
+  trigger: { scheduledTime?: number; cron?: string } = {}
+): Promise<void> {
+  if (!env.DB || typeof env.DB.prepare !== "function") return;
+  let ownerId: string;
+  try {
+    const ownerRow = await env.DB
+      .prepare("SELECT id FROM aci_owners LIMIT 1")
+      .first<{ id: string }>();
+    if (!ownerRow?.id) {
+      console.warn("Scheduled ACI tick skipped: no owner is configured.");
+      return;
+    }
+    ownerId = ownerRow.id;
+  } catch (err) {
+    console.error("Scheduled ACI owner lookup failed:", err instanceof Error ? err.message : "unknown");
+    return;
+  }
+
+  const tickId = crypto.randomUUID();
+  const startedAt = Date.now();
+  const outcomes: Record<string, "completed" | "idle" | "failed"> = {};
+  const audit = async (
+    eventType: string,
+    summary: string,
+    severity: "info" | "warning" | "error" = "info",
+    metadata: Record<string, unknown> = {}
+  ): Promise<void> => {
+    try {
+      await appendAuditEvent(env.DB, {
+        ownerId,
+        eventType,
+        actor: "scheduler",
+        entityType: "scheduler_tick",
+        entityId: tickId,
+        severity,
+        summary,
+        metadata: {
+          tick_id: tickId,
+          scheduled_time: trigger.scheduledTime ?? null,
+          cron: trigger.cron ?? null,
+          ...metadata,
+        },
+      });
+    } catch (err) {
+      console.error("Could not persist ACI scheduler audit event:", err instanceof Error ? err.message : "unknown");
+    }
+  };
+
+  await audit("scheduler_tick_started", "ACI scheduled cycle started.", "info", {
+    started_at: startedAt,
+  });
+
+  const runPhase = async (
+    name: string,
+    action: () => Promise<unknown>
+  ): Promise<void> => {
+    try {
+      await action();
+      if (outcomes[name] !== "idle") outcomes[name] = "completed";
+      await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
+        phase: name,
+        outcome: outcomes[name],
+      });
+    } catch (err) {
+      outcomes[name] = "failed";
+      const errorName = err instanceof Error ? err.name : "UnknownError";
+      console.error(`Scheduled ACI phase '${name}' failed:`, errorName);
+      await audit("scheduler_phase_failed", `ACI scheduler phase '${name}' failed.`, "error", {
+        phase: name,
+        error_name: errorName,
+      });
+    }
+  };
+
+  await runPhase("mission", async () => {
+    const active = await pickNextFairActiveMission(env.DB, ownerId);
+    if (!active) {
+      outcomes.mission = "idle";
+      return { status: "idle", reason: "no_due_active_mission" };
+    }
+    return runMissionSchedulerStep(env, ownerId, active.id, {
+      leaseOwner: "cloudflare-cron",
+    });
+  });
+
+  await runPhase("assessment", async () =>
+    runAutonomousAssessmentCycle(env, ownerId, { force: false })
+  );
+
+  await runPhase("tasks", async () =>
+    runDueTasksBatch(env, ownerId, {
+      maxConcurrency: 3,
+      maxTasks: 6,
+      leaseOwner: "cloudflare-cron",
+    })
+  );
+
+  await runPhase("opportunities", async () =>
+    runOpportunityMonitorCycle(env, ownerId, {
+      triggerSource: "cron",
+      force: false,
+    })
+  );
+
+  const failed = Object.values(outcomes).filter((status) => status === "failed").length;
+  await audit(
+    failed > 0 ? "scheduler_tick_completed_with_errors" : "scheduler_tick_completed",
+    failed > 0
+      ? `ACI scheduled cycle finished with ${failed} failed phase(s).`
+      : "ACI scheduled cycle completed all phases.",
+    failed > 0 ? "warning" : "info",
+    {
+      started_at: startedAt,
+      completed_at: Date.now(),
+      duration_ms: Date.now() - startedAt,
+      outcomes,
+      failed_phase_count: failed,
+    }
+  );
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     return handleWorkerRequest(request, env);
   },
-  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
-    if (!env.DB || typeof env.DB.prepare !== "function") return;
-    try {
-      const ownerRow = await env.DB
-        .prepare("SELECT id FROM aci_owners LIMIT 1")
-        .first<{ id: string }>();
-      if (!ownerRow?.id) return;
-      const active = await pickNextFairActiveMission(env.DB, ownerRow.id);
-      if (active) {
-        await runMissionSchedulerStep(env, ownerRow.id, active.id, {
-          leaseOwner: "cloudflare-cron",
-        });
-      }
-      try {
-        await runAutonomousAssessmentCycle(env, ownerRow.id, {
-          force: false,
-        });
-      } catch (assessErr) {
-        console.error(
-          "Scheduled self-assessment cycle failed:",
-          assessErr instanceof Error ? assessErr.message : "unknown"
-        );
-      }
-      await runDueTasksBatch(env, ownerRow.id, {
-        maxConcurrency: 3,
-        maxTasks: 6,
-        leaseOwner: "cloudflare-cron",
-      });
-      try {
-        await runOpportunityMonitorCycle(env, ownerRow.id, {
-          triggerSource: "cron",
-          force: false,
-        });
-      } catch (monErr) {
-        console.error(
-          "Scheduled opportunity monitor tick failed:",
-          monErr instanceof Error ? monErr.message : "unknown"
-        );
-      }
-    } catch (err) {
-      console.error(
-        "Scheduled ACI cron tick failed:",
-        err instanceof Error ? err.message : "unknown"
-      );
-    }
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    await runScheduledTick(env, {
+      scheduledTime: event.scheduledTime,
+      cron: event.cron,
+    });
   },
 };
