@@ -9,10 +9,7 @@ export interface MemoryCompactionResult {
   fingerprint: string;
 }
 
-/**
- * Conservative offline compaction: duplicate removal and normalization only.
- * Original claims remain attributed evidence; no new facts are inferred.
- */
+/** Conservative offline compaction: deduplication and normalization only. */
 export function compactMemoryEvidence(
   candidates: MemoryItemDto[],
   options: { maxSources?: number; maxChars?: number; extraSecrets?: string[] } = {}
@@ -34,7 +31,7 @@ export function compactMemoryEvidence(
 
   for (const item of candidates.slice(0, 120)) {
     if (item.archived_at !== null || item.verification_status === "disputed" || item.verification_status === "deprecated") continue;
-    const raw = `${item.title}\n${item.content}`;
+    const raw = \`\${item.title}\n\${item.content}\`;
     if (detectPromptInjection(raw).length > 0) {
       quarantinedCount++;
       continue;
@@ -42,13 +39,14 @@ export function compactMemoryEvidence(
     const title = sanitizeSecretText(item.title, options.extraSecrets).replace(/\s+/g, " ").trim().slice(0, 180);
     const content = sanitizeSecretText(item.content, options.extraSecrets).replace(/\s+/g, " ").trim().slice(0, 1200);
     if (!title || !content) continue;
-    const normalized = `${title.toLowerCase()}|${content.toLowerCase()}`.replace(/[^a-z0-9]+/g, " ").trim();
+    const normalized = \`\${title.toLowerCase()}|\${content.toLowerCase()}\`.replace(/[^a-z0-9]+/g, " ").trim();
     if (seen.has(normalized)) {
       duplicateCount++;
       continue;
     }
     seen.add(normalized);
-    const safeSourceRef = sanitizeSecretText(item.source_ref ?? "owner-memory", options.extraSecrets).replace(/[\\r\\n]/g, " ").slice(0, 160);\n    const line = `- [source_id=${item.id}; source_type=${item.source_type}; verification=${item.verification_status}; confidence=${item.confidence}; source_ref=${safeSourceRef}] ${title}: ${content}`;
+    const safeSourceRef = sanitizeSecretText(item.source_ref ?? "owner-memory", options.extraSecrets).replace(/[\r\n]/g, " ").slice(0, 160);
+    const line = \`- [source_id=\${item.id}; source_type=\${item.source_type}; verification=\${item.verification_status}; confidence=\${item.confidence}; source_ref=\${safeSourceRef}] \${title}: \${content}\`;
     if (used + line.length + 1 > maxChars) break;
     lines.push(line);
     sourceIds.push(item.id);
@@ -57,8 +55,7 @@ export function compactMemoryEvidence(
   }
 
   const content = sourceIds.length >= 2 ? [header, ...lines].join("\n") : "";
-
-  // Stable FNV-1a fingerprint for idempotency; it is not a security hash.
+  // FNV-1a is a stable idempotency fingerprint, not a security hash.
   let hash = 0x811c9dc5;
   for (const char of sourceIds.join("|") + "|" + content) {
     hash ^= char.charCodeAt(0);
