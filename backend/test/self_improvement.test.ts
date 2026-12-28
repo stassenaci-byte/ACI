@@ -15,6 +15,7 @@ import {
   enqueueImprovementTaskIfLeaseOwned,
   getMissionById,
   recoverExpiredTaskLeases,
+  releaseApprovedProposalTasks,
   reconcileMissionLifecycle,
   upsertProposalDeduplicated,
   verifyAuditChainIntegrity,
@@ -559,6 +560,87 @@ test("mission lifecycle reconciles completed, exhausted, approval, and retry sta
   assert.equal(recovered, 1);
   const failedMission = await getMissionById(env.DB, ownerId, exhaustedMission.id);
   assert.equal(failedMission?.status, "failed");
+});
+
+test("approval resume queues work independently for every affected mission", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposalResult = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Approval resume isolation fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "A deterministic multi-mission approval fixture.",
+    proposedSolution: "Resume each mission without cross-mission interference.",
+    expectedBenefits: "Prevent one mission's requeued task from suppressing another mission.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Each eligible mission has runnable work after approval.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+
+  const requeuedMission = await createMission(env.DB, {
+    ownerId,
+    title: "Mission with paused code task",
+    objective: "Resume its existing code task.",
+  });
+  const pausedCodeTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: requeuedMission.id,
+    proposalId: proposalResult.proposal.id,
+    taskType: "generate_code",
+    priority: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  await env.DB
+    .prepare("UPDATE improvement_tasks SET status = 'awaiting_approval' WHERE id = ? AND owner_id = ?")
+    .bind(pausedCodeTask.id, ownerId)
+    .run();
+  await env.DB
+    .prepare("UPDATE improvement_missions SET status = 'awaiting_approval' WHERE id = ? AND owner_id = ?")
+    .bind(requeuedMission.id, ownerId)
+    .run();
+
+  const newWorkMission = await createMission(env.DB, {
+    ownerId,
+    title: "Mission needing generated code task",
+    objective: "Queue its first code task after approval.",
+  });
+  const completedPlanTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: newWorkMission.id,
+    proposalId: proposalResult.proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  await env.DB
+    .prepare("UPDATE improvement_tasks SET status = 'completed' WHERE id = ? AND owner_id = ?")
+    .bind(completedPlanTask.id, ownerId)
+    .run();
+  await env.DB
+    .prepare("UPDATE improvement_missions SET status = 'awaiting_approval' WHERE id = ? AND owner_id = ?")
+    .bind(newWorkMission.id, ownerId)
+    .run();
+
+  const result = await releaseApprovedProposalTasks(env.DB, ownerId, proposalResult.proposal.id, 40_000);
+  assert.equal(result.reQueuedTasks, 1);
+  assert.equal(result.queuedTasks, 1);
+
+  const queuedCodeTasks = await env.DB
+    .prepare(
+      "SELECT mission_id, status FROM improvement_tasks WHERE owner_id = ? AND proposal_id = ? AND task_type = 'generate_code' AND status = 'queued'"
+    )
+    .bind(ownerId, proposalResult.proposal.id)
+    .all<{ mission_id: string; status: string }>();
+  assert.deepEqual(
+    queuedCodeTasks.results.map((row) => row.mission_id).sort(),
+    [requeuedMission.id, newWorkMission.id].sort()
+  );
 });
 
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
