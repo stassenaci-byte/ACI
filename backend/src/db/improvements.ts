@@ -1119,11 +1119,20 @@ export async function recoverExpiredTaskLeases(
 ): Promise<number> {
   const expired = await db
     .prepare(
-      `SELECT DISTINCT mission_id FROM improvement_tasks
+      `SELECT id, mission_id, proposal_id, task_type, attempt_count, max_attempts, last_error
+       FROM improvement_tasks
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
     )
     .bind(ownerId, now)
-    .all<{ mission_id: string }>();
+    .all<{
+      id: string;
+      mission_id: string;
+      proposal_id: string;
+      task_type: string;
+      attempt_count: number;
+      max_attempts: number;
+      last_error: string | null;
+    }>();
 
   const res = await db
     .prepare(
@@ -1131,15 +1140,23 @@ export async function recoverExpiredTaskLeases(
        SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
            lease_owner = NULL,
            locked_until = NULL,
-           next_retry_at = ?,
+           next_retry_at = CASE WHEN attempt_count >= max_attempts THEN NULL ELSE ? END,
            last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
+           checkpoint_json = CASE WHEN attempt_count >= max_attempts THEN COALESCE(checkpoint_json, ?) ELSE checkpoint_json END,
            updated_at = ?
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
     )
-    .bind(now, now, ownerId, now)
+    .bind(
+      now,
+      JSON.stringify({ stage: "lease_recovery", exhausted: true, recovered_at: now }),
+      now,
+      ownerId,
+      now
+    )
     .run();
 
-  for (const row of expired.results) {
+  const affectedMissions = new Set(expired.results.map((row) => row.mission_id));
+  for (const missionId of affectedMissions) {
     await db
       .prepare(
         `UPDATE improvement_missions
@@ -1149,8 +1166,55 @@ export async function recoverExpiredTaskLeases(
          ), updated_at = ?
          WHERE owner_id = ? AND id = ?`
       )
-      .bind(ownerId, row.mission_id, now, ownerId, row.mission_id)
+      .bind(ownerId, missionId, now, ownerId, missionId)
       .run();
+  }
+
+  for (const task of expired.results) {
+    if (task.attempt_count < task.max_attempts) continue;
+    const failure = sanitizeSecretText(
+      task.last_error ?? "Lease expired before completion; retry limit exhausted.",
+    );
+    const evidence = {
+      mission_id: task.mission_id,
+      task_id: task.id,
+      task_type: task.task_type,
+      attempt_count: task.attempt_count,
+      max_attempts: task.max_attempts,
+      recovered_at: now,
+    };
+    await Promise.allSettled([
+      insertLearningRecord(db, {
+        ownerId,
+        proposalId: task.proposal_id,
+        recordType: "failure",
+        title: `Task lease exhausted: ${task.task_type}`,
+        summary: failure,
+        tags: ["self_improvement", task.task_type, "lease_expired", "retry_exhausted"],
+        evidence,
+        confidence: 0.9,
+        now,
+      }),
+      appendAuditEvent(db, {
+        ownerId,
+        eventType: "improvement_task_lease_exhausted",
+        actor: "scheduler",
+        entityType: "improvement_task",
+        entityId: task.id,
+        severity: "error",
+        summary: `Task lease for "${task.task_type}" expired after ${task.attempt_count}/${task.max_attempts} attempts.`,
+        metadata: evidence,
+        now,
+      }),
+      setMissionStatus(
+        db,
+        ownerId,
+        task.mission_id,
+        "awaiting_approval",
+        `Task lease for "${task.task_type}" exhausted its retry limit; owner review required.`,
+        now
+      ),
+    ]);
   }
 
   return Number(res.meta?.changes ?? 0);
