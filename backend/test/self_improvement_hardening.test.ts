@@ -100,6 +100,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     workflowRunsRateLimited?: boolean;
     branchHeadForbidden?: boolean;
     pullRequestForbidden?: boolean;
+    jobLogsForbidden?: boolean;
     checkRunsForbidden?: boolean;
     jobsForbidden?: boolean;
     requiredChecksForbidden?: boolean;
@@ -190,6 +191,13 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       name: "check-run permission denial is diagnosed and never triggers code repair",
       checkRuns: [],
       checkRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "failed CI with unreadable job logs pauses repair and identifies Actions: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "failure" }],
+      jobs: [{ id: 10, name: "backend", status: "completed", conclusion: "failure" }],
+      jobLogsForbidden: true,
       expectedStatus: "indeterminate",
     },
     {
@@ -348,6 +356,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path.endsWith("/logs")) {
+        if (s.jobLogsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response("job log excerpt", { status: 200 });
       }
       return new Response("Not Found", { status: 404 });
@@ -368,6 +377,10 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     }
     if (s.pullRequestForbidden) {
       assert.ok(result.failingStepSummary.includes("Pull requests: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.jobLogsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Actions: Read"));
       assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
     if (s.checkRunsForbidden) {
