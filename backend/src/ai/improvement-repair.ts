@@ -328,6 +328,30 @@ function extractFailureExcerptFromLogs(rawLog: string, maxChars = 4000): string 
   return excerpt.slice(0, maxChars);
 }
 
+function describeGitHubReadFailure(
+  operation: string,
+  error: unknown,
+  requiredPermission: "Actions: Read" | "Checks: Read" | "Actions: Read and Checks: Read"
+): string {
+  const message = error instanceof Error ? error.message : "Unknown GitHub API error.";
+  const safeMessage = message.slice(0, 500);
+  if (error instanceof GitHubIntegrationError) {
+    if (error.statusCode === 401 || error.code === "GITHUB_UNAUTHORIZED") {
+      return `${operation} failed: GitHub authentication is invalid or expired. Renew the token; do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+    if (error.statusCode === 403 || error.code === "GITHUB_FORBIDDEN") {
+      return `${operation} was denied by GitHub. Check the fine-grained token's ${requiredPermission} permission for this repository. Do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+    if (error.statusCode === 429 || error.code === "GITHUB_RATE_LIMITED") {
+      return `${operation} was rate-limited by GitHub. Pause and retry after the rate-limit reset; do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+    if (error.code === "GITHUB_NETWORK_ERROR" || error.statusCode >= 500) {
+      return `${operation} could not reach GitHub because of a transient service or network failure. Retry later; do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+  }
+  return `${operation} could not be completed. CI remains unverified; do not attempt a source-code repair. Details: ${safeMessage}`;
+}
+
 export async function fetchCiFailureDiagnostics(
   env: Env,
   ownerId: string,
@@ -355,10 +379,17 @@ export async function fetchCiFailureDiagnostics(
 
   const apiErrors: string[] = [];
   let incomplete = false;
-  const checkRunsResult = await client.listCheckRunsDetailed(headSha);
-  if (checkRunsResult.incomplete) incomplete = true;
+  let rawCheckRuns: Awaited<ReturnType<GitHubClient["listCheckRunsDetailed"]>>["checkRuns"] = [];
+  try {
+    const checkRunsResult = await client.listCheckRunsDetailed(headSha);
+    rawCheckRuns = checkRunsResult.checkRuns;
+    if (checkRunsResult.incomplete) incomplete = true;
+  } catch (error) {
+    incomplete = true;
+    apiErrors.push(describeGitHubReadFailure("Reading commit check runs", error, "Checks: Read"));
+  }
 
-  const classifiedCheckRuns = checkRunsResult.checkRuns.map((r) => ({
+  const classifiedCheckRuns = rawCheckRuns.map((r) => ({
     ...r,
     classification: classifyCheckConclusion(r.status, r.conclusion),
   }));
@@ -378,7 +409,12 @@ export async function fetchCiFailureDiagnostics(
       }
     }
   } else if (requiredPolicy.status === "unavailable") {
-    apiErrors.push(`Required status checks unavailable: ${requiredPolicy.reason ?? "unknown error"}`);
+    const reason = requiredPolicy.reason ?? "unknown error";
+    apiErrors.push(describeGitHubReadFailure(
+      "Reading required branch-protection checks",
+      new GitHubIntegrationError(reason.toLowerCase().includes("403") ? 403 : 502, "GITHUB_STATUS_CHECKS_UNAVAILABLE", reason),
+      "Checks: Read"
+    ));
   }
 
   // ALWAYS inspect workflow runs & jobs for this head SHA so failures/cancels/skips are never hidden
@@ -428,22 +464,20 @@ export async function fetchCiFailureDiagnostics(
           }
         }
       } catch (jobErr) {
-        apiErrors.push(
-          `Failed to list jobs for workflow run ${run.id}: ${sanitizeSecretText(
-            jobErr instanceof Error ? jobErr.message : "unknown",
-            secrets
-          )}`
-        );
+        apiErrors.push(describeGitHubReadFailure(
+          `Reading jobs for workflow run ${run.id}`,
+          jobErr,
+          "Actions: Read"
+        ));
       }
     }
   } catch (runErr) {
     const safeRunError = sanitizeSecretText(runErr instanceof Error ? runErr.message : "unknown", secrets);
-    apiErrors.push(
-      `Failed to list workflow runs for "${branchName}": ${safeRunError}`
-    );
-    if (runErr instanceof GitHubIntegrationError && runErr.statusCode === 403) {
-      apiErrors.push("The GitHub token was denied access to workflow runs. For a fine-grained token, check Actions: Read and Checks: Read permissions for this repository.");
-    }
+    apiErrors.push(describeGitHubReadFailure(
+      `Reading workflow runs for "${branchName}"`,
+      runErr,
+      "Actions: Read"
+    ));
   }
 
   // Tally classification breakdown honestly
