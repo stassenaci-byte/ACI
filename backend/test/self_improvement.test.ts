@@ -17,7 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { buildCapabilityInventoryFromPaths, classifyRepositoryTargets } from "../src/ai/improvement-engine.js";
+import { buildCapabilityInventoryFromPaths, classifyRepositoryTargets, validateRepositoryChanges } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -583,6 +583,38 @@ test("self-improvement classifies create/update targets only from a complete ins
       false,
       new Set()
     ),
+    /SOURCE_INSPECTION_INCOMPLETE/
+  );
+});
+
+test("all patches must match inspected repository state, approved targets, and create/update-only actions", () => {
+  const existing = new Set(["backend/src/ai/existing.ts"]);
+  const inspected = new Set(["backend/src/ai/existing.ts"]);
+  const targets = ["backend/src/ai/existing.ts", "backend/src/ai/new.ts"];
+
+  assert.doesNotThrow(() => validateRepositoryChanges([
+    { path: "backend/src/ai/existing.ts", action: "update" },
+    { path: "backend/src/ai/new.ts", action: "create" },
+  ], targets, existing, inspected));
+
+  assert.throws(
+    () => validateRepositoryChanges([{ path: "backend/src/ai/existing.ts", action: "create" }], targets, existing, inspected),
+    /GENERATED_ACTION_MISMATCH/
+  );
+  assert.throws(
+    () => validateRepositoryChanges([{ path: "backend/src/ai/new.ts", action: "update" }], targets, existing, inspected),
+    /GENERATED_ACTION_MISMATCH/
+  );
+  assert.throws(
+    () => validateRepositoryChanges([{ path: "backend/src/ai/existing.ts", action: "delete" }], targets, existing, inspected),
+    /GENERATED_ACTION_UNSUPPORTED/
+  );
+  assert.throws(
+    () => validateRepositoryChanges([{ path: "backend/src/ai/outside.ts", action: "create" }], targets, existing, inspected),
+    /GENERATED_PATH_OUT_OF_SCOPE/
+  );
+  assert.throws(
+    () => validateRepositoryChanges([{ path: "backend/src/ai/existing.ts", action: "update" }], targets, existing, new Set()),
     /SOURCE_INSPECTION_INCOMPLETE/
   );
 });
