@@ -491,13 +491,38 @@ export async function runScheduledTick(
     started_at: startedAt,
   });
 
+  // A later tick can detect a gap in the previous schedule. This is a delayed
+  // watchdog: it reports missed intervals when Cron resumes, not while it is offline.
+  try {
+    const previous = await env.DB
+      .prepare(
+        `SELECT created_at FROM improvement_audit_events
+         WHERE owner_id = ? AND actor = 'scheduler' AND event_type = 'scheduler_tick_completed'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      )
+      .bind(ownerId)
+      .first<{ created_at: number }>();
+    const expectedAt = trigger.scheduledTime ?? startedAt;
+    const gapMs = previous ? expectedAt - previous.created_at : 0;
+    if (previous && gapMs > 15 * 60_000) {
+      await audit(
+        "scheduler_gap_detected",
+        "ACI detected a gap longer than three expected five-minute scheduler intervals.",
+        "warning",
+        { previous_completed_at: previous.created_at, detected_at: expectedAt, gap_ms: gapMs }
+      );
+    }
+  } catch (err) {
+    console.error("ACI scheduler watchdog could not inspect the previous heartbeat:", err instanceof Error ? err.name : "UnknownError");
+  }
+
   const runPhase = async (
     name: string,
     action: () => Promise<unknown>
   ): Promise<void> => {
     try {
       await action();
-      if (outcomes[name] !== "idle") outcomes[name] = "completed";
+      if (outcomes[name] !== "idle" && outcomes[name] !== "failed") outcomes[name] = "completed";
       await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
         phase: name,
         outcome: outcomes[name],
@@ -528,13 +553,31 @@ export async function runScheduledTick(
     runAutonomousAssessmentCycle(env, ownerId, { force: false })
   );
 
-  await runPhase("tasks", async () =>
-    runDueTasksBatch(env, ownerId, {
+  await runPhase("tasks", async () => {
+    const report = await runDueTasksBatch(env, ownerId, {
       maxConcurrency: 3,
       maxTasks: 6,
       leaseOwner: "cloudflare-cron",
-    })
-  );
+    });
+    const needsAttention = report.failed_count > 0 || report.recovered_stale_leases > 0;
+    if (report.failed_count > 0) outcomes.tasks = "failed";
+    await audit(
+      "scheduler_task_batch_report",
+      needsAttention
+        ? "ACI task batch recovered stale work or encountered failed tasks."
+        : "ACI task batch completed with no failed tasks or stale leases.",
+      needsAttention ? "warning" : "info",
+      {
+        selected_count: report.selected_count,
+        completed_count: report.completed_count,
+        failed_count: report.failed_count,
+        retry_scheduled_count: report.retry_scheduled_count,
+        skipped_count: report.skipped_count,
+        recovered_stale_leases: report.recovered_stale_leases,
+      }
+    );
+    return report;
+  });
 
   await runPhase("knowledge_compaction", async () =>
     compactOwnerMemory(env.DB, ownerId, {
