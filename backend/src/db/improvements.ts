@@ -942,27 +942,74 @@ export async function recoverExpiredTaskLeases(
 ): Promise<number> {
   const expired = await db
     .prepare(
-      `SELECT DISTINCT mission_id FROM improvement_tasks
-       WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
+      `SELECT id, mission_id, checkpoint_json, attempt_count, max_attempts
+       FROM improvement_tasks
+       WHERE owner_id = ? AND status = 'running'
+         AND locked_until IS NOT NULL AND locked_until < ?
+       ORDER BY locked_until ASC, created_at ASC`
     )
     .bind(ownerId, now)
-    .all<{ mission_id: string }>();
+    .all<{
+      id: string;
+      mission_id: string;
+      checkpoint_json: string | null;
+      attempt_count: number;
+      max_attempts: number;
+    }>();
 
-  const res = await db
-    .prepare(
-      `UPDATE improvement_tasks
-       SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
-           lease_owner = NULL,
-           locked_until = NULL,
-           next_retry_at = ?,
-           last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
-           updated_at = ?
-       WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
-    )
-    .bind(now, now, ownerId, now)
-    .run();
+  const affectedMissions = new Set<string>();
+  let recovered = 0;
 
   for (const row of expired.results) {
+    const prior = safeParseJson<Record<string, unknown>>(row.checkpoint_json, {});
+    const previousRecoveryCount =
+      typeof prior.recovery_count === "number" && Number.isFinite(prior.recovery_count)
+        ? Math.max(0, Math.floor(prior.recovery_count))
+        : 0;
+    const exhausted = row.attempt_count >= row.max_attempts;
+    const checkpoint = {
+      ...prior,
+      recovery: {
+        recovered_at: now,
+        recovery_count: previousRecoveryCount + 1,
+        reason: "execution_lease_expired",
+        attempt_count: row.attempt_count,
+        max_attempts: row.max_attempts,
+        resume_policy: "retry_same_stage",
+      },
+    };
+
+    const update = await db
+      .prepare(
+        `UPDATE improvement_tasks
+         SET status = ?,
+             lease_owner = NULL,
+             locked_until = NULL,
+             next_retry_at = ?,
+             checkpoint_json = ?,
+             last_error = COALESCE(last_error, 'Execution lease expired; task recovered using its saved checkpoint.'),
+             updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND locked_until IS NOT NULL AND locked_until < ?`
+      )
+      .bind(
+        exhausted ? "failed_exhausted" : "retry_scheduled",
+        exhausted ? null : now + 30_000,
+        JSON.stringify(checkpoint),
+        now,
+        row.id,
+        ownerId,
+        now
+      )
+      .run();
+
+    if (Number(update.meta?.changes ?? 0) === 1) {
+      recovered++;
+      affectedMissions.add(row.mission_id);
+    }
+  }
+
+  for (const missionId of affectedMissions) {
     await db
       .prepare(
         `UPDATE improvement_missions
@@ -972,11 +1019,11 @@ export async function recoverExpiredTaskLeases(
          ), updated_at = ?
          WHERE owner_id = ? AND id = ?`
       )
-      .bind(ownerId, row.mission_id, now, ownerId, row.mission_id)
+      .bind(ownerId, missionId, now, ownerId, missionId)
       .run();
   }
 
-  return Number(res.meta?.changes ?? 0);
+  return recovered;
 }
 
 export async function claimNextRunnableTask(
