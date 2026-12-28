@@ -556,7 +556,7 @@ test("repository inventory requires explicit live runtime evidence before markin
   const paths = new Set([
     "backend/src/ai/chat-tool-router.ts",
     "backend/src/ai/capability-registry.ts",
-    "backend/test/capability_and_tool_routing.test.ts",
+    "backend/test/capability_and_routing.test.ts",
   ]);
   const withoutProbe = buildCapabilityInventoryFromPaths(paths, {
     githubConfigured: true,
