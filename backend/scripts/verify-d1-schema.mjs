@@ -222,6 +222,7 @@ export const EXPECTED_ACI_0012_INDEXES = [
   "idx_ai_usage_log_owner_time",
   "idx_ai_usage_log_owner_provider_time",
   "idx_image_search_cache_expires",
+  "idx_memory_items_owner_fingerprint_active",
 ];
 
 export const EXPECTED_ACI_0013_TABLES = [
@@ -263,6 +264,7 @@ export const EXPECTED_MCP_MIGRATIONS = [
   "0012_openai_usage_and_image_cache.sql",
   "0013_opportunity_intelligence.sql",
   "0014_microworker_mcp.sql",
+  "0015_memory_duplicate_fingerprints.sql",
 ];
 
 export const EXPECTED_MCP_TABLES = [
@@ -668,16 +670,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if ("mcp" in report && report.mcp) {
         const mcp = report.mcp;
         console.log(
-          `Latest/MCP summary (0012–0014): tables=${mcp.presentTables.length}/${EXPECTED_MCP_TABLES.length}, indexes=${mcp.presentIndexes.length}/${EXPECTED_MCP_INDEXES.length}, migrations=${mcp.presentMigrations.length}/${EXPECTED_MCP_MIGRATIONS.length}`
+          `Latest/MCP + memory dedup summary (0012–0015): tables=${mcp.presentTables.length}/${EXPECTED_MCP_TABLES.length}, indexes=${mcp.presentIndexes.length}/${EXPECTED_MCP_INDEXES.length}, migrations=${mcp.presentMigrations.length}/${EXPECTED_MCP_MIGRATIONS.length}`
         );
         if (mcp.missingTables.length > 0) {
-          console.error(`Missing 0012–0014 tables: ${mcp.missingTables.join(", ")}`);
+          console.error(`Missing 0012–0015 tables: ${mcp.missingTables.join(", ")}`);
         }
         if (mcp.missingIndexes.length > 0) {
-          console.error(`Missing 0012–0014 indexes: ${mcp.missingIndexes.join(", ")}`);
+          console.error(`Missing 0012–0015 indexes: ${mcp.missingIndexes.join(", ")}`);
         }
         if (mcp.missingMigrations.length > 0) {
-          console.error(`Missing 0012–0014 migrations: ${mcp.missingMigrations.join(", ")}`);
+          console.error(`Missing 0012–0015 migrations: ${mcp.missingMigrations.join(", ")}`);
         }
       }
     }
