@@ -98,6 +98,8 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     workflowRunsError?: boolean;
     workflowRunsForbidden?: boolean;
     workflowRunsRateLimited?: boolean;
+    branchHeadForbidden?: boolean;
+    pullRequestForbidden?: boolean;
     checkRunsForbidden?: boolean;
     jobsForbidden?: boolean;
     requiredChecksForbidden?: boolean;
@@ -191,6 +193,18 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       expectedStatus: "indeterminate",
     },
     {
+      name: "branch-head permission denial identifies Contents: Read and prevents verification",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      branchHeadForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "pull-request permission denial identifies Pull requests: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      pullRequestForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
       name: "HTTP 429 rate limit is classified as a transient GitHub read failure",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
       workflowRunsRateLimited: true,
@@ -279,9 +293,11 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       const parsed = new URL(String(input));
       const path = parsed.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
       if (path.startsWith("/git/ref/heads/")) {
+        if (s.branchHeadForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(JSON.stringify({ object: { sha: "head-sha-abc" } }), { status: 200 });
       }
       if (path === "/pulls/12") {
+        if (s.pullRequestForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(JSON.stringify({
           number: 12, html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/12",
           state: s.prState ?? "open", title: "CI fixture", draft: true,
@@ -346,8 +362,16 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       assert.ok(result.failingStepSummary.includes("rate-limited"));
       assert.ok(result.failingStepSummary.includes("retry after the rate-limit reset"));
     }
+    if (s.branchHeadForbidden) {
+      assert.ok(result.failingStepSummary.includes("Contents: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.pullRequestForbidden) {
+      assert.ok(result.failingStepSummary.includes("Pull requests: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
     if (s.checkRunsForbidden) {
-      assert.ok(result.failingStepSummary.includes("Checks: Read"));
+      assert.ok(result.failingStepSummary.includes("Administration: Read"));
       assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
     if (s.jobsForbidden) {
