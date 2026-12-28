@@ -205,7 +205,7 @@ test("zero-cost live retrieval uses only free keyless HTTPS sources and quaranti
 });
 
 test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-reference", async () => {
-  assert.deepEqual(selectSourcesForQuery("history of Namibia"), ["wikipedia_rest", "wikidata_entities"]);
+  assert.deepEqual(selectSourcesForQuery("history of Namibia"), ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"]);
 
   const mockFetch: typeof fetch = async (input) => {
     const url = String(input);
@@ -247,6 +247,55 @@ test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-refere
     result.items.find((item) => item.sourceId === "wikidata_entities")?.summary.includes("not an independent narrative verification"),
     "Wikidata entity metadata must not be overstated as independent narrative corroboration"
   );
+});
+
+
+test("general research fans out concurrently to scholarly indexes and keeps metadata unverified", async () => {
+  let active = 0;
+  let maxActive = 0;
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    active -= 1;
+    if (url.includes("api.crossref.org/works")) {
+      return new Response(JSON.stringify({ message: { items: [{
+        title: ["Namibia: A Historical Study"],
+        DOI: "10.1234/example.2026",
+        URL: "https://doi.org/10.1234/example.2026",
+        author: [{ given: "A.", family: "Researcher" }],
+        published: { "date-parts": [[2026]] },
+        abstract: "A scholarly abstract about Namibian history."
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("api.openalex.org/works")) {
+      return new Response(JSON.stringify({ results: [{
+        title: "Historical research on Namibia",
+        doi: "https://doi.org/10.5678/example.2025",
+        publication_year: 2025,
+        authorships: [{ author: { display_name: "B. Scholar" } }]
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("wikidata.org/w/api.php")) {
+      return new Response(JSON.stringify({ search: [{ id: "Q1030", label: "Namibia", description: "country in southern Africa" }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("en.wikipedia.org")) {
+      return new Response(JSON.stringify({
+        title: "History of Namibia",
+        extract: "A summary of the history of Namibia.",
+        content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/History_of_Namibia" } }
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("unexpected URL", { status: 500 });
+  };
+  const result = await retrieveLiveKnowledge("history of Namibia", { fetchImpl: mockFetch, maxItems: 10 });
+  assert.ok(maxActive >= 2, "independent source requests should overlap");
+  assert.equal(result.succeededCount, 4);
+  assert.equal(result.failedCount, 0);
+  assert.equal(new Set(result.items.map((item) => item.sourceId)).size, 4);
+  assert.ok(result.items.filter((item) => ["crossref_works", "openalex_works"].includes(item.sourceId))
+    .every((item) => item.freshnessStatus === "unverified" && item.lastVerifiedAt === 0));
 });
 
 test("Wikidata query normalization, identifier validation, and secret-safe output are enforced", async () => {
