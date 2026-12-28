@@ -167,6 +167,12 @@ test("handleChatTurn upgrades legacy hardcoded system instruction to dynamic cap
   assert.ok(capturedSystemInstruction.includes("<live_capability_manifest"));
   assert.ok(capturedSystemInstruction.includes("image_search"));
   assert.ok(capturedSystemInstruction.includes("microworker_mcp_employer"));
+  assert.ok(capturedSystemInstruction.includes("OWNER NORTH STAR — KUSHEKANA STASSEN NSUNDANO"));
+  assert.ok(capturedSystemInstruction.includes("billion-US-dollar-per-month"));
+  assert.ok(capturedSystemInstruction.includes("routine, lawful, zero-cost, reversible work"));
+  assert.ok(capturedSystemInstruction.includes("NON-DELEGABLE SAFETY BOUNDARIES"));
+  assert.ok(capturedSystemInstruction.includes("Never expose secrets"));
+
   assert.ok(!capturedSystemInstruction.startsWith("You are ACI's personal workspace intelligence engine."));
   assert.ok(
     body.tool_invocations.some((t) => t.tool === "capability_registry.inspect" && t.status === "ok")
