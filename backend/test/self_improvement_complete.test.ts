@@ -384,7 +384,7 @@ test("two scheduled improvement cycles complete independently and persist verifi
   const { ownerId } = await bootstrapOwner(env);
   const now = Date.now();
 
-  const cycles = [];
+  const cycles: Array<{ proposalId: string; missionId: string }> = [];
   for (const [index, file] of [
     [1, "backend/src/cycle-one.ts"],
     [2, "backend/src/cycle-two.ts"],
