@@ -86,3 +86,21 @@ test("Cognitive Core persists a terminal completed checkpoint after the final st
   assert.equal(report.status, "completed");
   assert.deepEqual(checkpoints, ["running", "completed"]);
 });
+
+
+test("Cognitive Core persists cancellation detected between steps", async () => {
+  const controller = new AbortController();
+  const checkpoints: string[] = [];
+  const report = await executeCognitivePlan(plan([
+    { id: "first", engineId: "e", input: {} },
+    { id: "second", engineId: "e", input: {} },
+  ]), [engine("e", async () => {
+    controller.abort();
+    return "first done";
+  })], {
+    signal: controller.signal,
+    onCheckpoint: (checkpoint) => { checkpoints.push(checkpoint.status); },
+  });
+  assert.equal(report.status, "cancelled");
+  assert.deepEqual(checkpoints, ["running", "cancelled"]);
+});
