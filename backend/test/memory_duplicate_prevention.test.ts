@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createMemoryItem, archiveMemoryItem } from "../src/db/memory.js";
+import { createMemoryItem, archiveMemoryItem, updateMemoryItem, DuplicateActiveMemoryError } from "../src/db/memory.js";
 import { createOwner } from "../src/db/owners.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
@@ -79,6 +79,40 @@ test("concurrent duplicate create attempts are serialized by the partial unique 
     .bind("owner-concurrent")
     .first<{ count: number }>();
   assert.equal(Number(count?.count ?? 0), 1);
+});
+
+
+test("editing an active memory to duplicate another returns a conflict without changing it", async () => {
+  const { env } = createTestEnv();
+  await seedOwner(env.DB, "owner-edit-conflict");
+
+  const first = await createMemoryItem(env.DB, {
+    ...base,
+    ownerId: "owner-edit-conflict",
+    title: "First memory",
+    content: "The canonical content.",
+  });
+  const second = await createMemoryItem(env.DB, {
+    ...base,
+    ownerId: "owner-edit-conflict",
+    title: "Second memory",
+    content: "Different content.",
+  });
+
+  await assert.rejects(
+    () => updateMemoryItem(env.DB, "owner-edit-conflict", second.item.id, {
+      title: first.item.title,
+      content: first.item.content,
+    }),
+    DuplicateActiveMemoryError
+  );
+
+  const unchanged = await env.DB
+    .prepare("SELECT title, content FROM memory_items WHERE id = ?")
+    .bind(second.item.id)
+    .first<{ title: string; content: string }>();
+  assert.equal(unchanged?.title, "Second memory");
+  assert.equal(unchanged?.content, "Different content.");
 });
 
 test("legacy active memories without fingerprints are still detected", async () => {
