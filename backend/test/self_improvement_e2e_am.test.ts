@@ -99,7 +99,7 @@ function makeMockGitHubFetch(state: {
     }
 
     // Complete repository tree for fail-closed source inspection.
-    const treeMatch = path.match(/^\\/repos\\/example\\/aci\\/git\\/trees\\/([^/]+)$/);
+    const treeMatch = path.match(/^\/repos\/example\/aci\/git\/trees\/([^/]+)$/);
     if (treeMatch && method === "GET") {
       return json({
         sha: treeMatch[1],
