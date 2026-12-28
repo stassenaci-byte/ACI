@@ -203,6 +203,49 @@ test("zero-cost live retrieval uses only free keyless HTTPS sources and quaranti
   );
 });
 
+test("Wikipedia retrieval falls back to search when an exact page-summary title returns 404", async () => {
+  const requestedUrls: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    requestedUrls.push(url);
+    if (url.includes("/api/rest_v1/page/summary/")) {
+      return new Response(JSON.stringify({ type: "https://mediawiki.org/wiki/HyperSwitch/errors/not_found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.includes("/w/api.php") && url.includes("generator=search")) {
+      return new Response(
+        JSON.stringify({
+          query: {
+            pages: {
+              "123": {
+                title: "Artificial intelligence",
+                extract: "Artificial intelligence is intelligence demonstrated by machines.",
+              },
+            },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("unexpected URL", { status: 500 });
+  };
+
+  const result = await retrieveLiveKnowledge("What is artificial intelligence today?", {
+    fetchImpl: mockFetch,
+    requestedSources: ["wikipedia_rest"],
+  });
+
+  assert.equal(requestedUrls.length, 2, "A 404 title lookup should trigger one search fallback.");
+  assert.ok(requestedUrls[1]?.includes("/w/api.php"));
+  assert.equal(result.succeededCount, 1);
+  assert.equal(result.failedCount, 0);
+  assert.equal(result.items[0]?.title, "Artificial intelligence");
+  assert.match(result.items[0]?.sourceUrl ?? "", /^https:\/\/en\.wikipedia\.org\/wiki\//);
+  assert.equal(result.attempts[0]?.httpStatus, 200);
+});
+
 test("live retrieval failure discloses honestly without inventing current facts", async () => {
   const failingFetch: typeof fetch = async () => new Response("down", { status: 503 });
   const result = await retrieveLiveKnowledge("latest news today", {
