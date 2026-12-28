@@ -217,14 +217,14 @@ export async function handleUpdateMemoryItem(ctx: RouteContext): Promise<Respons
   let updated;
   try {
     updated = await updateMemoryItem(ctx.env.DB, auth.owner.ownerId, itemId, {
-    memoryType: body.memory_type as MemoryType | undefined,
-    title: typeof body.title === "string" ? body.title : undefined,
-    content: typeof body.content === "string" ? body.content : undefined,
-    sourceRef: body.source_ref === undefined ? undefined : (body.source_ref ? String(body.source_ref) : null),
-    confidence: typeof body.confidence === "number" ? body.confidence : undefined,
-    verificationStatus: body.verification_status as MemoryVerificationStatus | undefined,
-    tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
-    archived: typeof body.archived === "boolean" ? body.archived : undefined,
+      memoryType: body.memory_type as MemoryType | undefined,
+      title: typeof body.title === "string" ? body.title : undefined,
+      content: typeof body.content === "string" ? body.content : undefined,
+      sourceRef: body.source_ref === undefined ? undefined : (body.source_ref ? String(body.source_ref) : null),
+      confidence: typeof body.confidence === "number" ? body.confidence : undefined,
+      verificationStatus: body.verification_status as MemoryVerificationStatus | undefined,
+      tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
+      archived: typeof body.archived === "boolean" ? body.archived : undefined,
       extraSecrets: extraSecrets(ctx.env),
     });
   } catch (error) {
