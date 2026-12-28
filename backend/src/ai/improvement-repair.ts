@@ -437,12 +437,13 @@ export async function fetchCiFailureDiagnostics(
       }
     }
   } catch (runErr) {
+    const safeRunError = sanitizeSecretText(runErr instanceof Error ? runErr.message : "unknown", secrets);
     apiErrors.push(
-      `Failed to list workflow runs for "${branchName}": ${sanitizeSecretText(
-        runErr instanceof Error ? runErr.message : "unknown",
-        secrets
-      )}`
+      `Failed to list workflow runs for "${branchName}": ${safeRunError}`
     );
+    if (runErr instanceof GitHubIntegrationError && runErr.statusCode === 403) {
+      apiErrors.push("The GitHub token was denied access to workflow runs. For a fine-grained token, check Actions: Read and Checks: Read permissions for this repository.");
+    }
   }
 
   // Tally classification breakdown honestly
