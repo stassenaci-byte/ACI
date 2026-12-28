@@ -502,6 +502,7 @@ export function summarizeMissionTaskProgress(tasks: TaskDto[]) {
   const total = tasks.length;
   const completed = tasks.filter((task) => task.status === "completed").length;
   const running = tasks.filter((task) => task.status === "running").length;
+  const paused = tasks.filter((task) => task.status === "paused").length;
   const awaitingApproval = tasks.filter((task) => task.status === "awaiting_approval").length;
   const failed = tasks.filter((task) => task.status === "failed_exhausted").length;
   const cancelled = tasks.filter((task) => task.status === "cancelled").length;
@@ -510,11 +511,13 @@ export function summarizeMissionTaskProgress(tasks: TaskDto[]) {
   const current = tasks.find((task) => task.status === "running")
     ?? tasks.find((task) => task.status === "retry_scheduled")
     ?? tasks.find((task) => task.status === "queued")
-    ?? tasks.find((task) => task.status === "awaiting_approval");
+    ?? tasks.find((task) => task.status === "awaiting_approval")
+    ?? tasks.find((task) => task.status === "paused");
   return {
     total,
     completed,
     running,
+    paused,
     queued,
     retry_scheduled: retryScheduled,
     awaiting_approval: awaitingApproval,
