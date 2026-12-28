@@ -1131,12 +1131,21 @@ export async function recoverExpiredTaskLeases(
        SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
            lease_owner = NULL,
            locked_until = NULL,
-           next_retry_at = ?,
+           next_retry_at = CASE
+             WHEN attempt_count >= max_attempts THEN NULL
+             WHEN attempt_count <= 1 THEN ? + 5000
+             WHEN attempt_count = 2 THEN ? + 10000
+             WHEN attempt_count = 3 THEN ? + 20000
+             WHEN attempt_count = 4 THEN ? + 40000
+             WHEN attempt_count = 5 THEN ? + 80000
+             WHEN attempt_count = 6 THEN ? + 160000
+             ELSE ? + 300000
+           END,
            last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
            updated_at = ?
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
     )
-    .bind(now, now, ownerId, now)
+    .bind(now, now, now, now, now, now, now, now, now, ownerId, now)
     .run();
 
   for (const row of expired.results) {
