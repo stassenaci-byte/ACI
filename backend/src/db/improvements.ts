@@ -1907,10 +1907,8 @@ export async function releaseApprovedProposalTasks(
     .all<{ id: string; mission_id: string }>();
 
   let reQueuedTasks = 0;
-  const missionIds = new Set<string>();
   for (const row of pausedRes.results) {
-    missionIds.add(String(row.mission_id));
-    await db
+    const updated = await db
       .prepare(
         `UPDATE improvement_tasks
          SET status = 'queued', lease_owner = NULL, locked_until = NULL,
@@ -1919,7 +1917,7 @@ export async function releaseApprovedProposalTasks(
       )
       .bind(now, String(row.id), ownerId)
       .run();
-    reQueuedTasks += 1;
+    if (Number(updated.meta?.changes ?? 0) === 1) reQueuedTasks += 1;
   }
 
   // Also check missions waiting for approval after a completed 'plan' task
@@ -1937,7 +1935,6 @@ export async function releaseApprovedProposalTasks(
   let releasedMissions = 0;
   let queuedTasks = 0;
   for (const m of awaitingMissions.results) {
-    missionIds.add(String(m.id));
     // Activate the approved mission before inserting its next task; ordinary
     // enqueue operations intentionally reject non-active missions.
     const activated = await db
