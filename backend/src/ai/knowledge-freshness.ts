@@ -799,7 +799,7 @@ export async function retrieveLiveKnowledge(
               sourceId,
               sourceName: "Wikidata Entity Search",
               sourceTier: "encyclopedia",
-              reliabilityScore: 82,
+              reliabilityScore: 70,
               title: labelCheck.safe,
               summary: descriptionCheck.safe
                 ? `Wikidata entity reference (not an independent narrative verification): ${check.safe}`
@@ -809,8 +809,8 @@ export async function retrieveLiveKnowledge(
               retrievedAt: clock.epochMs,
               lastVerifiedAt: clock.epochMs,
               expiresAt: clock.epochMs + 30 * DAY_MS,
-              confidence: 72,
-              freshnessStatus: "current_verified",
+              confidence: 60,
+              freshnessStatus: "unverified",
               quarantined: false,
             });
             attempts.push({
