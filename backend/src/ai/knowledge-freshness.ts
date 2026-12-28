@@ -695,8 +695,9 @@ export async function retrieveLiveKnowledge(
         }
 
         if (body?.title && body.extract) {
+          const titleCheck = extractSafeText(body.title, 180, extraSecrets);
           const check = extractSafeText(body.extract, 380, extraSecrets);
-          if (check.blocked) {
+          if (titleCheck.blocked || check.blocked) {
             quarantinedCount += 1;
             attempts.push({
               sourceId,
@@ -704,7 +705,7 @@ export async function retrieveLiveKnowledge(
               status: "blocked_injection",
               resultCount: 0,
               httpStatus: response.status,
-              errorMessage: "Prompt injection detected in Wikipedia summary.",
+              errorMessage: "Prompt injection detected in Wikipedia title or summary.",
               latencyMs: Date.now() - start,
               retrievedAt: clock.epochMs,
             });
@@ -715,7 +716,7 @@ export async function retrieveLiveKnowledge(
               sourceName: "Wikipedia REST Summary",
               sourceTier: "encyclopedia",
               reliabilityScore: 78,
-              title: extractSafeText(body.title, 180, extraSecrets).safe,
+              title: titleCheck.safe,
               summary: check.safe,
               sourceUrl,
               publishedAt: pubMs && Number.isFinite(pubMs) ? pubMs : null,
