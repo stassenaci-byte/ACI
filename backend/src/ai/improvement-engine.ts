@@ -18,6 +18,7 @@ import {
   decrementMissionActiveCount,
   enqueueImprovementTask,
   getMissionById,
+  getImprovementTaskRetryDelayMs,
   getProposalById,
   insertLearningRecord,
   listCapabilities,
@@ -2124,7 +2125,7 @@ export async function runMissionSchedulerStep(
       .bind(
         exhausted ? "failed_exhausted" : "retry_scheduled",
         safeError,
-        exhausted ? null : now + 30_000,
+        exhausted ? null : now + getImprovementTaskRetryDelayMs(task.attempt_count),
         JSON.stringify(checkpoint),
         now,
         task.id,
