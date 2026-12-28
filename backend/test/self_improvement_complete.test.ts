@@ -117,7 +117,7 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
   );
 
   const tickIds = new Set(events
-    .filter((event) => event.event_type.startsWith("scheduler_tick_"))
+    .filter((event) => event.event_type.startsWith("scheduler_tick_") && event.entity_id !== "previous-tick-fixture")
     .map((event) => event.entity_id));
   assert.equal(tickIds.size, 1, "All heartbeat events for one invocation share a tick ID");
 });
