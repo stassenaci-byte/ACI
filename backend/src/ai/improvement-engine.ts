@@ -331,6 +331,33 @@ export function classifyRepositoryTargets(
   return { existingPaths, missingPaths };
 }
 
+export function validateRepositoryChanges(
+  changes: Array<{ path: string; action: string }>,
+  approvedTargetPaths: string[],
+  existingPaths: Set<string>,
+  inspectedPaths: Set<string>
+): void {
+  const approved = new Set(approvedTargetPaths);
+  for (const change of changes) {
+    if (!approved.has(change.path)) {
+      throw new Error(`GENERATED_PATH_OUT_OF_SCOPE: ${change.path} was not listed in the approved proposal targets.`);
+    }
+    if (change.action !== "create" && change.action !== "update") {
+      throw new Error(`GENERATED_ACTION_UNSUPPORTED: ${change.path} uses unsupported action "${change.action}". Only create and update are permitted.`);
+    }
+    const exists = existingPaths.has(change.path);
+    if (change.action === "create" && exists) {
+      throw new Error(`GENERATED_ACTION_MISMATCH: ${change.path} exists in the inspected repository tree and must be updated, not created.`);
+    }
+    if (change.action === "update" && !exists) {
+      throw new Error(`GENERATED_ACTION_MISMATCH: ${change.path} does not exist in the complete inspected repository tree and must not be replaced.`);
+    }
+    if (change.action === "update" && !inspectedPaths.has(change.path)) {
+      throw new Error(`SOURCE_INSPECTION_INCOMPLETE: existing target file "${change.path}" was not retrieved and inspected.`);
+    }
+  }
+}
+
 function buildCrossLayerInventory(filePaths: string[]): Record<string, unknown> {
   const androidFiles = filePaths.filter((p) => p.startsWith("app/src/main/"));
   const backendFiles = filePaths.filter((p) => p.startsWith("backend/src/"));
@@ -1282,18 +1309,6 @@ export async function generateAndValidateCodeChange(
     diffSummary = parsed?.diff_summary ?? diffSummary;
     const generatedFiles = (parsed?.files ?? [])
       .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"));
-    const allowedTargetPaths = new Set(proposal.target_files);
-    for (const file of generatedFiles) {
-      if (!allowedTargetPaths.has(file.path!)) {
-        throw new Error(`GENERATED_PATH_OUT_OF_SCOPE: ${file.path} was not listed in the approved proposal targets.`);
-      }
-      if (file.action === "create" && sourceTreePaths.has(file.path!)) {
-        throw new Error(`GENERATED_ACTION_MISMATCH: ${file.path} exists in the inspected repository tree and must be updated, not created.`);
-      }
-      if (file.action === "update" && !sourceTreePaths.has(file.path!)) {
-        throw new Error(`GENERATED_ACTION_MISMATCH: ${file.path} does not exist in the complete inspected repository tree and must not be replaced.`);
-      }
-    }
     candidateChanges = generatedFiles.map((file) => ({
       path: file.path!,
       action: file.action as FileChangeCandidate["action"],
@@ -1302,6 +1317,15 @@ export async function generateAndValidateCodeChange(
     providerName = routed.routing.selected_provider;
     modelName = routed.response.model;
   }
+
+  // Enforce repository/path/action integrity for both model-generated and caller-supplied patches.
+  // This prevents a supplied "create" from overwriting an existing file and rejects delete/rename actions.
+  validateRepositoryChanges(
+    candidateChanges,
+    proposal.target_files,
+    sourceTreePaths,
+    new Set(originalContentByPath.keys())
+  );
 
   const safety = evaluateCodeChangesSafety(candidateChanges, {
     extraSecrets: extraSecretsFromEnv(env),
