@@ -205,6 +205,58 @@ test("GitHubClient recovers an existing exact-branch draft PR instead of creatin
   assert.ok(calls[0]!.startsWith("GET "));
 });
 
+test("GitHubClient does not reuse a PR with a mismatched base or head repository", async () => {
+  const { env } = createTestEnv({
+    GITHUB_TOKEN: "test-gh-token-placeholder",
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    GITHUB_BASE_BRANCH: "main",
+  });
+  const calls: string[] = [];
+  const client = new GitHubClient(env, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { head?: string; base?: string };
+      return new Response(JSON.stringify({
+        number: 734,
+        html_url: "https://github.com/stassenaci-byte/ACI/pull/734",
+        state: "open",
+        title: "[ACI] New safe PR",
+        draft: true,
+        head: { ref: body.head },
+        base: { ref: body.base },
+      }), { status: 201, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify([
+      {
+        number: 735,
+        html_url: "https://github.com/stassenaci-byte/ACI/pull/735",
+        state: "open",
+        title: "Wrong base",
+        head: { ref: "aci-improve/exact-test", repo: { full_name: "stassenaci-byte/ACI" } },
+        base: { ref: "develop" },
+      },
+      {
+        number: 736,
+        html_url: "https://github.com/stassenaci-byte/ACI/pull/736",
+        state: "open",
+        title: "Wrong head repository",
+        head: { ref: "aci-improve/exact-test", repo: { full_name: "someone-else/ACI" } },
+        base: { ref: "main" },
+      },
+    ]), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+
+  const pr = await client.openPullRequest({
+    headBranch: "aci-improve/exact-test",
+    title: "[ACI] New safe PR",
+    body: "Only exact repository and base matches may be reused.",
+    draft: true,
+  });
+  assert.equal(pr.number, 734);
+  assert.deepEqual(calls, ["GET /repos/stassenaci-byte/ACI/pulls", "POST /repos/stassenaci-byte/ACI/pulls"]);
+});
+
 test("GitHubClient fails closed when multiple exact-branch open PRs exist", async () => {
   const { env } = createTestEnv({
     GITHUB_TOKEN: "test-gh-token-placeholder",
