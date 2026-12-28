@@ -9,6 +9,7 @@ import type { Env } from "../../src/env.js";
  */
 export class SqliteD1Database {
   public readonly raw: DatabaseSync;
+  private batchTail: Promise<void> = Promise.resolve();
 
   constructor() {
     this.raw = new DatabaseSync(":memory:");
@@ -27,11 +28,32 @@ export class SqliteD1Database {
   }
 
   async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+    // Match D1's transactional batch semantics and serialize concurrent batches
+    // against this shared in-memory SQLite connection.
+    let release!: () => void;
+    const previous = this.batchTail;
+    this.batchTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+
     const results: D1Result<T>[] = [];
-    for (const stmt of statements) {
-      results.push(await stmt.all<T>());
+    let transactionStarted = false;
+    try {
+      this.raw.exec("BEGIN IMMEDIATE");
+      transactionStarted = true;
+      for (const stmt of statements) {
+        results.push(await stmt.all<T>());
+      }
+      this.raw.exec("COMMIT");
+      transactionStarted = false;
+      return results;
+    } catch (error) {
+      if (transactionStarted) this.raw.exec("ROLLBACK");
+      throw error;
+    } finally {
+      release();
     }
-    return results;
   }
 
   async exec(query: string): Promise<D1ExecResult> {
@@ -94,6 +116,28 @@ class SqliteD1PreparedStatement implements D1PreparedStatement {
 
   async all<T = unknown>(): Promise<D1Result<T>> {
     const stmt = this.db.prepare(this.sql);
+    const statement = this.sql.trimStart().toUpperCase();
+    if (
+      statement.startsWith("UPDATE ") ||
+      statement.startsWith("INSERT ") ||
+      statement.startsWith("DELETE ") ||
+      statement.startsWith("REPLACE ")
+    ) {
+      const info = stmt.run(...(this.bound as never[]));
+      return {
+        results: [],
+        success: true,
+        meta: {
+          duration: 1,
+          size_after: 0,
+          rows_read: 0,
+          rows_written: Number(info.changes ?? 0),
+          last_row_id: Number(info.lastInsertRowid ?? 0),
+          changed_db: Number(info.changes ?? 0) > 0,
+          changes: Number(info.changes ?? 0),
+        },
+      };
+    }
     const rows = stmt.all(...(this.bound as never[])) as T[];
     return {
       results: rows,

@@ -235,7 +235,7 @@ test("Gemini supports structured JSON output, SSE streaming, Drive grounding cit
       assert.ok(body.generationConfig.responseSchema);
       return new Response(
         JSON.stringify({
-          candidates: [{ content: { parts: [{ text: '{"summary":"ready"}' }] }, finishReason: "STOP" }],
+        candidates: [{ content: { parts: [{ text: "  ```json\n{\"summary\":\"ready\"}\n```  " }] }, finishReason: "STOP" }],
           usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
@@ -795,3 +795,48 @@ test("same-millisecond legacy conversation turns always return user before model
 });
 
 
+
+
+test("Gemini structured JSON accepts a single outer Markdown fence and still rejects malformed JSON", async () => {
+  const { env } = createTestEnv({
+    GEMINI_API_KEY: "test-structured-json-key",
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+  });
+  const { GeminiProvider } = await import("../src/ai/gemini.js");
+  const provider = new GeminiProvider(env, { retryDelayMs: 0 });
+  const request = {
+    model: "gemini-3.5-flash-lite",
+    responseMimeType: "application/json" as const,
+    responseSchema: {
+      type: "OBJECT",
+      properties: { status: { type: "STRING" } },
+      required: ["status"],
+    },
+    messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "Return status." }] }],
+  };
+
+  const fenced = await provider.generate(request, {
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        generationConfig?: { responseMimeType?: string; responseSchema?: { required?: string[] } };
+      };
+      assert.equal(body.generationConfig?.responseMimeType, "application/json");
+      assert.deepEqual(body.generationConfig?.responseSchema?.required, ["status"]);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "  ```json\n{\"status\":\"ready\"}\n```  " }] }, finishReason: "STOP" }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  assert.deepEqual(fenced.parsedJson, { status: "ready" });
+
+  await assert.rejects(
+    () => provider.generate(request, {
+      fetchImpl: async () => new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: '{"status":' }] }, finishReason: "STOP" }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    }),
+    (err: unknown) => err instanceof Error &&
+      "code" in err && err.code === "AI_UPSTREAM_ERROR" &&
+      err.message.includes("non-JSON output")
+  );
+});

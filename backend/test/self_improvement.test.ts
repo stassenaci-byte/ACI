@@ -12,6 +12,7 @@ import {
   claimNextRunnableTask,
   createMission,
   enqueueImprovementTask,
+  getImprovementTaskRetryDelayMs,
   recoverExpiredTaskLeases,
   upsertProposalDeduplicated,
   verifyAuditChainIntegrity,
@@ -173,7 +174,7 @@ test("GitHubClient refuses automated merges into protected branches", async () =
 });
 
 test("proposal deduplication, concurrent file-conflict locking, and expired lease recovery", async () => {
-  const { env } = createTestEnv();
+  const { env, db } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
 
   const first = await upsertProposalDeduplicated(env.DB, {
@@ -218,8 +219,8 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   const mission = await createMission(env.DB, {
     ownerId,
     title: "Parallel safety test",
-    objective: "Verify conflict detection",
-    concurrencyLimit: 2,
+    objective: "Verify conflict detection and terminal lease learning",
+    concurrencyLimit: 3,
     maxRetries: 2,
   });
 
@@ -231,6 +232,29 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
     priority: 90,
     targetFiles: ["backend/src/routes/chat.ts"],
   });
+  const [tDuplicateA, tDuplicateB] = await Promise.all([
+    enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: first.proposal.id,
+      taskType: "plan",
+      priority: 90,
+      targetFiles: ["backend/src/routes/chat.ts"],
+      dedupeActive: true,
+    }),
+    enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: first.proposal.id,
+      taskType: "plan",
+      priority: 90,
+      targetFiles: ["backend/src/routes/chat.ts"],
+      dedupeActive: true,
+    }),
+  ]);
+  assert.equal(tDuplicateA.id, t1.id);
+  assert.equal(tDuplicateB.id, t1.id);
+
   const tConflict = await enqueueImprovementTask(env.DB, {
     ownerId,
     missionId: mission.id,
@@ -268,9 +292,134 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   assert.equal(claimed2.task?.id, tDisjoint.id);
   assert.notEqual(claimed2.task?.id, tConflict.id);
 
-  // Expired lease recovers cleanly to retry_scheduled
+  const tExhausted = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: first.proposal.id,
+    taskType: "generate_code",
+    priority: 60,
+    targetFiles: ["backend/src/routes/settings.ts"],
+    maxAttempts: 1,
+    now: 10_150,
+  });
+  const claimed3 = await claimNextRunnableTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    leaseOwner: "w3",
+    leaseDurationMs: 1000,
+    now: 10_200,
+  });
+  assert.equal(claimed3.task?.id, tExhausted.id);
+
+  // Exponential retry delay is bounded and deterministic.
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7].map(getImprovementTaskRetryDelayMs),
+    [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000]
+  );
+
+  // Expired leases retry with backoff; exhausted leases persist learning and pause for owner review.
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 20_000);
-  assert.equal(recovered, 2);
+  assert.equal(recovered, 3);
+  const retryTask = db.raw
+    .prepare("SELECT status, next_retry_at FROM improvement_tasks WHERE id = ?")
+    .get(t1.id) as { status: string; next_retry_at: number | null };
+  assert.equal(retryTask.status, "retry_scheduled");
+  assert.equal(retryTask.next_retry_at, 25_000);
+  const exhausted = db.raw
+    .prepare("SELECT status, next_retry_at FROM improvement_tasks WHERE id = ?")
+    .get(tExhausted.id) as { status: string; next_retry_at: number | null };
+  assert.equal(exhausted.status, "failed_exhausted");
+  assert.equal(exhausted.next_retry_at, null);
+  const failureLearning = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_learning_records WHERE proposal_id = ? AND record_type = 'failure'")
+    .get(first.proposal.id) as { count: number };
+  assert.equal(failureLearning.count, 1);
+  const exhaustedAudit = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_audit_events WHERE entity_id = ? AND event_type = 'improvement_task_lease_exhausted'")
+    .get(tExhausted.id) as { count: number };
+  assert.equal(exhaustedAudit.count, 1);
+  const missionState = db.raw
+    .prepare("SELECT status FROM improvement_missions WHERE id = ?")
+    .get(mission.id) as { status: string };
+  assert.equal(missionState.status, "awaiting_approval");
+});
+
+test("concurrent task claims respect mission concurrency and cross-mission file locks", async () => {
+  const { env, db } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const { proposal } = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Atomic task claim regression",
+    category: "reliability",
+    severity: "medium",
+    problemDescription: "Concurrent workers must not oversubscribe missions or claim conflicting files.",
+    proposedSolution: "Use transactional mission-slot reservation and atomic cross-mission file checks.",
+    expectedBenefits: "Bounded concurrency and conflict-free workers.",
+    riskLevel: "low",
+    riskAssessment: "Test-only.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Only one conflicting worker claims the task.",
+    verificationMethod: "Concurrent SQLite-backed D1 batch test.",
+    priorityScore: 70,
+    impactScore: 80,
+    targetFiles: ["backend/src/shared-conflict.ts"],
+  });
+  const missionA = await createMission(env.DB, {
+    ownerId,
+    title: "Atomic claim A",
+    objective: "Verify concurrent task claims.",
+    concurrencyLimit: 1,
+    maxRetries: 2,
+  });
+  const missionB = await createMission(env.DB, {
+    ownerId,
+    title: "Atomic claim B",
+    objective: "Verify cross-mission file conflict locking.",
+    concurrencyLimit: 1,
+    maxRetries: 2,
+  });
+  const taskA = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: missionA.id,
+    proposalId: proposal.id,
+    taskType: "plan",
+    priority: 80,
+    targetFiles: ["backend/src/shared-conflict.ts"],
+  });
+  const taskB = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: missionB.id,
+    proposalId: proposal.id,
+    taskType: "plan",
+    priority: 80,
+    targetFiles: ["backend/src/shared-conflict.ts"],
+  });
+
+  const claims = await Promise.all([
+    claimNextRunnableTask(env.DB, {
+      ownerId,
+      missionId: missionA.id,
+      leaseOwner: "atomic-worker-a",
+      now: 50_000,
+    }),
+    claimNextRunnableTask(env.DB, {
+      ownerId,
+      missionId: missionB.id,
+      leaseOwner: "atomic-worker-b",
+      now: 50_000,
+    }),
+  ]);
+  assert.equal(claims.filter((claim) => claim.task !== null).length, 1);
+  const running = db.raw
+    .prepare("SELECT id, lease_owner FROM improvement_tasks WHERE owner_id = ? AND status = 'running'")
+    .all(ownerId) as Array<{ id: string; lease_owner: string }>;
+  assert.equal(running.length, 1);
+  assert.ok(running[0], "one task must hold the atomic claim");
+  assert.ok([taskA.id, taskB.id].includes(running[0].id));
+  const activeSlots = db.raw
+    .prepare("SELECT SUM(active_task_count) AS count FROM improvement_missions WHERE owner_id = ?")
+    .get(ownerId) as { count: number };
+  assert.equal(activeSlots.count, 1);
 });
 
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {

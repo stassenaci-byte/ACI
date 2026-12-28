@@ -928,3 +928,69 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   });
   assert.equal(gen.safetyStatus, "passed");
 });
+
+
+test("exhausted scheduler task persists failure learning, audit evidence, checkpoint, and owner-review mission state", async () => {
+  const { env, db } = makeGitHubBaseEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const { proposal } = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Exhausted task observability regression",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Verify exhausted task outcomes remain inspectable.",
+    proposedSolution: "Persist failure learning and owner review state.",
+    expectedBenefits: "No silent failed missions.",
+    riskLevel: "low",
+    riskAssessment: "Test-only.",
+    effortEstimate: "XS",
+    acceptanceCriteria: "Failure is recorded.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/safe.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Exhausted task observability",
+    objective: "Exercise terminal scheduler failure handling.",
+    maxRetries: 0,
+  });
+  await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.id,
+    taskType: "generate_code",
+    priority: 50,
+    targetFiles: proposal.target_files,
+    maxAttempts: 1,
+  });
+
+  const failedFetch: typeof fetch = async () => {
+    throw new Error("simulated upstream timeout");
+  };
+  const step = await runMissionSchedulerStep(env, ownerId, mission.id, { fetchImpl: failedFetch });
+  assert.equal(step.status, "failed_exhausted");
+
+  const task = db.raw
+    .prepare("SELECT status, checkpoint_json, last_error FROM improvement_tasks WHERE id = ?")
+    .get(step.taskId) as { status: string; checkpoint_json: string; last_error: string };
+  assert.equal(task.status, "failed_exhausted");
+  assert.match(task.checkpoint_json, /generate_code/);
+  assert.match(task.last_error, /simulated upstream timeout/);
+
+  const learning = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_learning_records WHERE proposal_id = ? AND record_type = 'failure'")
+    .get(proposal.id) as { count: number };
+  assert.equal(learning.count, 1);
+
+  const audit = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_audit_events WHERE entity_id = ? AND event_type = 'improvement_task_exhausted'")
+    .get(step.taskId) as { count: number };
+  assert.equal(audit.count, 1);
+
+  const missionState = db.raw
+    .prepare("SELECT status FROM improvement_missions WHERE id = ?")
+    .get(mission.id) as { status: string };
+  assert.equal(missionState.status, "awaiting_approval");
+});

@@ -1060,19 +1060,30 @@ export async function enqueueImprovementTask(
     targetFiles: string[];
     dependsOn?: string[];
     maxAttempts?: number;
+    dedupeActive?: boolean;
     now?: number;
   }
 ): Promise<TaskDto> {
   const now = params.now ?? Date.now();
   const id = crypto.randomUUID();
   const maxAttempts = Math.min(6, Math.max(1, params.maxAttempts ?? 3));
+
+  // Idempotent stage enqueue: a retried worker must not create duplicate active stages.
+  // INSERT..SELECT..WHERE NOT EXISTS is a single atomic D1 statement.
   await db
     .prepare(
       `INSERT INTO improvement_tasks (
          id, owner_id, mission_id, proposal_id, task_type, status, priority,
          depends_on_json, target_files_json, attempt_count, max_attempts,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?)`
+       )
+       SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?
+       WHERE ? = 0 OR NOT EXISTS (
+         SELECT 1 FROM improvement_tasks
+         WHERE owner_id = ? AND mission_id = ? AND proposal_id = ? AND task_type = ?
+           AND target_files_json = ?
+           AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')
+       )`
     )
     .bind(
       id,
@@ -1085,15 +1096,34 @@ export async function enqueueImprovementTask(
       JSON.stringify(params.targetFiles),
       maxAttempts,
       now,
-      now
+      now,
+      params.dedupeActive ? 1 : 0,
+      params.ownerId,
+      params.missionId,
+      params.proposalId,
+      params.taskType,
+      JSON.stringify(params.targetFiles)
     )
     .run();
 
-  const created = await db
+  const createdById = await db
     .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
     .bind(id, params.ownerId)
     .first<Record<string, unknown>>();
-  return mapTask(created!);
+  if (createdById) return mapTask(createdById);
+
+  const existing = await db
+    .prepare(
+      `SELECT * FROM improvement_tasks
+       WHERE owner_id = ? AND mission_id = ? AND proposal_id = ? AND task_type = ?
+         AND target_files_json = ?
+         AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')
+       ORDER BY created_at ASC, rowid ASC LIMIT 1`
+    )
+    .bind(params.ownerId, params.missionId, params.proposalId, params.taskType, JSON.stringify(params.targetFiles))
+    .first<Record<string, unknown>>();
+  if (!existing) throw new Error("Improvement task enqueue did not create or find an active stage.");
+  return mapTask(existing);
 }
 
 export async function listTasksForMission(
@@ -1112,6 +1142,11 @@ export async function listTasksForMission(
   return res.results.map(mapTask);
 }
 
+export function getImprovementTaskRetryDelayMs(attemptCount: number): number {
+  const exponent = Math.min(6, Math.max(0, Math.floor(attemptCount) - 1));
+  return Math.min(300_000, 5_000 * 2 ** exponent);
+}
+
 export async function recoverExpiredTaskLeases(
   db: D1Database,
   ownerId: string,
@@ -1119,27 +1154,101 @@ export async function recoverExpiredTaskLeases(
 ): Promise<number> {
   const expired = await db
     .prepare(
-      `SELECT DISTINCT mission_id FROM improvement_tasks
+      `SELECT id, mission_id, proposal_id, task_type, attempt_count, max_attempts, last_error
+       FROM improvement_tasks
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
     )
     .bind(ownerId, now)
-    .all<{ mission_id: string }>();
+    .all<{
+      id: string;
+      mission_id: string;
+      proposal_id: string;
+      task_type: string;
+      attempt_count: number;
+      max_attempts: number;
+      last_error: string | null;
+    }>();
 
-  const res = await db
-    .prepare(
-      `UPDATE improvement_tasks
-       SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
-           lease_owner = NULL,
-           locked_until = NULL,
-           next_retry_at = ?,
-           last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
-           updated_at = ?
-       WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
-    )
-    .bind(now, now, ownerId, now)
-    .run();
+  let recoveredCount = 0;
+  const affectedMissions = new Set<string>();
 
-  for (const row of expired.results) {
+  for (const task of expired.results) {
+    const exhausted = task.attempt_count >= task.max_attempts;
+    const failure = sanitizeSecretText(
+      task.last_error ?? "Lease expired before completion; recovered from checkpoint."
+    );
+    const evidence = {
+      mission_id: task.mission_id,
+      task_id: task.id,
+      task_type: task.task_type,
+      attempt_count: task.attempt_count,
+      max_attempts: task.max_attempts,
+      recovered_at: now,
+    };
+    const updated = await db
+      .prepare(
+        `UPDATE improvement_tasks
+         SET status = ?, lease_owner = NULL, locked_until = NULL,
+             next_retry_at = ?, last_error = COALESCE(last_error, ?),
+             checkpoint_json = CASE WHEN ? = 1 THEN COALESCE(checkpoint_json, ?) ELSE checkpoint_json END,
+             updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND locked_until IS NOT NULL AND locked_until < ?`
+      )
+      .bind(
+        exhausted ? "failed_exhausted" : "retry_scheduled",
+        exhausted ? null : now + getImprovementTaskRetryDelayMs(task.attempt_count),
+        failure,
+        exhausted ? 1 : 0,
+        JSON.stringify({ stage: "lease_recovery", exhausted: true, recovered_at: now }),
+        now,
+        task.id,
+        ownerId,
+        now
+      )
+      .run();
+
+    // Only the worker that wins the conditional state transition may record recovery.
+    if (Number(updated.meta?.changes ?? 0) !== 1) continue;
+    recoveredCount += 1;
+    affectedMissions.add(task.mission_id);
+
+    if (!exhausted) continue;
+    await Promise.allSettled([
+      insertLearningRecord(db, {
+        ownerId,
+        proposalId: task.proposal_id,
+        recordType: "failure",
+        title: `Task lease exhausted: ${task.task_type}`,
+        summary: failure,
+        tags: ["self_improvement", task.task_type, "lease_expired", "retry_exhausted"],
+        evidence,
+        confidence: 0.9,
+        now,
+      }),
+      appendAuditEvent(db, {
+        ownerId,
+        eventType: "improvement_task_lease_exhausted",
+        actor: "scheduler",
+        entityType: "improvement_task",
+        entityId: task.id,
+        severity: "error",
+        summary: `Task lease for "${task.task_type}" expired after ${task.attempt_count}/${task.max_attempts} attempts.`,
+        metadata: evidence,
+        now,
+      }),
+      setMissionStatus(
+        db,
+        ownerId,
+        task.mission_id,
+        "awaiting_approval",
+        `Task lease for "${task.task_type}" exhausted its retry limit; owner review required.`,
+        now
+      ),
+    ]);
+  }
+
+  for (const missionId of affectedMissions) {
     await db
       .prepare(
         `UPDATE improvement_missions
@@ -1149,11 +1258,11 @@ export async function recoverExpiredTaskLeases(
          ), updated_at = ?
          WHERE owner_id = ? AND id = ?`
       )
-      .bind(ownerId, row.mission_id, now, ownerId, row.mission_id)
+      .bind(ownerId, missionId, now, ownerId, missionId)
       .run();
   }
 
-  return Number(res.meta?.changes ?? 0);
+  return recoveredCount;
 }
 
 export async function claimNextRunnableTask(
@@ -1200,32 +1309,103 @@ export async function claimNextRunnableTask(
       continue;
     }
 
-    const res = await db
-      .prepare(
-        `UPDATE improvement_tasks
-         SET status = 'running',
-             attempt_count = attempt_count + 1,
-             lease_owner = ?,
-             locked_until = ?,
-             updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')`
-      )
-      .bind(params.leaseOwner, now + leaseDurationMs, now, candidate.id, params.ownerId)
-      .run();
+    // Reserve a mission concurrency slot and claim the task in one D1 transaction.
+    // The exact active-count/running-count equality prevents two workers from oversubscribing.
+    const batchResults = await db.batch([
+      // Repair a stale active-task counter from interrupted legacy workers before reserving a slot.
+      db
+        .prepare(
+          `UPDATE improvement_missions
+           SET active_task_count = (
+             SELECT COUNT(*) FROM improvement_tasks
+             WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+           ), updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status = 'active'`
+        )
+        .bind(params.ownerId, params.missionId, now, params.missionId, params.ownerId),
+      db
+        .prepare(
+          `UPDATE improvement_missions
+           SET active_task_count = active_task_count + 1, last_run_at = ?, updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status = 'active'
+             AND active_task_count = (
+               SELECT COUNT(*) FROM improvement_tasks
+               WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+             )
+             AND active_task_count < concurrency_limit`
+        )
+        .bind(now, now, params.missionId, params.ownerId, params.ownerId, params.missionId),
+      db
+        .prepare(
+          `UPDATE improvement_tasks
+           SET status = 'running',
+               attempt_count = attempt_count + 1,
+               lease_owner = ?,
+               locked_until = ?,
+               updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')
+             AND NOT EXISTS (
+               SELECT 1
+               FROM improvement_tasks running
+               JOIN json_each(running.target_files_json) running_file
+               JOIN json_each(?) candidate_file
+               WHERE running.owner_id = ? AND running.status = 'running'
+                 AND lower(trim(CAST(running_file.value AS TEXT))) =
+                     lower(trim(CAST(candidate_file.value AS TEXT)))
+             )
+             AND EXISTS (
+               SELECT 1 FROM improvement_missions m
+               WHERE m.id = ? AND m.owner_id = ? AND m.status = 'active'
+                 AND m.active_task_count = (
+                   SELECT COUNT(*) + 1 FROM improvement_tasks
+                   WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+                 )
+             )`
+        )
+        .bind(
+          params.leaseOwner,
+          now + leaseDurationMs,
+          now,
+          candidate.id,
+          params.ownerId,
+          JSON.stringify(candidate.target_files),
+          params.ownerId,
+          params.missionId,
+          params.ownerId,
+          params.ownerId,
+          params.missionId
+        ),
+      db
+        .prepare(
+          `UPDATE improvement_missions
+           SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
+           WHERE id = ? AND owner_id = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM improvement_tasks
+               WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?
+             )
+             AND active_task_count > (
+               SELECT COUNT(*) FROM improvement_tasks
+               WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+             )`
+        )
+        .bind(
+          now,
+          params.missionId,
+          params.ownerId,
+          candidate.id,
+          params.ownerId,
+          params.leaseOwner,
+          params.ownerId,
+          params.missionId
+        ),
+    ]);
 
-    if (Number(res.meta?.changes ?? 0) === 1) {
+    if (Number(batchResults[2]?.meta?.changes ?? 0) === 1) {
       const updated = await db
         .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
         .bind(candidate.id, params.ownerId)
         .first<Record<string, unknown>>();
-      await db
-        .prepare(
-          `UPDATE improvement_missions
-           SET active_task_count = ?, last_run_at = ?, updated_at = ?
-           WHERE id = ? AND owner_id = ?`
-        )
-        .bind(runningTasks.length + 1, now, now, params.missionId, params.ownerId)
-        .run();
       return { task: updated ? mapTask(updated) : null, conflictFiles: [] };
     }
   }
