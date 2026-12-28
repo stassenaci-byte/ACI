@@ -210,7 +210,10 @@ export async function executeTaskById(
   }
 ): Promise<TaskExecutionResult> {
   const now = options?.now ?? Date.now();
-  const leaseOwner = options?.leaseOwner ?? "aci-worker";
+  // Every invocation gets a unique fencing identity. A stable label such as
+  // "aci-scheduler" is useful for audit context but must never let two
+  // concurrent executions renew or release each other's lease.
+  const leaseOwner = `${options?.leaseOwner ?? "aci-worker"}:${crypto.randomUUID()}`;
   const task = await getTaskById(env.DB, ownerId, taskId);
 
   if (!task) {
