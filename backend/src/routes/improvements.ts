@@ -530,6 +530,7 @@ export function summarizeMissionTaskProgress(tasks: TaskDto[]) {
 }
 
 export async function handleListMissions(ctx: RouteContext): Promise<Response> {
+export async function handleListMissions(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
