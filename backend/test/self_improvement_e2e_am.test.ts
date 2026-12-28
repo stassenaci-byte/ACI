@@ -31,6 +31,7 @@ import {
   cancelMission,
   createMission,
   enqueueImprovementTask,
+  getProposalById,
   insertLearningRecord,
   listFailedRepairStrategyFingerprints,
   recordOwnerApproval,
