@@ -1309,33 +1309,94 @@ export async function claimNextRunnableTask(
       continue;
     }
 
-    const res = await db
-      .prepare(
-        `UPDATE improvement_tasks
-         SET status = 'running',
-             attempt_count = attempt_count + 1,
-             lease_owner = ?,
-             locked_until = ?,
-             updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')`
-      )
-      .bind(params.leaseOwner, now + leaseDurationMs, now, candidate.id, params.ownerId)
-      .run();
+    // Reserve a mission concurrency slot and claim the task in one D1 transaction.
+    // The exact active-count/running-count equality prevents two workers from oversubscribing.
+    const batchResults = await db.batch([
+      db
+        .prepare(
+          `UPDATE improvement_missions
+           SET active_task_count = active_task_count + 1, last_run_at = ?, updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status = 'active'
+             AND active_task_count = (
+               SELECT COUNT(*) FROM improvement_tasks
+               WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+             )
+             AND active_task_count < concurrency_limit`
+        )
+        .bind(now, now, params.missionId, params.ownerId, params.ownerId, params.missionId),
+      db
+        .prepare(
+          `UPDATE improvement_tasks
+           SET status = 'running',
+               attempt_count = attempt_count + 1,
+               lease_owner = ?,
+               locked_until = ?,
+               updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')
+             AND NOT EXISTS (
+               SELECT 1
+               FROM improvement_tasks running
+               JOIN json_each(running.target_files_json) running_file
+               JOIN json_each(?) candidate_file
+               WHERE running.owner_id = ? AND running.status = 'running'
+                 AND lower(trim(CAST(running_file.value AS TEXT))) =
+                     lower(trim(CAST(candidate_file.value AS TEXT)))
+             )
+             AND EXISTS (
+               SELECT 1 FROM improvement_missions m
+               WHERE m.id = ? AND m.owner_id = ? AND m.status = 'active'
+                 AND m.active_task_count = (
+                   SELECT COUNT(*) + 1 FROM improvement_tasks
+                   WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+                 )
+             )`
+        )
+        .bind(
+          params.leaseOwner,
+          now + leaseDurationMs,
+          now,
+          candidate.id,
+          params.ownerId,
+          JSON.stringify(candidate.target_files),
+          params.ownerId,
+          params.missionId,
+          params.ownerId,
+          params.ownerId,
+          params.missionId
+        ),
+      db
+        .prepare(
+          `UPDATE improvement_missions
+           SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
+           WHERE id = ? AND owner_id = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM improvement_tasks
+               WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?
+             )
+             AND active_task_count > (
+               SELECT COUNT(*) FROM improvement_tasks
+               WHERE owner_id = ? AND mission_id = ? AND status = 'running'
+             )`
+        )
+        .bind(
+          now,
+          params.missionId,
+          params.ownerId,
+          candidate.id,
+          params.ownerId,
+          params.leaseOwner,
+          params.ownerId,
+          params.missionId
+        ),
+    ]);
 
-    if (Number(res.meta?.changes ?? 0) === 1) {
+    if (Number(batchResults[1]?.meta?.changes ?? 0) === 1) {
       const updated = await db
         .prepare(`SELECT * FROM improvement_tasks WHERE id = ? AND owner_id = ? LIMIT 1`)
         .bind(candidate.id, params.ownerId)
         .first<Record<string, unknown>>();
-      await db
-        .prepare(
-          `UPDATE improvement_missions
-           SET active_task_count = ?, last_run_at = ?, updated_at = ?
-           WHERE id = ? AND owner_id = ?`
-        )
-        .bind(runningTasks.length + 1, now, now, params.missionId, params.ownerId)
-        .run();
       return { task: updated ? mapTask(updated) : null, conflictFiles: [] };
+    }
     }
   }
 
