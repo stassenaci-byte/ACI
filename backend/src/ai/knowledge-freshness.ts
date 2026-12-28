@@ -645,7 +645,7 @@ export async function retrieveLiveKnowledge(
                 },
               },
             };
-            sourceUrl = body.content_urls.desktop.page;
+            sourceUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent((page.title ?? "").replace(/ /g, "_"))}`;
             url = fallbackUrl;
           } else if (fallback.status < 200 || fallback.status >= 300) {
             response = fallback;
