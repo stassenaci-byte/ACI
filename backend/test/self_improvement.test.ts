@@ -13,6 +13,7 @@ import {
   createMission,
   enqueueImprovementTask,
   recoverExpiredTaskLeases,
+  reconcileMissionLifecycle,
   upsertProposalDeduplicated,
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
@@ -298,6 +299,58 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
     assert.equal(checkpoint.recovery?.recovery_count, 1);
     assert.equal(checkpoint.recovery?.reason, "execution_lease_expired");
     assert.equal(checkpoint.recovery?.resume_policy, "retry_same_stage");
+  }
+});
+
+test("mission lifecycle reconciles completed, exhausted, approval, and retry states", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposalResult = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Mission lifecycle fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "A deterministic lifecycle test fixture.",
+    proposedSolution: "Exercise durable task-state reconciliation.",
+    expectedBenefits: "Prevent missions remaining active after their work ends.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Mission status matches task state.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+
+  const cases = [
+    { taskStatus: "completed", expectedMissionStatus: "completed" },
+    { taskStatus: "failed_exhausted", expectedMissionStatus: "failed" },
+    { taskStatus: "awaiting_approval", expectedMissionStatus: "awaiting_approval" },
+    { taskStatus: "retry_scheduled", expectedMissionStatus: "active" },
+  ] as const;
+
+  for (const [index, scenario] of cases.entries()) {
+    const mission = await createMission(env.DB, {
+      ownerId,
+      title: `Lifecycle case ${index}`,
+      objective: "Verify terminal state reconciliation.",
+    });
+    const task = await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: proposalResult.proposal.id,
+      taskType: "plan",
+      priority: 50,
+      targetFiles: ["backend/src/index.ts"],
+    });
+    await env.DB
+      .prepare("UPDATE improvement_tasks SET status = ? WHERE id = ? AND owner_id = ?")
+      .bind(scenario.taskStatus, task.id, ownerId)
+      .run();
+
+    const reconciled = await reconcileMissionLifecycle(env.DB, ownerId, mission.id, 30_000 + index);
+    assert.equal(reconciled?.status, scenario.expectedMissionStatus);
   }
 });
 
