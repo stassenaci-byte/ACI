@@ -32,7 +32,7 @@ import {
   updateProposalStatusAndPlan,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
-import { diagnoseAndRepairProposalFromCi } from "../src/ai/improvement-repair.js";
+import { diagnoseAndRepairProposalFromCi, shouldDeferRepairForCiDiagnostics } from "../src/ai/improvement-repair.js";
 import { runAutonomousAssessmentCycle } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
@@ -875,4 +875,14 @@ test("10. expired task leases recover safely without duplicating or losing work"
     assert.equal(recoveredRow?.locked_until, null);
     assert.equal(recoveredRow?.checkpoint_json, checkpoint, "recovery must preserve checkpoint data");
   }
+});
+
+
+test("CI repair evidence gate defers incomplete and non-final diagnostics but permits complete failures", () => {
+  for (const overallStatus of ["pending", "missing", "skipped", "neutral", "indeterminate", "blocked"] as const) {
+    assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus }), true, overallStatus);
+  }
+  assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: true, overallStatus: "failed" }), true);
+  assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "failed" }), false);
+  assert.equal(shouldDeferRepairForCiDiagnostics({ incomplete: false, overallStatus: "passed" }), false);
 });
