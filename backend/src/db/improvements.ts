@@ -1112,6 +1112,11 @@ export async function listTasksForMission(
   return res.results.map(mapTask);
 }
 
+export function getImprovementTaskRetryDelayMs(attemptCount: number): number {
+  const exponent = Math.min(6, Math.max(0, Math.floor(attemptCount) - 1));
+  return Math.min(300_000, 5_000 * 2 ** exponent);
+}
+
 export async function recoverExpiredTaskLeases(
   db: D1Database,
   ownerId: string,
@@ -1140,20 +1145,31 @@ export async function recoverExpiredTaskLeases(
        SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
            lease_owner = NULL,
            locked_until = NULL,
-           next_retry_at = CASE WHEN attempt_count >= max_attempts THEN NULL ELSE ? END,
+           next_retry_at = NULL,
            last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
            checkpoint_json = CASE WHEN attempt_count >= max_attempts THEN COALESCE(checkpoint_json, ?) ELSE checkpoint_json END,
            updated_at = ?
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
     )
     .bind(
-      now,
       JSON.stringify({ stage: "lease_recovery", exhausted: true, recovered_at: now }),
       now,
       ownerId,
       now
     )
     .run();
+
+  for (const task of expired.results) {
+    if (task.attempt_count >= task.max_attempts) continue;
+    await db
+      .prepare(
+        `UPDATE improvement_tasks
+         SET next_retry_at = ?, updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'retry_scheduled'`
+      )
+      .bind(now + getImprovementTaskRetryDelayMs(task.attempt_count), now, task.id, ownerId)
+      .run();
+  }
 
   const affectedMissions = new Set(expired.results.map((row) => row.mission_id));
   for (const missionId of affectedMissions) {
