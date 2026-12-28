@@ -218,7 +218,7 @@ export function selectOwnersForScheduledTick(
   startOffset = 0,
 ): string[] {
   const unique = [...new Set(ownerIds.map((id) => id.trim()).filter(Boolean))];
-  const limit = Math.max(1, Math.min(100, Math.floor(maxOwners)));
+  const limit = Math.max(1, Math.min(25, Math.floor(maxOwners)));
   if (unique.length === 0) return [];
   const offset = ((Math.floor(startOffset) % unique.length) + unique.length) % unique.length;
   return [...unique.slice(offset), ...unique.slice(0, offset)].slice(0, limit);
