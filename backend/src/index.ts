@@ -87,6 +87,7 @@ import {
 import {
   handleArchiveMemoryItem,
   handleCreateMemoryItem,
+  handleCompactMemory,
   handleGetMemoryItemVersions,
   handleKnowledgeFreshnessStatus,
   handleListMemoryItems,
@@ -373,6 +374,7 @@ export function createWorkerRouter(): Router {
   router.get("/v1/memory/items/:itemId/versions", withDatabase(handleGetMemoryItemVersions));
   router.patch("/v1/memory/items/:itemId", withDatabase(handleUpdateMemoryItem));
   router.delete("/v1/memory/items/:itemId", withDatabase(handleArchiveMemoryItem));
+  router.post("/v1/memory/compact", withDatabase(handleCompactMemory));
   router.post("/v1/memory/retrieve", withDatabase(handleRetrieveMemoryContext));
   router.get("/v1/memory/evaluations", withDatabase(handleListResponseEvaluations));
 
