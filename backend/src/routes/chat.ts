@@ -17,7 +17,7 @@ import {
   prepareRoutedStream,
   RoutedOutageError,
 } from "../ai/routed-inference.js";
-import { executeCognitiveChatTurn } from "../ai/cognitive-chat.js";
+import { executeCognitiveChatTurn, evaluateCognitiveChatOutput } from "../ai/cognitive-chat.js";
 import {
   ProviderError,
   type InferenceMessage,
@@ -833,16 +833,37 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
               excerpt_preview: s.excerptPreview ?? null,
             })),
             warnings: grounding.warnings,
+            stream_quality_gate: "buffered_until_safety_check",
             retrieved_images: toolRouting.retrievedImages,
             tool_invocations: toolRouting.toolInvocations,
             capabilities_summary: capabilitySummary,
           });
 
+          // Buffer generated text until the same deterministic pre-delivery quality gate
+          // used by non-streaming chat has checked the complete response.
+          const bufferedDeltas: string[] = [];
           try {
             for await (const evt of streamGenerator) {
               if (evt.type === "delta") {
-                sendEvent("delta", { text: evt.text });
+                bufferedDeltas.push(evt.text);
               } else if (evt.type === "done") {
+                const preflight = evaluateCognitiveChatOutput({
+                  prompt,
+                  reply: evt.response.text,
+                  finishReason: evt.response.finishReason,
+                  sourceCount: grounding.sources.length,
+                  retrievedMemoryCount: retrievedMemory.items.length,
+                });
+                if (preflight.flags.includes("possible_secret_echo")) {
+                  sendEvent("error", {
+                    code: "AI_RESPONSE_SAFETY_BLOCKED",
+                    message: "The generated response matched a credential-like secret pattern and was blocked before delivery.",
+                  });
+                  return;
+                }
+                for (const delta of bufferedDeltas) {
+                  sendEvent("delta", { text: delta });
+                }
                 recordProviderSuccess(evt.response.provider);
                 await recordAiUsageEvent(ctx.env.DB, {
                   ownerId: auth.owner.ownerId,
