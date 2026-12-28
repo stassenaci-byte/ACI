@@ -136,6 +136,24 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     reliabilityScore: 82,
   },
   {
+    id: "crossref_works",
+    name: "Crossref Scholarly Works",
+    categories: ["reference", "general", "facts", "history", "research", "academic"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "api.crossref.org",
+    reliabilityScore: 88,
+  },
+  {
+    id: "openalex_works",
+    name: "OpenAlex Scholarly Works",
+    categories: ["reference", "general", "facts", "history", "research", "academic"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "api.openalex.org",
+    reliabilityScore: 88,
+  },
+  {
     id: "hacker_news_algolia",
     name: "Hacker News Algolia",
     categories: ["news", "tech", "current_events", "releases"],
@@ -312,7 +330,7 @@ function parseCurrencyPair(query: string): { from: string; to: string } | null {
   const upper = query.toUpperCase();
   const matched: Array<{ code: string; index: number }> = [];
   for (const code of codes) {
-    const match = new RegExp(`\b${code}\b`).exec(upper);
+    const match = new RegExp(`\\b${code}\\b`).exec(upper);
     if (match && typeof match.index === "number") {
       matched.push({ code, index: match.index });
     }
@@ -369,7 +387,8 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
-  return Array.from(new Set(chosen)).slice(0, 4);
+  if (generalKnowledgeQuery) chosen.push("crossref_works", "openalex_works");
+  return Array.from(new Set(chosen)).slice(0, 6);
 }
 
 function extractSafeText(text: string, maxLen: number, extraSecrets: string[]): { safe: string; blocked: boolean } {
@@ -468,7 +487,7 @@ export async function retrieveLiveKnowledge(
   const attempts: LiveRetrievalAttempt[] = [];
   let quarantinedCount = 0;
 
-  for (const sourceId of selectedIds) {
+  await Promise.all(selectedIds.map(async (sourceId) => {
     const start = Date.now();
     let url = "";
     try {
@@ -858,6 +877,112 @@ export async function retrieveLiveKnowledge(
             retrievedAt: clock.epochMs,
           });
         }
+      } else if (sourceId === "crossref_works") {
+        const searchUrl = new URL("https://api.crossref.org/works");
+        searchUrl.searchParams.set("query.bibliographic", trimmedQuery.slice(0, 160));
+        searchUrl.searchParams.set("rows", "3");
+        searchUrl.searchParams.set("select", "title,author,published,DOI,URL,abstract");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const body = data as { message?: { items?: Array<{ title?: string[]; DOI?: string; URL?: string; abstract?: string; author?: Array<{ given?: string; family?: string }>; published?: { date-parts?: number[][] } }> } } | null;
+        const records = Array.isArray(body?.message?.items) ? body.message.items : [];
+        let added = 0;
+        for (const record of records) {
+          const rawTitle = Array.isArray(record.title) ? record.title[0] ?? "" : "";
+          if (!rawTitle) continue;
+          const authorNames = (record.author ?? []).slice(0, 3)
+            .map((author) => [author.given, author.family].filter(Boolean).join(" "))
+            .filter(Boolean).join(", ");
+          const rawAbstract = (record.abstract ?? "").replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim();
+          const titleCheck = extractSafeText(rawTitle, 180, extraSecrets);
+          const detailCheck = extractSafeText([authorNames, rawAbstract].filter(Boolean).join(". "), 260, extraSecrets);
+          if (titleCheck.blocked || detailCheck.blocked) {
+            quarantinedCount += 1;
+            continue;
+          }
+          const year = record.published?.["date-parts"]?.[0]?.[0];
+          const doiUrl = typeof record.DOI === "string" && /^10\.\d{4,9}\//.test(record.DOI)
+            ? `https://doi.org/${encodeURIComponent(record.DOI)}`
+            : safeHttpsSourceUrl(record.URL, url);
+          items.push({
+            sourceId,
+            sourceName: "Crossref Scholarly Works",
+            sourceTier: "encyclopedia",
+            reliabilityScore: 88,
+            title: titleCheck.safe,
+            summary: `Scholarly metadata (not claim verification)${year ? `; publication year ${year}` : ""}${detailCheck.safe ? `; ${detailCheck.safe}` : ""}`.slice(0, 360),
+            sourceUrl: safeHttpsSourceUrl(doiUrl, url),
+            publishedAt: typeof year === "number" ? Date.UTC(year, 0, 1) : null,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: 0,
+            expiresAt: clock.epochMs + 90 * DAY_MS,
+            confidence: 60,
+            freshnessStatus: "unverified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No scholarly records matched." : `HTTP ${status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
+      } else if (sourceId === "openalex_works") {
+        const searchUrl = new URL("https://api.openalex.org/works");
+        searchUrl.searchParams.set("search", trimmedQuery.slice(0, 160));
+        searchUrl.searchParams.set("per-page", "3");
+        searchUrl.searchParams.set("select", "id,doi,title,publication_year,authorships");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const body = data as { results?: Array<{ doi?: string | null; title?: string; publication_year?: number; authorships?: Array<{ author?: { display_name?: string } }> }> } | null;
+        const records = Array.isArray(body?.results) ? body.results : [];
+        let added = 0;
+        for (const record of records) {
+          if (!record.title) continue;
+          const authors = (record.authorships ?? []).slice(0, 3)
+            .map((entry) => entry.author?.display_name ?? "").filter(Boolean).join(", ");
+          const titleCheck = extractSafeText(record.title, 180, extraSecrets);
+          const detailCheck = extractSafeText(authors, 180, extraSecrets);
+          if (titleCheck.blocked || detailCheck.blocked) {
+            quarantinedCount += 1;
+            continue;
+          }
+          const doiUrl = typeof record.doi === "string" && record.doi.startsWith("https://doi.org/")
+            ? safeHttpsSourceUrl(record.doi, url, "doi.org")
+            : safeHttpsSourceUrl(record.doi, url);
+          items.push({
+            sourceId,
+            sourceName: "OpenAlex Scholarly Works",
+            sourceTier: "encyclopedia",
+            reliabilityScore: 88,
+            title: titleCheck.safe,
+            summary: `Scholarly metadata (not claim verification)${record.publication_year ? `; publication year ${record.publication_year}` : ""}${detailCheck.safe ? `; authors: ${detailCheck.safe}` : ""}`.slice(0, 360),
+            sourceUrl: doiUrl,
+            publishedAt: typeof record.publication_year === "number" ? Date.UTC(record.publication_year, 0, 1) : null,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: 0,
+            expiresAt: clock.epochMs + 90 * DAY_MS,
+            confidence: 60,
+            freshnessStatus: "unverified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No scholarly records matched." : `HTTP ${status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
       } else if (sourceId === "hacker_news_algolia") {
         url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(trimmedQuery.slice(0, 120))}&tags=story&hitsPerPage=3`;
         const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
@@ -936,7 +1061,11 @@ export async function retrieveLiveKnowledge(
         retrievedAt: clock.epochMs,
       });
     }
-  }
+  }));
+
+  const sourceOrder = new Map(selectedIds.map((id, index) => [id, index]));
+  items.sort((a, b) => (sourceOrder.get(a.sourceId) ?? 999) - (sourceOrder.get(b.sourceId) ?? 999));
+  attempts.sort((a, b) => (sourceOrder.get(a.sourceId) ?? 999) - (sourceOrder.get(b.sourceId) ?? 999));
 
   const succeededCount = attempts.filter((a) => a.status === "succeeded").length;
   const failedCount = attempts.filter((a) => a.status === "failed").length;
