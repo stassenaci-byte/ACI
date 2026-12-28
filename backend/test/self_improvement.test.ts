@@ -352,6 +352,37 @@ test("mission lifecycle reconciles completed, exhausted, approval, and retry sta
     const reconciled = await reconcileMissionLifecycle(env.DB, ownerId, mission.id, 30_000 + index);
     assert.equal(reconciled?.status, scenario.expectedMissionStatus);
   }
+
+  const exhaustedMission = await createMission(env.DB, {
+    ownerId,
+    title: "Expired lease exhaustion",
+    objective: "Verify exhausted recovery closes the mission.",
+  });
+  const exhaustedTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: exhaustedMission.id,
+    proposalId: proposalResult.proposal.id,
+    taskType: "verify",
+    priority: 50,
+    targetFiles: ["backend/src/index.ts"],
+  });
+  await env.DB
+    .prepare(
+      `UPDATE improvement_tasks
+       SET status = 'running', attempt_count = max_attempts,
+           lease_owner = 'dead-worker', locked_until = 100
+       WHERE id = ? AND owner_id = ?`
+    )
+    .bind(exhaustedTask.id, ownerId)
+    .run();
+  const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 200);
+  assert.equal(recovered, 1);
+  const failedMission = await (await import("../src/db/improvements.js")).getMissionById(
+    env.DB,
+    ownerId,
+    exhaustedMission.id
+  );
+  assert.equal(failedMission?.status, "failed");
 });
 
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
