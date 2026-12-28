@@ -344,6 +344,83 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   assert.equal(missionState.status, "awaiting_approval");
 });
 
+test("concurrent task claims respect mission concurrency and cross-mission file locks", async () => {
+  const { env, db } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const { proposal } = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Atomic task claim regression",
+    category: "reliability",
+    severity: "medium",
+    problemDescription: "Concurrent workers must not oversubscribe missions or claim conflicting files.",
+    proposedSolution: "Use transactional mission-slot reservation and atomic cross-mission file checks.",
+    expectedBenefits: "Bounded concurrency and conflict-free workers.",
+    riskLevel: "low",
+    riskAssessment: "Test-only.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Only one conflicting worker claims the task.",
+    verificationMethod: "Concurrent SQLite-backed D1 batch test.",
+    priorityScore: 70,
+    impactScore: 80,
+    targetFiles: ["backend/src/shared-conflict.ts"],
+  });
+  const missionA = await createMission(env.DB, {
+    ownerId,
+    title: "Atomic claim A",
+    objective: "Verify concurrent task claims.",
+    concurrencyLimit: 1,
+    maxRetries: 2,
+  });
+  const missionB = await createMission(env.DB, {
+    ownerId,
+    title: "Atomic claim B",
+    objective: "Verify cross-mission file conflict locking.",
+    concurrencyLimit: 1,
+    maxRetries: 2,
+  });
+  const taskA = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: missionA.id,
+    proposalId: proposal.id,
+    taskType: "plan",
+    priority: 80,
+    targetFiles: ["backend/src/shared-conflict.ts"],
+  });
+  const taskB = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: missionB.id,
+    proposalId: proposal.id,
+    taskType: "plan",
+    priority: 80,
+    targetFiles: ["backend/src/shared-conflict.ts"],
+  });
+
+  const claims = await Promise.all([
+    claimNextRunnableTask(env.DB, {
+      ownerId,
+      missionId: missionA.id,
+      leaseOwner: "atomic-worker-a",
+      now: 50_000,
+    }),
+    claimNextRunnableTask(env.DB, {
+      ownerId,
+      missionId: missionB.id,
+      leaseOwner: "atomic-worker-b",
+      now: 50_000,
+    }),
+  ]);
+  assert.equal(claims.filter((claim) => claim.task !== null).length, 1);
+  const running = db.raw
+    .prepare("SELECT id, lease_owner FROM improvement_tasks WHERE owner_id = ? AND status = 'running'")
+    .all(ownerId) as Array<{ id: string; lease_owner: string }>;
+  assert.equal(running.length, 1);
+  assert.ok([taskA.id, taskB.id].includes(running[0].id));
+  const activeSlots = db.raw
+    .prepare("SELECT SUM(active_task_count) AS count FROM improvement_missions WHERE owner_id = ?")
+    .get(ownerId) as { count: number };
+  assert.equal(activeSlots.count, 1);
+});
+
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
   const { env, db } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
