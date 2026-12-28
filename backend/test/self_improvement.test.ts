@@ -268,9 +268,37 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
   assert.equal(claimed2.task?.id, tDisjoint.id);
   assert.notEqual(claimed2.task?.id, tConflict.id);
 
-  // Expired lease recovers cleanly to retry_scheduled
+  // Expired leases preserve checkpoint history and use a bounded retry delay.
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, 20_000);
   assert.equal(recovered, 2);
+
+  const recoveredRows = db.raw
+    .prepare(
+      `SELECT id, status, next_retry_at, checkpoint_json, lease_owner, locked_until
+       FROM improvement_tasks WHERE id IN (?, ?) ORDER BY id`
+    )
+    .all(t1.id, tDisjoint.id) as Array<{
+      id: string;
+      status: string;
+      next_retry_at: number | null;
+      checkpoint_json: string | null;
+      lease_owner: string | null;
+      locked_until: number | null;
+    }>;
+  assert.equal(recoveredRows.length, 2);
+  for (const row of recoveredRows) {
+    assert.equal(row.status, "retry_scheduled");
+    assert.equal(row.next_retry_at, 50_000);
+    assert.equal(row.lease_owner, null);
+    assert.equal(row.locked_until, null);
+    const checkpoint = JSON.parse(row.checkpoint_json ?? "{}") as {
+      recovery?: { recovered_at?: number; recovery_count?: number; reason?: string; resume_policy?: string };
+    };
+    assert.equal(checkpoint.recovery?.recovered_at, 20_000);
+    assert.equal(checkpoint.recovery?.recovery_count, 1);
+    assert.equal(checkpoint.recovery?.reason, "execution_lease_expired");
+    assert.equal(checkpoint.recovery?.resume_policy, "retry_same_stage");
+  }
 });
 
 test("hash-chained audit trail verifies integrity and detects tampering", async () => {
