@@ -10,17 +10,38 @@ import {
   type RoutedInferenceOptions,
   type RoutedInferenceResult,
 } from "./routed-inference.js";
+import { evaluateResponseQuality } from "./self-evaluator.js";
+
+export interface CognitiveChatOptions extends RoutedInferenceOptions {
+  sourceCount?: number;
+  retrievedMemoryCount?: number;
+}
+
+export type CognitiveChatResult = RoutedInferenceResult & {
+  qualityEvaluation: ReturnType<typeof evaluateResponseQuality>;
+};
+
+/** Pure pre-delivery quality and secret-echo check used by the Cognitive Core evaluator engine. */
+export function evaluateCognitiveChatOutput(input: {
+  prompt: string;
+  reply: string;
+  finishReason?: string | null;
+  sourceCount: number;
+  retrievedMemoryCount: number;
+}): ReturnType<typeof evaluateResponseQuality> {
+  return evaluateResponseQuality(input);
+}
 
 /**
- * Routes a normal chat turn through the Cognitive Core contract.
- * Provider selection/failover remains owned by the existing router; this adapter
- * gives the chat path a versioned goal, engine identity and execution evidence.
+ * Runs provider inference and response-quality evaluation as two dependent specialist
+ * engines. The persisted evaluator in the route still records the final turn and any
+ * owner-review proposal; this preflight runs before the response can be delivered.
  */
 export async function executeCognitiveChatTurn(
   env: Env,
   request: InferenceRequest,
-  options: RoutedInferenceOptions
-): Promise<RoutedInferenceResult> {
+  options: CognitiveChatOptions
+): Promise<CognitiveChatResult> {
   const now = new Date().toISOString();
   const goal: CognitiveGoal = {
     id: crypto.randomUUID(),
@@ -30,57 +51,94 @@ export async function executeCognitiveChatTurn(
       "Respect owner authorization and configured provider budgets.",
       "Use existing provider failover and outage policy.",
       "Do not claim external actions that were not verified.",
+      "Evaluate generated output for quality and credential-like secret leakage before delivery.",
     ],
     createdAt: now,
   };
-  const routerEngine: CognitiveEngine<
+  type InferenceOutcome =
     | { ok: true; result: RoutedInferenceResult }
-    | { ok: false; error: unknown }
-  > = {
+    | { ok: false; error: unknown };
+  type EvaluationOutcome =
+    | { ok: true; result: RoutedInferenceResult; evaluation: ReturnType<typeof evaluateResponseQuality> }
+    | { ok: false; error: unknown };
+
+  const routerEngine: CognitiveEngine<InferenceOutcome> = {
     descriptor: {
       id: "inference.router",
-      version: "1.0.0",
+      version: "1.1.0",
       capabilities: ["text-inference", "provider-selection", "provider-failover"],
       status: "ready",
     },
     execute: async (_input, context) => {
       try {
         return {
-          ok: true as const,
+          ok: true,
           result: await executeRoutedInference(env, request, {
             ...options,
             ownerId: context.ownerId,
           }),
         };
       } catch (error) {
-        // Preserve provider/Drive/HTTP error identity for existing route error mapping.
-        return { ok: false as const, error };
+        return { ok: false, error };
       }
     },
   };
+
+  const evaluatorEngine: CognitiveEngine<EvaluationOutcome> = {
+    descriptor: {
+      id: "response.quality",
+      version: "1.0.0",
+      capabilities: ["response-quality-scoring", "secret-echo-detection", "evidence-coverage"],
+      status: "ready",
+    },
+    execute: async (_input, context) => {
+      const inference = context.dependencyOutputs.inference as InferenceOutcome | undefined;
+      if (!inference) throw new Error("Response evaluator did not receive inference output.");
+      if (!inference.ok) return inference;
+      return {
+        ok: true,
+        result: inference.result,
+        evaluation: evaluateCognitiveChatOutput({
+          prompt: options.promptText,
+          reply: inference.result.response.text,
+          finishReason: inference.result.response.finishReason,
+          sourceCount: options.sourceCount ?? 0,
+          retrievedMemoryCount: options.retrievedMemoryCount ?? 0,
+        }),
+      };
+    },
+  };
+
   const report = await executeCognitivePlan({
     schemaVersion: 1,
     goal,
     createdAt: now,
-    steps: [{
-      id: "inference",
-      engineId: routerEngine.descriptor.id,
-      input: { promptLength: options.promptText.length },
-    }],
-  }, [routerEngine], { signal: options.signal, maxSteps: 1 });
+    steps: [
+      {
+        id: "inference",
+        engineId: routerEngine.descriptor.id,
+        input: { promptLength: options.promptText.length },
+      },
+      {
+        id: "quality",
+        engineId: evaluatorEngine.descriptor.id,
+        input: {},
+        dependsOn: ["inference"],
+      },
+    ],
+  }, [routerEngine, evaluatorEngine], {
+    signal: options.signal,
+    maxSteps: 2,
+  });
+
   if (report.status !== "completed") {
     throw new Error(`Cognitive Core chat execution ended with status: ${report.status}`);
   }
-  const outcome = report.outputs.inference as
-    | { ok: true; result: RoutedInferenceResult }
-    | { ok: false; error: unknown }
-    | undefined;
-  if (!outcome) {
-    throw new Error("Cognitive Core did not produce an inference outcome.");
-  }
+  const outcome = report.outputs.quality as EvaluationOutcome | undefined;
+  if (!outcome) throw new Error("Cognitive Core did not produce a quality evaluation outcome.");
   if (!outcome.ok) throw outcome.error;
-  if (!outcome.result.response || !outcome.result.routing) {
-    throw new Error("Cognitive Core did not produce a valid routed inference result.");
+  if (!outcome.result.response || !outcome.result.routing || !outcome.evaluation) {
+    throw new Error("Cognitive Core did not produce a valid evaluated inference result.");
   }
-  return outcome.result;
+  return { ...outcome.result, qualityEvaluation: outcome.evaluation };
 }
