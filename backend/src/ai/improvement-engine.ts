@@ -1268,17 +1268,41 @@ export async function generateAndValidateCodeChange(
       }
     );
     const parsed = routed.response.parsedJson as {
-      diff_summary?: string;
-      files?: Array<{ path?: string; action?: string; content?: string }>;
+      diff_summary?: unknown;
+      files?: unknown;
     } | undefined;
-    diffSummary = parsed?.diff_summary ?? diffSummary;
-    candidateChanges = (parsed?.files ?? [])
-      .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"))
-      .map((f) => ({
-        path: f.path!,
-        action: f.action as FileChangeCandidate["action"],
-        content: typeof f.content === "string" ? f.content : undefined,
-      }));
+    if (
+      !parsed ||
+      typeof parsed.diff_summary !== "string" ||
+      parsed.diff_summary.trim().length === 0 ||
+      !Array.isArray(parsed.files) ||
+      parsed.files.length === 0
+    ) {
+      throw new Error("Gemini code-generation response did not contain a non-empty diff_summary and files array.");
+    }
+    const validFiles = parsed.files.every((file) => {
+      if (typeof file !== "object" || file === null || Array.isArray(file)) return false;
+      const entry = file as Record<string, unknown>;
+      return (
+        typeof entry.path === "string" &&
+        entry.path.trim().length > 0 &&
+        (entry.action === "create" || entry.action === "update") &&
+        typeof entry.content === "string"
+      );
+    });
+    if (!validFiles) {
+      throw new Error("Gemini code-generation response contained an invalid file entry; refusing to discard or guess fields.");
+    }
+    diffSummary = parsed.diff_summary;
+    candidateChanges = (parsed.files as Array<{
+      path: string;
+      action: "create" | "update";
+      content: string;
+    }>).map((file) => ({
+      path: file.path,
+      action: file.action,
+      content: file.content,
+    }));
     providerName = routed.routing.selected_provider;
     modelName = routed.response.model;
   }
