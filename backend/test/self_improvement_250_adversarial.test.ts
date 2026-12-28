@@ -825,13 +825,14 @@ test("10. expired task leases recover safely without duplicating or losing work"
   assert.equal(row?.checkpoint_json, checkpoint);
 
   // Exercise every backoff tier and the terminal-attempt path, not only attempt 1.
+  // The persisted task contract caps max_attempts at 6; exercise every
+  // reachable backoff tier and terminal exhaustion without violating that schema.
   const cases = [
-    { attempt: 2, maxAttempts: 10, delay: 10_000 },
-    { attempt: 3, maxAttempts: 10, delay: 20_000 },
-    { attempt: 4, maxAttempts: 10, delay: 40_000 },
-    { attempt: 5, maxAttempts: 10, delay: 80_000 },
-    { attempt: 6, maxAttempts: 10, delay: 160_000 },
-    { attempt: 7, maxAttempts: 10, delay: 300_000 },
+    { attempt: 2, maxAttempts: 6, delay: 10_000 },
+    { attempt: 3, maxAttempts: 6, delay: 20_000 },
+    { attempt: 4, maxAttempts: 6, delay: 40_000 },
+    { attempt: 5, maxAttempts: 6, delay: 80_000 },
+    { attempt: 6, maxAttempts: 6, delay: null },
     { attempt: 3, maxAttempts: 3, delay: null },
   ];
   const matrix: Array<{ id: string; attempt: number; delay: number | null }> = [];
