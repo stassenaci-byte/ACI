@@ -1648,9 +1648,9 @@ export async function runMissionSchedulerStep(
   const ownsLease = async (): Promise<boolean> => {
     const active = await env.DB
       .prepare(
-        "SELECT id FROM improvement_tasks WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ? LIMIT 1"
+        "SELECT id FROM improvement_tasks WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ? AND locked_until IS NOT NULL AND locked_until > ? LIMIT 1"
       )
-      .bind(task.id, ownerId, leaseOwner)
+      .bind(task.id, ownerId, leaseOwner, Date.now())
       .first<{ id: string }>();
     return Boolean(active);
   };
