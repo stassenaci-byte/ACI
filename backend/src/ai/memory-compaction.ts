@@ -31,36 +31,25 @@ export function compactMemoryEvidence(
 
   for (const item of candidates.slice(0, 120)) {
     if (item.archived_at !== null || item.verification_status === "disputed" || item.verification_status === "deprecated") continue;
-    const raw = \`\${item.title}\n\${item.content}\`;
-    if (detectPromptInjection(raw).length > 0) {
-      quarantinedCount++;
-      continue;
-    }
+    const raw = item.title + "\n" + item.content;
+    if (detectPromptInjection(raw).length > 0) { quarantinedCount++; continue; }
     const title = sanitizeSecretText(item.title, options.extraSecrets).replace(/\s+/g, " ").trim().slice(0, 180);
     const content = sanitizeSecretText(item.content, options.extraSecrets).replace(/\s+/g, " ").trim().slice(0, 1200);
     if (!title || !content) continue;
-    const normalized = \`\${title.toLowerCase()}|\${content.toLowerCase()}\`.replace(/[^a-z0-9]+/g, " ").trim();
-    if (seen.has(normalized)) {
-      duplicateCount++;
-      continue;
-    }
+    const normalized = (title.toLowerCase() + "|" + content.toLowerCase()).replace(/[^a-z0-9]+/g, " ").trim();
+    if (seen.has(normalized)) { duplicateCount++; continue; }
     seen.add(normalized);
     const safeSourceRef = sanitizeSecretText(item.source_ref ?? "owner-memory", options.extraSecrets).replace(/[\r\n]/g, " ").slice(0, 160);
-    const line = \`- [source_id=\${item.id}; source_type=\${item.source_type}; verification=\${item.verification_status}; confidence=\${item.confidence}; source_ref=\${safeSourceRef}] \${title}: \${content}\`;
+    const line = "- [source_id=" + item.id + "; source_type=" + item.source_type + "; verification=" + item.verification_status + "; confidence=" + item.confidence + "; source_ref=" + safeSourceRef + "] " + title + ": " + content;
     if (used + line.length + 1 > maxChars) break;
-    lines.push(line);
-    sourceIds.push(item.id);
-    used += line.length + 1;
+    lines.push(line); sourceIds.push(item.id); used += line.length + 1;
     if (sourceIds.length >= maxSources) break;
   }
 
   const content = sourceIds.length >= 2 ? [header, ...lines].join("\n") : "";
   // FNV-1a is a stable idempotency fingerprint, not a security hash.
   let hash = 0x811c9dc5;
-  for (const char of sourceIds.join("|") + "|" + content) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 0x01000193);
-  }
+  for (const char of sourceIds.join("|") + "|" + content) { hash ^= char.charCodeAt(0); hash = Math.imul(hash, 0x01000193); }
   const fingerprint = (hash >>> 0).toString(16).padStart(8, "0");
   return { content, sourceIds, duplicateCount, quarantinedCount, fingerprint };
 }
