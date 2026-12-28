@@ -33,7 +33,7 @@ import {
   type ProposalSeverity,
   type TaskType,
 } from "../db/improvements.js";
-import { runSafetyGuardBenchmark } from "../ai/improvement-benchmarks.js";
+import { runAllEngineeringBenchmarks, runSafetyGuardBenchmark } from "../ai/improvement-benchmarks.js";
 import {
   DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD,
   analyzeRepositoryAndDiscover,
@@ -49,6 +49,7 @@ import {
 import {
   analyzeChangeImpact,
   buildRepositoryDependencyGraph,
+  classifyFileProvenance,
   summarizeDependencyGraph,
 } from "../ai/improvement-intelligence.js";
 import { runTenStagePipelineReview } from "../ai/improvement-pipeline.js";
@@ -809,8 +810,12 @@ export async function handleGetBenchmarks(ctx: RouteContext): Promise<Response> 
   if (!auth.ok) return auth.response;
 
   const operational = await computeOperationalBenchmarks(ctx.env.DB, auth.owner.ownerId);
-  const safetyGuard = runSafetyGuardBenchmark();
-  return jsonOk({ operational, safety_guard: safetyGuard });
+  const fullReport = await runAllEngineeringBenchmarks();
+  return jsonOk({
+    operational,
+    safety_guard: fullReport.safety_guard,
+    engine_benchmarks: fullReport,
+  });
 }
 
 export async function handleSearchLearning(ctx: RouteContext): Promise<Response> {
@@ -888,12 +893,17 @@ export async function handleGetIntelligence(ctx: RouteContext): Promise<Response
       listProposals(ctx.env.DB, auth.owner.ownerId, { limit: 30 }),
     ]);
     const graph = buildRepositoryDependencyGraph(cachedFiles);
+    const provenance = classifyFileProvenance(graph, {
+      cachedPaths: cachedFiles.filter((f) => Boolean(f.content)).map((f) => f.path),
+      uninspectedPaths: cachedFiles.filter((f) => !f.content).map((f) => f.path),
+    });
     const safetyBenchmark = runSafetyGuardBenchmark();
 
     return jsonOk({
       engine_version: "2.0.0",
       worthwhile_priority_threshold: DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD,
       dependency_graph: summarizeDependencyGraph(graph),
+      file_provenance: provenance,
       epistemic_memory: memorySummary,
       safety_benchmark: {
         total_cases: safetyBenchmark.totalCases,

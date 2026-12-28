@@ -483,11 +483,16 @@ export async function runTenStagePipelineReview(
   };
 
   // Stage 3 — Planner
-  const planObj = (proposal.plan ?? null) as { approach?: unknown; steps?: unknown } | null;
+  const planObj = (proposal.plan ?? null) as {
+    approach?: unknown;
+    recommended_approach?: unknown;
+    steps?: unknown;
+  } | null;
   const planSteps = Array.isArray(planObj?.steps) ? planObj.steps : [];
-  const hasPlan = Boolean(
-    planObj && ((typeof planObj.approach === "string" && planObj.approach.trim().length > 0) || planSteps.length > 0)
-  );
+  const hasApproach =
+    (typeof planObj?.recommended_approach === "string" && planObj.recommended_approach.trim().length > 0) ||
+    (typeof planObj?.approach === "string" && planObj.approach.trim().length > 0);
+  const hasPlan = Boolean(planObj && (hasApproach || planSteps.length > 0));
   const stage3: PipelineStageResult = {
     stage: "planner",
     order: 3,

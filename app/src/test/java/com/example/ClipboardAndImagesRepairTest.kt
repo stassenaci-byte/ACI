@@ -411,19 +411,23 @@ class ClipboardAndImagesRepairTest {
                 )
             )
         )
-        repo.saveLocalTurn(convId, localTurn)
+        try {
+            repo.saveLocalTurn(convId, localTurn)
 
-        // Simulate remote server reload where D1 turn lacks retrievedImages/toolInvocations
-        val remoteBareTurn = localTurn.copy(retrievedImages = emptyList(), toolInvocations = emptyList())
-        val merged = repo.reconcileRemoteTurns(convId, listOf(remoteBareTurn))
-        assertEquals(1, merged.size)
-        assertEquals(1, merged[0].retrievedImages.size)
-        assertEquals("Windhoek View", merged[0].retrievedImages[0].title)
-        assertEquals(1, merged[0].toolInvocations.size)
-        assertEquals("images.search", merged[0].toolInvocations[0].tool)
+            // Simulate remote server reload where D1 turn lacks retrievedImages/toolInvocations
+            val remoteBareTurn = localTurn.copy(retrievedImages = emptyList(), toolInvocations = emptyList())
+            val merged = repo.reconcileRemoteTurns(convId, listOf(remoteBareTurn))
+            assertEquals(1, merged.size)
+            assertEquals(1, merged[0].retrievedImages.size)
+            assertEquals("Windhoek View", merged[0].retrievedImages[0].title)
+            assertEquals(1, merged[0].toolInvocations.size)
+            assertEquals("images.search", merged[0].toolInvocations[0].tool)
 
-        val reloaded = repo.getTurnsForConversation(convId)
-        assertNotNull(reloaded.firstOrNull())
-        assertEquals(1, reloaded[0].retrievedImages.size)
+            val reloaded = repo.getTurnsForConversation(convId)
+            assertNotNull(reloaded.firstOrNull())
+            assertEquals(1, reloaded[0].retrievedImages.size)
+        } finally {
+            repo.clearAllOnSignOut()
+        }
     }
 }

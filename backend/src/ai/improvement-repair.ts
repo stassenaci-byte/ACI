@@ -657,6 +657,37 @@ export async function diagnoseAndRepairProposalFromCi(
         title: `CI Verified: ${proposal.title}`,
         summary: ci.failingStepSummary,
       });
+      // Promote latest pending repair hypothesis (if any) to verified succeeded
+      try {
+        const pendingRes = await env.DB
+          .prepare(
+            `SELECT id, title, evidence_json FROM improvement_learning_records
+             WHERE owner_id = ? AND proposal_id = ? AND record_type = 'lesson'
+             ORDER BY created_at DESC LIMIT 10`
+          )
+          .bind(ownerId, proposalId)
+          .all<{ id: string; title: string; evidence_json: string }>();
+        for (const row of pendingRes.results) {
+          const ev = JSON.parse(row.evidence_json || "{}") as Record<string, unknown>;
+          if (typeof ev.strategy_fingerprint === "string" && ev.strategy_status === "pending_ci_verification") {
+            await insertLearningRecord(env.DB, {
+              ownerId,
+              proposalId,
+              recordType: "success",
+              epistemicStatus: "verified_fact",
+              title: `Verified repair strategy: ${row.title.replace(/^Repair strategy applied:\s*/i, "")}`,
+              summary: `CI passed after committing this repair strategy (${headSha?.slice(0, 7) ?? "head"}).`,
+              strategyFingerprint: ev.strategy_fingerprint,
+              strategyOutcome: "succeeded",
+              supersedesId: row.id,
+              confidence: 0.92,
+            });
+            break;
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
       return {
         outcome: "already_passing",
         attemptNumber: priorAttempts,
@@ -767,6 +798,42 @@ export async function diagnoseAndRepairProposalFromCi(
       failureRootCause: rootCause,
       verificationPlan,
     };
+  }
+
+  // If a prior committed repair hypothesis is still awaiting verification and CI failed again,
+  // record it honestly as a FAILED strategy fingerprint so the next attempt suppresses it.
+  try {
+    const pendingRes = await env.DB
+      .prepare(
+        `SELECT id, title, evidence_json FROM improvement_learning_records
+         WHERE owner_id = ? AND proposal_id = ? AND record_type = 'lesson'
+         ORDER BY created_at DESC LIMIT 10`
+      )
+      .bind(ownerId, proposalId)
+      .all<{ id: string; title: string; evidence_json: string }>();
+    const alreadyFailedSet = new Set(await listFailedRepairStrategyFingerprints(env.DB, ownerId, proposalId));
+    for (const row of pendingRes.results) {
+      const ev = JSON.parse(row.evidence_json || "{}") as Record<string, unknown>;
+      const fp = typeof ev.strategy_fingerprint === "string" ? ev.strategy_fingerprint : "";
+      if (fp && ev.strategy_status === "pending_ci_verification" && !alreadyFailedSet.has(fp)) {
+        await insertLearningRecord(env.DB, {
+          ownerId,
+          proposalId,
+          recordType: "failure",
+          epistemicStatus: "failed_assumption",
+          title: `Failed repair strategy: ${row.title.replace(/^Repair strategy applied:\s*/i, "")}`,
+          summary: `CI still failed (${rootCause.category}) after applying this strategy; suppressing from future retries.`,
+          referencedFiles: proposal.target_files,
+          strategyFingerprint: fp,
+          strategyOutcome: "failed",
+          supersedesId: row.id,
+          confidence: 0.9,
+        });
+        alreadyFailedSet.add(fp);
+      }
+    }
+  } catch {
+    // Non-fatal
   }
 
   // Generate competing hypotheses & suppress strategies that already failed for this failure class
@@ -993,6 +1060,20 @@ export async function diagnoseAndRepairProposalFromCi(
         outcome: "blocked_policy",
       });
       await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId, status: "blocked" });
+      if (hypothesisPlan.selected?.fingerprint) {
+        await insertLearningRecord(env.DB, {
+          ownerId,
+          proposalId,
+          recordType: "failure",
+          epistemicStatus: "failed_assumption",
+          title: `Policy-blocked repair strategy: ${hypothesisPlan.selected.strategyKey}`,
+          summary: `Repair patch was blocked by safety/test/dependency guardrails and suppressed from repetition.`,
+          referencedFiles: repairChanges.map((c) => c.path),
+          strategyFingerprint: hypothesisPlan.selected.fingerprint,
+          strategyOutcome: "failed",
+          confidence: 0.95,
+        });
+      }
       await appendAuditEvent(env.DB, {
         ownerId,
         eventType: "repair_blocked_policy",
@@ -1121,7 +1202,8 @@ export async function diagnoseAndRepairProposalFromCi(
       summary: `Committed repair #${attemptNumber} for ${rootCause.category} on ${commit.filesCommitted.join(", ")}. Awaiting CI re-verification.`,
       referencedFiles: commit.filesCommitted,
       strategyFingerprint: hypothesisPlan.selected?.fingerprint ?? null,
-      strategyOutcome: "succeeded",
+      strategyOutcome: null,
+      evidence: { strategy_status: "pending_ci_verification", attempt_number: attemptNumber },
       versionRef: commit.commitSha,
       confidence: 0.65,
     });

@@ -31,7 +31,10 @@ data class LocalBackupImportResult(
     val conversationsMerged: Int,
     val turnsMerged: Int,
     val memoriesMerged: Int,
-    val stagedFilesMerged: Int
+    val stagedFilesMerged: Int,
+    val conflictsSkippedNewerKept: Int = 0,
+    val duplicatesIgnored: Int = 0,
+    val malformedRowsSkipped: Int = 0
 )
 
 /**
@@ -128,43 +131,112 @@ object LocalBackupExporter {
 
     /**
      * Non-destructively merges a previously exported ACI local backup JSON into Room.
-     * Never clears or deletes existing records.
+     * Never clears or deletes existing records, preserves newer local revisions on conflict,
+     * deduplicates duplicate IDs inside the payload, and preserves turn images/tool metadata.
      */
     suspend fun mergeBackupJson(context: Context, rawJson: String): LocalBackupImportResult =
         withContext(Dispatchers.IO) {
-            val root = JSONObject(rawJson)
+            require(rawJson.isNotBlank()) { "Backup JSON is empty." }
+            val root = runCatching { JSONObject(rawJson) }.getOrElse { err ->
+                throw IllegalArgumentException("Backup file is corrupted or invalid JSON: ${err.message}")
+            }
             val version = root.optInt("schema_version", -1)
             require(version == BACKUP_SCHEMA_VERSION) {
                 "Unsupported backup schema_version: $version"
             }
 
             val db = AciDatabase.getInstance(context.applicationContext)
+            val sqlite = db.openHelper.readableDatabase
             val chatDao = db.cachedChatDao()
             val memoryDao = db.cachedMemoryDao()
             val fileDao = db.stagedFileDao()
 
+            val existingConvTimestamps = queryTimestampMap(sqlite, "cached_conversations", "id", "updatedAtMillis")
+            val existingTurnTimestamps = queryTimestampMap(sqlite, "cached_turns", "localId", "timestampMillis")
+            val existingTurnRichData = queryTurnRichDataMap(sqlite)
+            val existingMemTimestamps = queryTimestampMap(sqlite, "cached_memory_items", "id", "updatedAtMillis")
+            val existingFileTimestamps = queryTimestampMap(sqlite, "staged_files", "id", "addedAtMillis")
+
+            var conflictsSkipped = 0
+            var duplicatesIgnored = 0
+            var malformedSkipped = 0
+
             val convArr = root.optJSONArray("conversations") ?: JSONArray()
-            val convEntities = (0 until convArr.length()).mapNotNull { i ->
-                val o = convArr.optJSONObject(i) ?: return@mapNotNull null
-                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                CachedConversationEntity(
+            val convMap = linkedMapOf<String, CachedConversationEntity>()
+            for (i in 0 until convArr.length()) {
+                val o = convArr.optJSONObject(i)
+                if (o == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val id = o.optString("id").trim().takeIf { it.isNotEmpty() }
+                if (id == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val incomingTs = o.optLong("updatedAtMillis", 0L)
+                val existingInBatch = convMap[id]
+                if (existingInBatch != null) {
+                    duplicatesIgnored++
+                    if (incomingTs <= existingInBatch.updatedAtMillis) continue
+                }
+                val existingDbTs = existingConvTimestamps[id]
+                if (existingDbTs != null && incomingTs < existingDbTs) {
+                    conflictsSkipped++
+                    continue
+                }
+                convMap[id] = CachedConversationEntity(
                     id = id,
                     title = o.optString("title", "Conversation"),
                     defaultModel = o.optNullableString("defaultModel"),
                     turnCount = o.optInt("turnCount", 0),
                     lastMessagePreview = o.optNullableString("lastMessagePreview"),
                     archived = o.optInt("archived", 0) != 0,
-                    updatedAtMillis = o.optLong("updatedAtMillis", 0L)
+                    updatedAtMillis = incomingTs
                 )
             }
+            val convEntities = convMap.values.toList()
             if (convEntities.isNotEmpty()) chatDao.upsertConversations(convEntities)
 
             val turnArr = root.optJSONArray("turns") ?: JSONArray()
-            val turnEntities = (0 until turnArr.length()).mapNotNull { i ->
-                val o = turnArr.optJSONObject(i) ?: return@mapNotNull null
-                val localId = o.optString("localId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val convId = o.optString("conversationId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                CachedTurnEntity(
+            val turnMap = linkedMapOf<String, CachedTurnEntity>()
+            for (i in 0 until turnArr.length()) {
+                val o = turnArr.optJSONObject(i)
+                if (o == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val localId = o.optString("localId").trim().takeIf { it.isNotEmpty() }
+                val convId = o.optString("conversationId").trim().takeIf { it.isNotEmpty() }
+                if (localId == null || convId == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val incomingTs = o.optLong("timestampMillis", 0L)
+                val existingInBatch = turnMap[localId]
+                if (existingInBatch != null) {
+                    duplicatesIgnored++
+                    if (incomingTs <= existingInBatch.timestampMillis) continue
+                }
+                val existingDbTs = existingTurnTimestamps[localId]
+                if (existingDbTs != null && incomingTs < existingDbTs) {
+                    conflictsSkipped++
+                    continue
+                }
+                val existingRich = existingTurnRichData[localId]
+                val incomingImages = o.optString("retrievedImagesJson", "[]").ifBlank { "[]" }
+                val incomingTools = o.optString("toolInvocationsJson", "[]").ifBlank { "[]" }
+                val preservedImages = if (incomingImages == "[]" && existingRich != null && existingRich.first != "[]") {
+                    existingRich.first
+                } else {
+                    incomingImages
+                }
+                val preservedTools = if (incomingTools == "[]" && existingRich != null && existingRich.second != "[]") {
+                    existingRich.second
+                } else {
+                    incomingTools
+                }
+                turnMap[localId] = CachedTurnEntity(
                     localId = localId,
                     serverTurnId = o.optNullableString("serverTurnId"),
                     clientMessageId = o.optNullableString("clientMessageId"),
@@ -172,7 +244,7 @@ object LocalBackupExporter {
                     role = o.optString("role", "User"),
                     content = o.optString("content", ""),
                     attachedFileNamesJson = o.optString("attachedFileNamesJson", "[]"),
-                    timestampMillis = o.optLong("timestampMillis", 0L),
+                    timestampMillis = incomingTs,
                     status = o.optString("status", "Sent"),
                     errorDetail = o.optNullableString("errorDetail"),
                     model = o.optNullableString("model"),
@@ -188,16 +260,39 @@ object LocalBackupExporter {
                     evalFlagsJson = o.optNullableString("evalFlagsJson"),
                     evalIssuesJson = o.optNullableString("evalIssuesJson"),
                     evalProposalId = o.optNullableString("evalProposalId"),
-                    retrievedMemoryCount = o.optInt("retrievedMemoryCount", 0)
+                    retrievedMemoryCount = o.optInt("retrievedMemoryCount", 0),
+                    retrievedImagesJson = preservedImages,
+                    toolInvocationsJson = preservedTools
                 )
             }
+            val turnEntities = turnMap.values.toList()
             if (turnEntities.isNotEmpty()) chatDao.upsertTurns(turnEntities)
 
             val memArr = root.optJSONArray("memory_items") ?: JSONArray()
-            val memEntities = (0 until memArr.length()).mapNotNull { i ->
-                val o = memArr.optJSONObject(i) ?: return@mapNotNull null
-                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                CachedMemoryEntity(
+            val memMap = linkedMapOf<String, CachedMemoryEntity>()
+            for (i in 0 until memArr.length()) {
+                val o = memArr.optJSONObject(i)
+                if (o == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val id = o.optString("id").trim().takeIf { it.isNotEmpty() }
+                if (id == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val incomingTs = o.optLong("updatedAtMillis", 0L)
+                val existingInBatch = memMap[id]
+                if (existingInBatch != null) {
+                    duplicatesIgnored++
+                    if (incomingTs <= existingInBatch.updatedAtMillis) continue
+                }
+                val existingDbTs = existingMemTimestamps[id]
+                if (existingDbTs != null && incomingTs < existingDbTs) {
+                    conflictsSkipped++
+                    continue
+                }
+                memMap[id] = CachedMemoryEntity(
                     id = id,
                     memoryType = o.optString("memoryType", "Note"),
                     title = o.optString("title", "Memory"),
@@ -207,36 +302,96 @@ object LocalBackupExporter {
                     confidence = o.optInt("confidence", 80),
                     verificationStatus = o.optString("verificationStatus", "Unverified"),
                     tagsJson = o.optString("tagsJson", "[]"),
-                    updatedAtMillis = o.optLong("updatedAtMillis", 0L),
+                    updatedAtMillis = incomingTs,
                     syncedWithCloud = o.optInt("syncedWithCloud", 0) != 0
                 )
             }
+            val memEntities = memMap.values.toList()
             if (memEntities.isNotEmpty()) memoryDao.upsertAll(memEntities)
 
             val fileArr = root.optJSONArray("staged_files") ?: JSONArray()
-            val fileEntities = (0 until fileArr.length()).mapNotNull { i ->
-                val o = fileArr.optJSONObject(i) ?: return@mapNotNull null
-                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val uri = o.optString("uriString").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                StagedFileEntity(
+            val fileMap = linkedMapOf<String, StagedFileEntity>()
+            for (i in 0 until fileArr.length()) {
+                val o = fileArr.optJSONObject(i)
+                if (o == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val id = o.optString("id").trim().takeIf { it.isNotEmpty() }
+                val uri = o.optString("uriString").trim().takeIf { it.isNotEmpty() }
+                if (id == null || uri == null) {
+                    malformedSkipped++
+                    continue
+                }
+                val incomingTs = o.optLong("addedAtMillis", 0L)
+                val existingInBatch = fileMap[id]
+                if (existingInBatch != null) {
+                    duplicatesIgnored++
+                    if (incomingTs <= existingInBatch.addedAtMillis) continue
+                }
+                val existingDbTs = existingFileTimestamps[id]
+                if (existingDbTs != null && incomingTs < existingDbTs) {
+                    conflictsSkipped++
+                    continue
+                }
+                fileMap[id] = StagedFileEntity(
                     id = id,
                     uriString = uri,
                     displayName = o.optString("displayName", "file"),
                     mimeType = o.optString("mimeType", "application/octet-stream"),
                     sizeBytes = o.optLong("sizeBytes", 0L),
-                    addedAtMillis = o.optLong("addedAtMillis", 0L),
+                    addedAtMillis = incomingTs,
                     syncState = o.optString("syncState", "StagedLocally")
                 )
             }
+            val fileEntities = fileMap.values.toList()
             if (fileEntities.isNotEmpty()) fileDao.upsertAll(fileEntities)
 
             LocalBackupImportResult(
                 conversationsMerged = convEntities.size,
                 turnsMerged = turnEntities.size,
                 memoriesMerged = memEntities.size,
-                stagedFilesMerged = fileEntities.size
+                stagedFilesMerged = fileEntities.size,
+                conflictsSkippedNewerKept = conflictsSkipped,
+                duplicatesIgnored = duplicatesIgnored,
+                malformedRowsSkipped = malformedSkipped
             )
         }
+
+    private fun queryTimestampMap(
+        db: androidx.sqlite.db.SupportSQLiteDatabase,
+        table: String,
+        idColumn: String,
+        tsColumn: String
+    ): Map<String, Long> {
+        val out = hashMapOf<String, Long>()
+        runCatching {
+            db.query("SELECT $idColumn, $tsColumn FROM $table").use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    out[id] = cursor.getLong(1)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun queryTurnRichDataMap(
+        db: androidx.sqlite.db.SupportSQLiteDatabase
+    ): Map<String, Pair<String, String>> {
+        val out = hashMapOf<String, Pair<String, String>>()
+        runCatching {
+            db.query("SELECT localId, retrievedImagesJson, toolInvocationsJson FROM cached_turns").use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    val imgs = cursor.getString(1)?.ifBlank { "[]" } ?: "[]"
+                    val tools = cursor.getString(2)?.ifBlank { "[]" } ?: "[]"
+                    out[id] = imgs to tools
+                }
+            }
+        }
+        return out
+    }
 
     private fun directorySizeBytes(dir: File): Long {
         if (!dir.exists()) return 0L

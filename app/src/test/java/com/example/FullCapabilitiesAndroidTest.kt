@@ -227,105 +227,210 @@ class FullCapabilitiesAndroidTest {
     fun localBackupExporter_exportsAndMergesNonDestructively() = runTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val db = AciDatabase.getInstance(context)
-        db.cachedChatDao().upsertConversations(
-            listOf(
-                CachedConversationEntity(
-                    id = "conv-local-1",
-                    title = "Local Persistence Chat",
-                    defaultModel = "gemini-3.5-flash-lite",
-                    turnCount = 1,
-                    lastMessagePreview = "Remember my Namibia goal",
-                    archived = false,
-                    updatedAtMillis = 5000L
+        db.cachedChatDao().clearAllTurns()
+        db.cachedChatDao().clearAllConversations()
+        db.cachedMemoryDao().clearAll()
+        db.stagedFileDao().clearAll()
+        try {
+            db.cachedChatDao().upsertConversations(
+                listOf(
+                    CachedConversationEntity(
+                        id = "conv-local-1",
+                        title = "Local Persistence Chat",
+                        defaultModel = "gemini-3.5-flash-lite",
+                        turnCount = 1,
+                        lastMessagePreview = "Remember my Namibia goal",
+                        archived = false,
+                        updatedAtMillis = 5000L
+                    )
                 )
             )
-        )
-        db.cachedChatDao().upsertTurn(
-            CachedTurnEntity(
-                localId = "turn-local-1",
-                serverTurnId = null,
-                clientMessageId = "cid-1",
-                conversationId = "conv-local-1",
-                role = "User",
-                content = "Remember my Namibia goal",
-                attachedFileNamesJson = "[]",
-                timestampMillis = 5000L,
-                status = "Sent",
-                errorDetail = null,
-                model = null,
-                promptTokens = null,
-                candidatesTokens = null,
-                totalTokens = null,
-                latencyMs = null,
-                sourcesJson = "[]",
-                warningsJson = "[]",
-                savedToDriveFileName = null,
-                evalScore = null,
-                evalVerdict = null,
-                evalFlagsJson = null,
-                evalIssuesJson = null,
-                evalProposalId = null,
-                retrievedMemoryCount = 0
-            )
-        )
-        db.cachedMemoryDao().upsert(
-            CachedMemoryEntity(
-                id = "mem-local-1",
-                memoryType = "Goal",
-                title = "Zero-Cost Stack",
-                content = "Keep hosting free.",
-                sourceType = "owner",
-                sourceRef = null,
-                confidence = 95,
-                verificationStatus = "Verified",
-                tagsJson = "[\"budget\"]",
-                updatedAtMillis = 5000L,
-                syncedWithCloud = false
-            )
-        )
-        db.stagedFileDao().upsertAll(
-            listOf(
-                StagedFileEntity(
-                    id = "file-local-1",
-                    uriString = "content://example/doc.txt",
-                    displayName = "doc.txt",
-                    mimeType = "text/plain",
-                    sizeBytes = 128L,
-                    addedAtMillis = 5000L,
-                    syncState = "StagedLocally"
+            db.cachedChatDao().upsertTurn(
+                CachedTurnEntity(
+                    localId = "turn-local-1",
+                    serverTurnId = null,
+                    clientMessageId = "cid-1",
+                    conversationId = "conv-local-1",
+                    role = "User",
+                    content = "Remember my Namibia goal",
+                    attachedFileNamesJson = "[]",
+                    timestampMillis = 5000L,
+                    status = "Sent",
+                    errorDetail = null,
+                    model = null,
+                    promptTokens = null,
+                    candidatesTokens = null,
+                    totalTokens = null,
+                    latencyMs = null,
+                    sourcesJson = "[]",
+                    warningsJson = "[]",
+                    savedToDriveFileName = null,
+                    evalScore = null,
+                    evalVerdict = null,
+                    evalFlagsJson = null,
+                    evalIssuesJson = null,
+                    evalProposalId = null,
+                    retrievedMemoryCount = 0,
+                    retrievedImagesJson = """[{"id":"wm_99"}]""",
+                    toolInvocationsJson = """[{"tool":"images.search"}]"""
                 )
             )
-        )
-
-        val backupJson = LocalBackupExporter.buildBackupJson(context, nowMillis = 9999L)
-        assertTrue(backupJson.contains("Local Persistence Chat"))
-        assertTrue(backupJson.contains("Zero-Cost Stack"))
-
-        // Add another local conversation, then merge backup -> neither record is deleted
-        db.cachedChatDao().upsertConversations(
-            listOf(
-                CachedConversationEntity(
-                    id = "conv-local-2",
-                    title = "Kept Conversation",
-                    defaultModel = null,
-                    turnCount = 0,
-                    lastMessagePreview = null,
-                    archived = false,
-                    updatedAtMillis = 6000L
+            db.cachedMemoryDao().upsert(
+                CachedMemoryEntity(
+                    id = "mem-local-1",
+                    memoryType = "Goal",
+                    title = "Zero-Cost Stack",
+                    content = "Keep hosting free.",
+                    sourceType = "owner",
+                    sourceRef = null,
+                    confidence = 95,
+                    verificationStatus = "Verified",
+                    tagsJson = "[\"budget\"]",
+                    updatedAtMillis = 5000L,
+                    syncedWithCloud = false
                 )
             )
-        )
+            db.stagedFileDao().upsertAll(
+                listOf(
+                    StagedFileEntity(
+                        id = "file-local-1",
+                        uriString = "content://example/doc.txt",
+                        displayName = "doc.txt",
+                        mimeType = "text/plain",
+                        sizeBytes = 128L,
+                        addedAtMillis = 5000L,
+                        syncState = "StagedLocally"
+                    )
+                )
+            )
 
-        val merged = LocalBackupExporter.mergeBackupJson(context, backupJson)
-        assertEquals(1, merged.conversationsMerged)
-        assertEquals(1, merged.turnsMerged)
-        assertEquals(1, merged.memoriesMerged)
-        assertEquals(1, merged.stagedFilesMerged)
+            val backupJson = LocalBackupExporter.buildBackupJson(context, nowMillis = 9999L)
+            assertTrue(backupJson.contains("Local Persistence Chat"))
+            assertTrue(backupJson.contains("Zero-Cost Stack"))
 
-        val usage = LocalBackupExporter.inspectStorageUsage(context)
-        assertTrue(usage.conversationCount >= 2)
-        assertTrue(usage.memoryItemCount >= 1)
-        assertTrue(usage.stagedFileCount >= 1)
+            // Add another local conversation, then merge backup -> neither record is deleted
+            db.cachedChatDao().upsertConversations(
+                listOf(
+                    CachedConversationEntity(
+                        id = "conv-local-2",
+                        title = "Kept Conversation",
+                        defaultModel = null,
+                        turnCount = 0,
+                        lastMessagePreview = null,
+                        archived = false,
+                        updatedAtMillis = 6000L
+                    )
+                )
+            )
+
+            val merged = LocalBackupExporter.mergeBackupJson(context, backupJson)
+            assertEquals(1, merged.conversationsMerged)
+            assertEquals(1, merged.turnsMerged)
+            assertEquals(1, merged.memoriesMerged)
+            assertEquals(1, merged.stagedFilesMerged)
+
+            // Repeated import is idempotent and preserves rich turn metadata
+            val mergedAgain = LocalBackupExporter.mergeBackupJson(context, backupJson)
+            assertEquals(1, mergedAgain.conversationsMerged)
+            val restoredTurn = db.cachedChatDao().getTurnsForConversation("conv-local-1").single()
+            assertTrue(restoredTurn.retrievedImagesJson.contains("wm_99"))
+            assertTrue(restoredTurn.toolInvocationsJson.contains("images.search"))
+
+            val usage = LocalBackupExporter.inspectStorageUsage(context)
+            assertTrue(usage.conversationCount >= 2)
+            assertTrue(usage.memoryItemCount >= 1)
+            assertTrue(usage.stagedFileCount >= 1)
+        } finally {
+            db.cachedChatDao().clearAllTurns()
+            db.cachedChatDao().clearAllConversations()
+            db.cachedMemoryDao().clearAll()
+            db.stagedFileDao().clearAll()
+        }
+    }
+
+    @Test
+    fun localBackupExporter_handlesDuplicatesConflictsMissingSectionsAndCorruptedJson() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = AciDatabase.getInstance(context)
+        db.cachedChatDao().clearAllTurns()
+        db.cachedChatDao().clearAllConversations()
+        db.cachedMemoryDao().clearAll()
+        db.stagedFileDao().clearAll()
+        try {
+            // Seed a NEWER local conversation and memory
+            db.cachedChatDao().upsertConversations(
+                listOf(
+                    CachedConversationEntity(
+                        id = "conv-conflict",
+                        title = "Newer Local Title",
+                        defaultModel = "gemini-3.5-flash-lite",
+                        turnCount = 4,
+                        lastMessagePreview = "Latest message",
+                        archived = false,
+                        updatedAtMillis = 20_000L
+                    )
+                )
+            )
+            db.cachedMemoryDao().upsert(
+                CachedMemoryEntity(
+                    id = "mem-conflict",
+                    memoryType = "Goal",
+                    title = "Newer Memory",
+                    content = "Updated content",
+                    sourceType = "owner",
+                    sourceRef = null,
+                    confidence = 99,
+                    verificationStatus = "Verified",
+                    tagsJson = "[]",
+                    updatedAtMillis = 20_000L,
+                    syncedWithCloud = true
+                )
+            )
+
+            // Corrupted JSON and unsupported schema version must fail loudly without mutating DB
+            val badJsonFailed = runCatching { LocalBackupExporter.mergeBackupJson(context, "{not valid json") }.isFailure
+            assertTrue(badJsonFailed)
+            val emptyJsonFailed = runCatching { LocalBackupExporter.mergeBackupJson(context, "   ") }.isFailure
+            assertTrue(emptyJsonFailed)
+            val badVersionFailed = runCatching {
+                LocalBackupExporter.mergeBackupJson(context, """{"schema_version":99}""")
+            }.isFailure
+            assertTrue(badVersionFailed)
+
+            // Backup with duplicate IDs, older conflicting records, malformed row, and missing optional sections
+            val payload = """
+                {
+                  "schema_version": 1,
+                  "conversations": [
+                    {"id":"conv-conflict","title":"Stale Backup Title","updatedAtMillis":10000},
+                    {"id":"conv-new","title":"Old Dup","updatedAtMillis":5000},
+                    {"id":"conv-new","title":"Fresh Dup","updatedAtMillis":15000},
+                    {"id":"","title":"Malformed Missing ID"}
+                  ],
+                  "memory_items": [
+                    {"id":"mem-conflict","title":"Stale Memory","content":"Old","updatedAtMillis":9000}
+                  ]
+                }
+            """.trimIndent()
+
+            val result = LocalBackupExporter.mergeBackupJson(context, payload)
+            assertEquals(1, result.conversationsMerged)
+            assertEquals(0, result.turnsMerged)
+            assertEquals(0, result.memoriesMerged)
+            assertEquals(0, result.stagedFilesMerged)
+            assertEquals(2, result.conflictsSkippedNewerKept)
+            assertEquals(1, result.duplicatesIgnored)
+            assertEquals(1, result.malformedRowsSkipped)
+
+            // Verify newer local records were NOT overwritten by stale backup
+            assertEquals("Newer Local Title", db.cachedChatDao().getConversation("conv-conflict")?.title)
+            assertEquals("Fresh Dup", db.cachedChatDao().getConversation("conv-new")?.title)
+        } finally {
+            db.cachedChatDao().clearAllTurns()
+            db.cachedChatDao().clearAllConversations()
+            db.cachedMemoryDao().clearAll()
+            db.stagedFileDao().clearAll()
+        }
     }
 
     @Test

@@ -33,6 +33,7 @@ export interface RepoDependencyNode {
   exports: string[];
   tablesTouched: string[];
   isSecuritySensitive: boolean;
+  hasContent: boolean;
   linkedTests: string[];
 }
 
@@ -271,6 +272,7 @@ export function buildRepositoryDependencyGraph(files: SourceInputFile[]): RepoDe
       exports,
       tablesTouched,
       isSecuritySensitive,
+      hasContent: f.content.length > 0,
       linkedTests: [],
     };
   }
@@ -675,6 +677,102 @@ export function reviewDependencyAndScriptChanges(
   return findings;
 }
 
+export interface FileProvenanceBreakdown {
+  inspected: string[];
+  inferred_from_dependencies: string[];
+  cached: string[];
+  outdated: string[];
+  uninspected: string[];
+  partial_understanding_only: boolean;
+  note: string;
+}
+
+/**
+ * Explicitly classifies every known repository file by inspection provenance so the
+ * engine never claims complete codebase understanding when only a subset was read.
+ */
+export function classifyFileProvenance(
+  graph: RepoDependencyGraph,
+  options?: {
+    inspectedPaths?: string[];
+    cachedPaths?: string[];
+    outdatedPaths?: string[];
+    uninspectedPaths?: string[];
+  }
+): FileProvenanceBreakdown {
+  const inspectedSet = new Set(
+    (
+      options?.inspectedPaths ??
+      Object.values(graph.nodes)
+        .filter((n) => n.hasContent)
+        .map((n) => n.path)
+    ).map((p) => normalizeRepoPath(p) ?? p)
+  );
+  const cachedSet = new Set((options?.cachedPaths ?? []).map((p) => normalizeRepoPath(p) ?? p));
+  const outdatedSet = new Set((options?.outdatedPaths ?? []).map((p) => normalizeRepoPath(p) ?? p));
+  const explicitUninspected = new Set((options?.uninspectedPaths ?? []).map((p) => normalizeRepoPath(p) ?? p));
+
+  // If caller did not pass explicit inspectedPaths, treat files with non-empty parsed content as inspected
+  const inferred = new Set<string>();
+  const allKnown = new Set<string>([
+    ...Object.keys(graph.nodes),
+    ...inspectedSet,
+    ...cachedSet,
+    ...outdatedSet,
+    ...explicitUninspected,
+  ]);
+
+  // Any relative import target referenced by an inspected file but not itself inspected/cached is inferred from dependencies
+  for (const node of Object.values(graph.nodes)) {
+    if (!inspectedSet.has(node.path) && !cachedSet.has(node.path)) continue;
+    for (const imp of node.imports) {
+      if (!inspectedSet.has(imp) && !cachedSet.has(imp) && !outdatedSet.has(imp)) {
+        inferred.add(imp);
+        allKnown.add(imp);
+      }
+    }
+  }
+
+  const inspected: string[] = [];
+  const cached: string[] = [];
+  const outdated: string[] = [];
+  const inferredList: string[] = [];
+  const uninspected: string[] = [];
+
+  for (const path of Array.from(allKnown).sort()) {
+    if (outdatedSet.has(path)) {
+      outdated.push(path);
+    } else if (cachedSet.has(path) && !inspectedSet.has(path)) {
+      cached.push(path);
+    } else if (inspectedSet.has(path)) {
+      inspected.push(path);
+    } else if (inferred.has(path)) {
+      inferredList.push(path);
+    } else {
+      uninspected.push(path);
+    }
+  }
+
+  const partial =
+    uninspected.length > 0 ||
+    outdated.length > 0 ||
+    inferredList.length > 0 ||
+    graph.filesWithContent < graph.totalFiles ||
+    graph.totalFiles === 0;
+
+  return {
+    inspected,
+    inferred_from_dependencies: inferredList,
+    cached,
+    outdated,
+    uninspected,
+    partial_understanding_only: partial,
+    note: partial
+      ? `Partial view: ${inspected.length} inspected, ${cached.length} cached, ${inferredList.length} inferred from dependencies, ${outdated.length} outdated, ${uninspected.length} uninspected. Do not claim full repository understanding.`
+      : `All ${inspected.length} provided file(s) were directly inspected.`,
+  };
+}
+
 /**
  * Compact summary suitable for API responses, snapshot health_summary_json, and chat tool context.
  */
@@ -682,6 +780,7 @@ export function summarizeDependencyGraph(graph: RepoDependencyGraph): Record<str
   return {
     total_files: graph.totalFiles,
     files_with_content: graph.filesWithContent,
+    partial_understanding_only: graph.totalFiles === 0 || graph.filesWithContent < graph.totalFiles,
     edge_count: graph.edgeCount,
     backend_routes: graph.backendRoutes.length,
     android_consumers: graph.androidConsumers.length,

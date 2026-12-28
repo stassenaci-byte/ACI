@@ -341,7 +341,7 @@ function buildCrossLayerInventory(filePaths: string[]): Record<string, unknown> 
   };
 }
 
-function runDeterministicDetectors(
+export function runDeterministicDetectors(
   files: RepoManifestFile[],
   env: Env
 ): {
