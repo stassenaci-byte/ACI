@@ -4,6 +4,7 @@ import {
   executeCognitivePlan,
   type CognitiveGoal,
   type CognitiveEngine,
+  type CognitiveExecutionReport,
 } from "./cognitive-core.js";
 import {
   executeRoutedInference,
@@ -21,6 +22,22 @@ export interface CognitiveChatOptions extends RoutedInferenceOptions {
 export type CognitiveChatResult = RoutedInferenceResult & {
   qualityEvaluation: ReturnType<typeof evaluateResponseQuality>;
 };
+
+/** Allowlisted checkpoint fields; response text and raw engine payloads never enter audit metadata. */
+export function toCognitiveCheckpointAuditMetadata(checkpoint: CognitiveExecutionReport) {
+  return {
+    schema_version: 1,
+    goal_id: checkpoint.goalId,
+    status: checkpoint.status,
+    completed_step_ids: checkpoint.completedStepIds,
+    steps: checkpoint.evidence.map((item) => ({
+      step_id: item.stepId,
+      engine_id: item.engineId,
+      engine_version: item.engineVersion,
+      status: item.status,
+    })),
+  };
+}
 
 /** Pure pre-delivery quality and secret-echo check used by the Cognitive Core evaluator engine. */
 export function evaluateCognitiveChatOutput(input: {
@@ -147,18 +164,7 @@ export async function executeCognitiveChatTurn(
               ? "warning"
               : "info",
           summary: `Cognitive chat execution checkpoint: ${checkpoint.status}.`,
-          metadata: {
-            schema_version: 1,
-            goal_id: checkpoint.goalId,
-            status: checkpoint.status,
-            completed_step_ids: checkpoint.completedStepIds,
-            steps: checkpoint.evidence.map((item) => ({
-              step_id: item.stepId,
-              engine_id: item.engineId,
-              engine_version: item.engineVersion,
-              status: item.status,
-            })),
-          },
+          metadata: toCognitiveCheckpointAuditMetadata(checkpoint),
         });
       } catch {
         // Observability must not make otherwise-valid chat unavailable.
