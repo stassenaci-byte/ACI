@@ -1021,6 +1021,14 @@ export async function planProposalWithReasoning(
         generated_at: Date.now(),
       };
     } catch (err) {
+      // Quota exhaustion is a scheduling deferral, not a reason to silently
+      // downgrade to deterministic planning and mark the task complete.
+      if (
+        err instanceof ProviderError &&
+        (err.code === "AI_RATE_LIMITED" || err.code === "AI_QUOTA_EXHAUSTED")
+      ) {
+        throw err;
+      }
       warning = sanitizeSecretText(
         err instanceof Error ? err.message : "AI planning unavailable; fallback plan created.",
         extraSecretsFromEnv(env)
