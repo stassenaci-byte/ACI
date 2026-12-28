@@ -793,19 +793,23 @@ test("10. expired task leases recover safely without duplicating or losing work"
 
   // Simulate expired lease using real column name (locked_until)
   const past = Date.now() - 120_000;
+  const checkpoint = JSON.stringify({ phase: "source_analysis", completedFiles: ["backend/src/ai/example.ts"] });
   await env.DB
-    .prepare(`UPDATE improvement_tasks SET status = 'running', lease_owner = 'crashed-worker', locked_until = ? WHERE id = ?`)
-    .bind(past, task.id)
+    .prepare(`UPDATE improvement_tasks SET status = 'running', lease_owner = 'crashed-worker', locked_until = ?, checkpoint_json = ? WHERE id = ?`)
+    .bind(past, checkpoint, task.id)
     .run();
 
-  const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, Date.now());
+  const recoveryTime = Date.now();
+  const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, recoveryTime);
   assert.equal(recovered, 1);
 
   const row = await env.DB
-    .prepare(`SELECT status, lease_owner, locked_until FROM improvement_tasks WHERE id = ?`)
+    .prepare(`SELECT status, lease_owner, locked_until, next_retry_at, checkpoint_json FROM improvement_tasks WHERE id = ?`)
     .bind(task.id)
-    .first<{ status: string; lease_owner: string | null; locked_until: number | null }>();
+    .first<{ status: string; lease_owner: string | null; locked_until: number | null; next_retry_at: number | null; checkpoint_json: string | null }>();
   assert.equal(row?.status, "retry_scheduled");
   assert.equal(row?.lease_owner, null);
   assert.equal(row?.locked_until, null);
+  assert.equal(row?.next_retry_at, recoveryTime + 5000);
+  assert.equal(row?.checkpoint_json, checkpoint);
 });
