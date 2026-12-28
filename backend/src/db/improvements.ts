@@ -1014,12 +1014,19 @@ export async function enqueueImprovementTaskIfLeaseOwned(
        SELECT 1 FROM improvement_tasks
        WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?
          AND locked_until IS NOT NULL AND locked_until > ?
-     )`
+     )
+       AND NOT EXISTS (
+         SELECT 1 FROM improvement_tasks
+         WHERE owner_id = ? AND mission_id = ? AND task_type = ?
+           AND depends_on_json = ?
+       )`
   ).bind(
     id, params.ownerId, params.missionId, params.proposalId, params.taskType,
-    clampScore(params.priority), JSON.stringify(params.dependsOn ?? []),
+    clampScore(params.priority), JSON.stringify(params.dependsOn ?? [params.parentTaskId]),
     JSON.stringify(params.targetFiles), maxAttempts, now, now,
-    params.parentTaskId, params.ownerId, params.leaseOwner, now
+    params.parentTaskId, params.ownerId, params.leaseOwner, now,
+    params.ownerId, params.missionId, params.taskType,
+    JSON.stringify(params.dependsOn ?? [params.parentTaskId])
   ).run();
   return Number(result.meta?.changes ?? 0) === 1;
 }
