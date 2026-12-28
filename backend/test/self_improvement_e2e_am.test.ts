@@ -105,14 +105,12 @@ function makeMockGitHubFetch(state: {
       return json({
         sha: treeMatch[1],
         truncated: false,
-        tree: [
-          {
-            path: "backend/src/util/calc.ts",
-            type: "blob",
-            sha: "file-calc-source",
-            size: (state.files.get("backend/src/util/calc.ts") ?? "").length,
-          },
-        ],
+        tree: Array.from(state.files.entries()).map(([path, content]) => ({
+          path,
+          type: "blob",
+          sha: `file-${path}`,
+          size: content.length,
+        })),
       });
     }
 
@@ -463,6 +461,94 @@ test("E2E C-I: patch generation, validation, isolated branch commit, PR open, CI
     fetchImpl: mockFetch,
   });
   assert.equal(finalCheck.outcome, "already_passing");
+});
+
+test("E2E two-cycle acceptance: independently generate, PR, verify, and learn from two improvements", async () => {
+  const { env } = createTestEnv({
+    ACI_GH_TOKEN: "ghp_mock_two_cycle_token_not_real",
+    GITHUB_REPO: "example/aci",
+    GITHUB_BASE_BRANCH: "main",
+  });
+  const { ownerId } = await bootstrapOwner(env);
+  const baseSha = "b".repeat(40);
+  const ghState = {
+    baseSha,
+    branches: new Map<string, string>([["main", baseSha]]),
+    files: new Map<string, string>([
+      ["backend/src/util/cycle_a.ts", "export const cycleA = 1;\n"],
+      ["backend/src/util/cycle_b.ts", "export const cycleB = 1;\n"],
+    ]),
+    commits: [] as Array<{ branch: string; message: string; files: string[] }>,
+    prs: [] as Array<{ number: number; head: string; base: string; title: string; body: string; draft: boolean; url: string }>,
+    ciStatus: "passed" as "failed" | "passed",
+    ciJobName: "backend-typecheck-and-test",
+    ciLog: "All checks passed.",
+  };
+  const fetchImpl = makeMockGitHubFetch(ghState);
+  const cycles = [
+    {
+      title: "Cycle A: improve deterministic utility",
+      path: "backend/src/util/cycle_a.ts",
+      before: "export const cycleA = 1;\n",
+      after: "export const cycleA = 2;\n",
+    },
+    {
+      title: "Cycle B: improve independent utility",
+      path: "backend/src/util/cycle_b.ts",
+      before: "export const cycleB = 1;\n",
+      after: "export const cycleB = 2;\n",
+    },
+  ];
+
+  for (const cycle of cycles) {
+    const { proposal } = await upsertProposalDeduplicated(env.DB, {
+      ownerId,
+      title: cycle.title,
+      category: "reliability",
+      severity: "low",
+      problemDescription: "Controlled independent end-to-end improvement cycle.",
+      proposedSolution: "Apply the exact reviewed one-line change.",
+      expectedBenefits: "Prove repeated safe branch and PR lifecycle.",
+      riskLevel: "low",
+      riskAssessment: "Single-file deterministic fixture.",
+      effortEstimate: "XS",
+      acceptanceCriteria: "The isolated PR contains a non-empty diff and CI passes.",
+      verificationMethod: "mocked GitHub CI",
+      priorityScore: 75,
+      impactScore: 75,
+      targetFiles: [cycle.path],
+      requiresOwnerApproval: false,
+    });
+    await updateProposalStatusAndPlan(env.DB, {
+      ownerId,
+      proposalId: proposal.id,
+      status: "approved",
+      plan: { recommended_approach: cycle.after, steps: ["Inspect source", "Apply minimal patch", "Verify CI"] },
+    });
+
+    const generated = await generateAndValidateCodeChange(env, ownerId, proposal.id, {
+      changes: [{ path: cycle.path, action: "update", content: cycle.after }],
+      fetchImpl,
+    });
+    assert.equal(generated.safetyStatus, "passed");
+    const pr = await submitProposalPullRequest(env, ownerId, proposal.id, { fetchImpl });
+    assert.ok(pr.prNumber > 0);
+    const verified = await diagnoseAndRepairProposalFromCi(env, ownerId, proposal.id, { fetchImpl });
+    assert.equal(verified.outcome, "already_passing");
+    const refreshed = await getProposalById(env.DB, ownerId, proposal.id);
+    assert.equal(refreshed?.status, "verified");
+  }
+
+  assert.equal(ghState.prs.length, 2, "Both independent improvement cycles must create reviewable PRs.");
+  assert.equal(ghState.commits.length, 2, "Each cycle must create its own isolated commit.");
+  const learning = await env.DB
+    .prepare(
+      `SELECT COUNT(*) AS count FROM improvement_learning_records
+       WHERE owner_id = ? AND record_type = 'success'`
+    )
+    .bind(ownerId)
+    .first<{ count: number }>();
+  assert.ok((learning?.count ?? 0) >= 2, "Both verified cycles must persist separate success lessons.");
 });
 
 test("E2E J: persistent learning from an earlier rejection measurably alters a later proposal's priority", async () => {
