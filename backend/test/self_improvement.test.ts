@@ -232,6 +232,29 @@ test("proposal deduplication, concurrent file-conflict locking, and expired leas
     priority: 90,
     targetFiles: ["backend/src/routes/chat.ts"],
   });
+  const [tDuplicateA, tDuplicateB] = await Promise.all([
+    enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: first.proposal.id,
+      taskType: "plan",
+      priority: 90,
+      targetFiles: ["backend/src/routes/chat.ts"],
+      dedupeActive: true,
+    }),
+    enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: first.proposal.id,
+      taskType: "plan",
+      priority: 90,
+      targetFiles: ["backend/src/routes/chat.ts"],
+      dedupeActive: true,
+    }),
+  ]);
+  assert.equal(tDuplicateA.id, t1.id);
+  assert.equal(tDuplicateB.id, t1.id);
+
   const tConflict = await enqueueImprovementTask(env.DB, {
     ownerId,
     missionId: mission.id,
