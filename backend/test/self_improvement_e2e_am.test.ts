@@ -99,6 +99,7 @@ function makeMockGitHubFetch(state: {
     }
 
     // Complete repository tree for fail-closed source inspection.
+    // The tree mock is intentionally complete: source inspection must not be bypassed in this E2E path.
     const treeMatch = path.match(/^\/repos\/example\/aci\/git\/trees\/([^/]+)$/);
     if (treeMatch && method === "GET") {
       return json({
