@@ -758,7 +758,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
             ? `AUTONOMOUS MISSION STARTED: ${JSON.stringify(missionPayload).slice(0, 5000)}`
             : `AUTONOMOUS MISSION NOT STARTED (HTTP ${missionResponse.status}): ${JSON.stringify(missionPayload).slice(0, 2500)}`;
       } catch (missionError) {
-        autonomousMissionContext = `AUTONOMOUS MISSION START FAILED: ${missionError instanceof Error ? missionError.message : "Unknown error"}`;
+        autonomousMissionContext = "AUTONOMOUS MISSION START FAILED: Details were withheld for safety. Check the mission status and server diagnostics.";
       }
     }
 
