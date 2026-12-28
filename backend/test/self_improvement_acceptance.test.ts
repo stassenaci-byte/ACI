@@ -429,6 +429,13 @@ test("safety policy unconditionally blocks create, update, rename (from & to), d
   );
   assert.equal(ordinaryEdit.status, "passed");
 
+  const missingBaseline = evaluateCodeChangesSafety(
+    [{ path: "backend/src/unknown.ts", action: "update", content: "export const safe = true;" }],
+    { originalContents: new Map(), requireOriginalContent: true }
+  );
+  assert.equal(missingBaseline.status, "blocked");
+  assert.ok(missingBaseline.findings.some((finding) => finding.rule === "missing_original_source"));
+
   // Analyzer exclusions
   assert.ok(isExcludedRepoPath("backend/dist-test/built.js"));
   assert.ok(isExcludedRepoPath(".env.production"));
