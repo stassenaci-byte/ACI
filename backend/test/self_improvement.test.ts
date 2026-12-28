@@ -205,6 +205,46 @@ test("GitHubClient recovers an existing exact-branch draft PR instead of creatin
   assert.ok(calls[0]!.startsWith("GET "));
 });
 
+test("GitHubClient fails closed when multiple exact-branch open PRs exist", async () => {
+  const { env } = createTestEnv({
+    GITHUB_TOKEN: "test-gh-token-placeholder",
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    GITHUB_BASE_BRANCH: "main",
+  });
+  let createAttempted = false;
+  const client = new GitHubClient(env, async (_input, init) => {
+    if (init?.method === "POST") createAttempted = true;
+    return new Response(JSON.stringify([
+      {
+        number: 732,
+        html_url: "https://github.com/stassenaci-byte/ACI/pull/732",
+        state: "open",
+        title: "Duplicate one",
+        head: { ref: "aci-improve/ambiguous-test", repo: { full_name: "stassenaci-byte/ACI" } },
+        base: { ref: "main" },
+      },
+      {
+        number: 733,
+        html_url: "https://github.com/stassenaci-byte/ACI/pull/733",
+        state: "open",
+        title: "Duplicate two",
+        head: { ref: "aci-improve/ambiguous-test", repo: { full_name: "stassenaci-byte/ACI" } },
+        base: { ref: "main" },
+      },
+    ]), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  await assert.rejects(
+    () => client.openPullRequest({
+      headBranch: "aci-improve/ambiguous-test",
+      title: "Ambiguous",
+      body: "Must not create another PR",
+      draft: true,
+    }),
+    (error: unknown) => error instanceof Error && /Multiple open pull requests/.test(error.message)
+  );
+  assert.equal(createAttempted, false);
+});
+
 test("GitHubClient refuses automated merges into protected branches", async () => {
   const { env } = createTestEnv({
     GITHUB_TOKEN: "test-gh-token-placeholder",
