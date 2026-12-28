@@ -98,4 +98,9 @@ test("legacy active memories without fingerprints are still detected", async () 
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.item.id, "legacy-memory-id");
   assert.equal(duplicate.item.verification_status, "verified");
+  const backfilled = await env.DB
+    .prepare("SELECT memory_fingerprint FROM memory_items WHERE id = ?")
+    .bind("legacy-memory-id")
+    .first<{ memory_fingerprint: string | null }>();
+  assert.match(backfilled?.memory_fingerprint ?? "", /^[a-f0-9]{64}$/);
 });
