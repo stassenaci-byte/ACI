@@ -702,7 +702,10 @@ export async function diagnoseAndRepairProposalFromCi(
         findings: [],
       };
     }
+    // A failed status with incomplete diagnostics is not enough evidence
+    // to authorize a source patch. Wait for a complete CI evidence snapshot.
     if (
+      ci.incomplete ||
       ci.overallStatus === "pending" ||
       ci.overallStatus === "missing" ||
       ci.overallStatus === "skipped" ||
