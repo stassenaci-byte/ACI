@@ -201,6 +201,17 @@ function withDatabase(handler: RouteHandler): RouteHandler {
   };
 }
 
+export function selectActiveMissionsForScheduledTick(
+  missions: Awaited<ReturnType<typeof listMissions>>,
+  maxMissions = 5,
+): Awaited<ReturnType<typeof listMissions>> {
+  const limit = Math.max(1, Math.min(10, Math.floor(maxMissions)));
+  return missions
+    .filter((mission) => mission.status === "active")
+    .sort((a, b) => a.updated_at - b.updated_at || b.priority - a.priority)
+    .slice(0, limit);
+}
+
 export function createWorkerRouter(): Router {
   const router = new Router();
 
@@ -436,11 +447,20 @@ export default {
         .first<{ id: string }>();
       if (!ownerRow?.id) return;
       const missions = await listMissions(env.DB, ownerRow.id);
-      const active = missions.find((m) => m.status === "active");
-      if (active) {
-        await runMissionSchedulerStep(env, ownerRow.id, active.id, {
-          leaseOwner: "cloudflare-cron",
-        });
+      const activeMissions = selectActiveMissionsForScheduledTick(missions, 5);
+      for (const mission of activeMissions) {
+        try {
+          await runMissionSchedulerStep(env, ownerRow.id, mission.id, {
+            leaseOwner: "cloudflare-cron",
+          });
+        } catch (missionError) {
+          // Isolate mission failures so one damaged/stalled mission cannot block others.
+          console.error(
+            "Scheduled mission step failed:",
+            mission.id,
+            missionError instanceof Error ? missionError.message : "unknown",
+          );
+        }
       }
       await runDueTasksBatch(env, ownerRow.id, {
         maxConcurrency: 3,
