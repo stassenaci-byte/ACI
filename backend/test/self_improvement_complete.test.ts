@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { handleWorkerRequest, runScheduledTick } from "../src/index.js";
 import {
+  appendAuditEvent,
   completeMissionIfDone,
   createMission,
   enqueueImprovementTask,
@@ -11,6 +12,7 @@ import {
   listTasksForMission,
   pickNextFairActiveMission,
   claimNextRunnableTask,
+  updateProposalStatusAndPlan,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
 import {
@@ -55,9 +57,20 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwner(env);
 
+  const scheduledTime = Date.now();
+  await appendAuditEvent(env.DB, {
+    ownerId,
+    eventType: "scheduler_tick_completed",
+    actor: "scheduler",
+    entityType: "scheduler_tick",
+    entityId: "previous-tick-fixture",
+    summary: "Previous scheduler heartbeat fixture.",
+    now: scheduledTime - 20 * 60_000,
+  });
+
   await runScheduledTick(env, {
-    scheduledTime: 1_798_467_600_000,
-    cron: "*/30 * * * *",
+    scheduledTime,
+    cron: "*/5 * * * *",
   });
 
   const audit = await env.DB
@@ -72,6 +85,18 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
 
   const events = audit.results;
   assert.ok(events.some((event) => event.event_type === "scheduler_tick_started"));
+  assert.ok(
+    events.some((event) => event.event_type === "scheduler_gap_detected"),
+    "A resumed scheduler must report a gap longer than the configured tolerance"
+  );
+  assert.ok(
+    events.some((event) => event.event_type === "scheduler_task_batch_report"),
+    "Task batch metrics must be persisted for monitoring"
+  );
+  assert.ok(
+    events.some((event) => event.event_type === "scheduler_mission_step_report"),
+    "Mission outcome telemetry must be persisted."
+  );
   assert.ok(
     events.some((event) =>
       event.event_type === "scheduler_tick_completed" ||
@@ -92,7 +117,7 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
   );
 
   const tickIds = new Set(events
-    .filter((event) => event.event_type.startsWith("scheduler_tick_"))
+    .filter((event) => event.event_type.startsWith("scheduler_tick_") && event.entity_id !== "previous-tick-fixture")
     .map((event) => event.entity_id));
   assert.equal(tickIds.size, 1, "All heartbeat events for one invocation share a tick ID");
 });
@@ -356,6 +381,67 @@ test("mission auto-completes when last task finishes and supports cancelled stat
   assert.ok(Array.isArray(createdBody.mission.tasks));
   const doneCheck = await completeMissionIfDone(env.DB, ownerId, mission.id);
   assert.equal(doneCheck?.status, "completed");
+});
+
+test("two scheduled improvement cycles complete independently and persist verified learning", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const now = Date.now();
+
+  const cycles: Array<{ proposalId: string; missionId: string }> = [];
+  for (const [index, file] of [
+    [1, "backend/src/cycle-one.ts"],
+    [2, "backend/src/cycle-two.ts"],
+  ] as const) {
+    const { proposal } = await upsertProposalDeduplicated(env.DB, {
+      ownerId,
+      title: `Verified cycle ${index}`,
+      category: "reliability",
+      severity: "low",
+      problemDescription: `Controlled verified improvement cycle ${index}.`,
+      proposedSolution: "Record the verified outcome.",
+      expectedBenefits: "Durable learning across scheduler invocations.",
+      riskLevel: "low",
+      riskAssessment: "Test fixture only.",
+      effortEstimate: "XS",
+      acceptanceCriteria: "Verified outcome is stored.",
+      verificationMethod: "controlled scheduler test",
+      priorityScore: 70,
+      impactScore: 70,
+      targetFiles: [file],
+    });
+    await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId: proposal.id, status: "verified" });
+    const mission = await createMission(env.DB, {
+      ownerId,
+      title: `Verified improvement cycle ${index}`,
+      objective: "Persist the verified improvement outcome.",
+    });
+    await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: proposal.id,
+      taskType: "learn",
+      priority: 70,
+      targetFiles: [file],
+    });
+    cycles.push({ proposalId: proposal.id, missionId: mission.id });
+  }
+
+  await runScheduledTick(env, { scheduledTime: now, cron: "*/5 * * * *" });
+  await runScheduledTick(env, { scheduledTime: now + 5 * 60_000, cron: "*/5 * * * *" });
+
+  for (const cycle of cycles) {
+    const mission = await getMissionById(env.DB, ownerId, cycle.missionId);
+    assert.equal(mission?.status, "completed");
+    const lessons = await env.DB
+      .prepare(
+        `SELECT COUNT(*) AS count FROM improvement_learning_records
+         WHERE owner_id = ? AND proposal_id = ? AND record_type = 'success'`
+      )
+      .bind(ownerId, cycle.proposalId)
+      .first<{ count: number }>();
+    assert.ok((lessons?.count ?? 0) >= 1, "Each independent cycle must persist its verified learning outcome.");
+  }
 });
 
 test("getLatestBaseCommitShaForProposal preserves original base SHA across repair commits", async () => {

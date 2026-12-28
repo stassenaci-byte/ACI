@@ -312,6 +312,25 @@ function buildCapabilityInventoryFromPaths(
   });
 }
 
+export function classifyRepositoryTargets(
+  targetPaths: string[],
+  treeEntries: Array<{ path: string; type: string }>,
+  treeTruncated: boolean,
+  inspectedPaths: Set<string>
+): { existingPaths: string[]; missingPaths: string[] } {
+  if (treeTruncated) {
+    throw new Error("SOURCE_TREE_INCOMPLETE: refusing code generation from a truncated repository tree.");
+  }
+  const blobPaths = new Set(treeEntries.filter((entry) => entry.type === "blob").map((entry) => entry.path));
+  const existingPaths = targetPaths.filter((path) => blobPaths.has(path));
+  const missingPaths = targetPaths.filter((path) => !blobPaths.has(path));
+  const uninspected = existingPaths.filter((path) => !inspectedPaths.has(path));
+  if (uninspected.length > 0) {
+    throw new Error(`SOURCE_INSPECTION_INCOMPLETE: existing target file(s) were not retrieved and inspected: ${uninspected.join(", ")}`);
+  }
+  return { existingPaths, missingPaths };
+}
+
 function buildCrossLayerInventory(filePaths: string[]): Record<string, unknown> {
   const androidFiles = filePaths.filter((p) => p.startsWith("app/src/main/"));
   const backendFiles = filePaths.filter((p) => p.startsWith("backend/src/"));
@@ -1141,38 +1160,55 @@ export async function generateAndValidateCodeChange(
   const originalContentByPath = new Map<string, string>();
 
   let sourceReadWarning: string | null = null;
-  // Capture base commit SHA & isolated branch head SHA (if branch already exists) whenever GitHub is configured
-  if (ghConfig.configured) {
+  let sourceTreePaths = new Set<string>();
+  let sourceTreeComplete = false;
+  if (!ghConfig.configured) {
+    throw new Error("GITHUB_SOURCE_REQUIRED: configure ACI_GH_TOKEN and GITHUB_REPO before autonomous code generation.");
+  }
+  // Source inspection is a hard prerequisite. A missing response is never treated as an empty/new file.
+  try {
+    const client = new GitHubClient(env, fetchImpl);
+    baseCommitSha = await client.getBranchHeadSha(ghConfig.baseBranch);
     try {
-      const client = new GitHubClient(env, fetchImpl);
-      baseCommitSha = await client.getBranchHeadSha(ghConfig.baseBranch);
-      try {
-        expectedBranchHeadSha = await client.getBranchHeadSha(branchName);
-      } catch (err) {
-        if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
-          expectedBranchHeadSha = null;
-        }
-      }
-      const pathsToLoad = Array.from(
-        new Set([...candidateChanges.map((c) => c.path), ...proposal.target_files])
-      ).slice(0, 6);
-      if (pathsToLoad.length > 0) {
-        const fetched = await client.readFilesBounded(pathsToLoad, expectedBranchHeadSha ?? baseCommitSha, {
-          maxFiles: 6,
-          maxBytesPerFile: 40_000,
-          maxTotalBytes: 140_000,
-          extraSecrets: extraSecretsFromEnv(env),
-        });
-        for (const f of fetched.files) {
-          originalContentByPath.set(f.path, f.content);
-        }
-      }
+      expectedBranchHeadSha = await client.getBranchHeadSha(branchName);
     } catch (err) {
-      sourceReadWarning = sanitizeSecretText(
-        err instanceof Error ? err.message : "Unable to retrieve remote target files from GitHub.",
-        extraSecretsFromEnv(env)
-      );
+      if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
+        throw err;
+      }
+      expectedBranchHeadSha = null;
     }
+    const sourceRef = expectedBranchHeadSha ? branchName : ghConfig.baseBranch;
+    const sourceTree = await client.getRepoTree(sourceRef);
+    if (sourceTree.truncated) {
+      throw new Error("SOURCE_TREE_INCOMPLETE: GitHub returned a truncated repository tree.");
+    }
+    sourceTreePaths = new Set(sourceTree.entries.filter((entry) => entry.type === "blob").map((entry) => entry.path));
+    sourceTreeComplete = true;
+    const pathsToLoad = Array.from(new Set([...candidateChanges.map((c) => c.path), ...proposal.target_files]));
+    if (pathsToLoad.length > 6) {
+      throw new Error("SOURCE_INSPECTION_LIMIT: proposal targets more than six files; split it into smaller verified changes.");
+    }
+    const existingTargets = pathsToLoad.filter((path) => sourceTreePaths.has(path));
+    if (existingTargets.length > 0) {
+      const fetched = await client.readFilesBounded(existingTargets, sourceTree.commitSha, {
+        maxFiles: 6,
+        maxBytesPerFile: 40_000,
+        maxTotalBytes: 140_000,
+        extraSecrets: extraSecretsFromEnv(env),
+      });
+      for (const file of fetched.files) {
+        originalContentByPath.set(file.path, file.content);
+      }
+    }
+    classifyRepositoryTargets(pathsToLoad, sourceTree.entries, sourceTree.truncated, new Set(originalContentByPath.keys()));
+  } catch (err) {
+    sourceReadWarning = sanitizeSecretText(
+      err instanceof Error ? err.message : "Unable to retrieve and inspect repository target files.",
+      extraSecretsFromEnv(env)
+    );
+  }
+  if (sourceReadWarning || !sourceTreeComplete || !baseCommitSha) {
+    throw new Error(`CODE_GENERATION_HALTED: source inspection was incomplete; no code was generated. ${sourceReadWarning ?? "Repository source evidence unavailable."}`);
   }
 
   if (candidateChanges.length === 0) {
@@ -1209,6 +1245,10 @@ export async function generateAndValidateCodeChange(
         solution: proposal.proposed_solution,
         plan: proposal.plan,
         target_files: proposal.target_files,
+        target_file_actions: proposal.target_files.map((path) => ({
+          path,
+          action: sourceTreePaths.has(path) ? "update" : "create",
+        })),
         acceptance_criteria: proposal.acceptance_criteria,
         verification_checks: verificationPlan.checks.map((c) => c.label),
         base_commit_sha: baseCommitSha,
@@ -1255,13 +1295,25 @@ export async function generateAndValidateCodeChange(
       files?: Array<{ path?: string; action?: string; content?: string }>;
     } | undefined;
     diffSummary = parsed?.diff_summary ?? diffSummary;
-    candidateChanges = (parsed?.files ?? [])
-      .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"))
-      .map((f) => ({
-        path: f.path!,
-        action: f.action as FileChangeCandidate["action"],
-        content: typeof f.content === "string" ? f.content : undefined,
-      }));
+    const generatedFiles = (parsed?.files ?? [])
+      .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"));
+    const allowedTargetPaths = new Set(proposal.target_files);
+    for (const file of generatedFiles) {
+      if (!allowedTargetPaths.has(file.path!)) {
+        throw new Error(`GENERATED_PATH_OUT_OF_SCOPE: ${file.path} was not listed in the approved proposal targets.`);
+      }
+      if (file.action === "create" && sourceTreePaths.has(file.path!)) {
+        throw new Error(`GENERATED_ACTION_MISMATCH: ${file.path} exists in the inspected repository tree and must be updated, not created.`);
+      }
+      if (file.action === "update" && !sourceTreePaths.has(file.path!)) {
+        throw new Error(`GENERATED_ACTION_MISMATCH: ${file.path} does not exist in the complete inspected repository tree and must not be replaced.`);
+      }
+    }
+    candidateChanges = generatedFiles.map((file) => ({
+      path: file.path!,
+      action: file.action as FileChangeCandidate["action"],
+      content: typeof file.content === "string" ? file.content : undefined,
+    }));
     providerName = routed.routing.selected_provider;
     modelName = routed.response.model;
   }
