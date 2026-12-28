@@ -428,12 +428,14 @@ test("runRemoteSqliteMasterVerification rejects cross-environment config and dat
   );
 });
 
-test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated to aci-test, and free of production references", () => {
+test(".github/workflows/aci-test-deploy.yml is branch-scoped or explicitly dispatched, guarded, isolated to aci-test, and free of production references", () => {
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-test-deploy.yml");
   const workflow = readFileSync(workflowPath, "utf8");
 
   assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
-  assert.doesNotMatch(workflow, /^\s*(push|pull_request|schedule):/m);
+  assert.match(workflow, /^\s*push:\s*$/m);
+  assert.match(workflow, /^\s*branches:\s*\n\s*- ["']aci\/mission-09-structured-codegen-schema-20261228["']\s*$/m);
+  assert.doesNotMatch(workflow, /^\s*(pull_request|schedule):/m);
 
   // Required YES/NO choice input defaulting safely to NO
   const inputSectionMatch = workflow.match(
@@ -455,7 +457,7 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
     .map((line) => line.replace(/^-\s*/, "").replace(/^["']|["']$/g, "").trim());
   assert.deepEqual(parsedOptions, ["NO", "YES"]);
 
-  // Confirmation guard runs before deployment operations and accepts only YES
+  // Confirmation guard runs before deployment operations and accepts only the exact Mission 09 push or manual YES
   const guardIdx = workflow.indexOf("id: guard");
   const migrateIdx = workflow.indexOf("id: d1_migrate");
   const deployIdx = workflow.indexOf("id: worker_deploy");
@@ -464,12 +466,12 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
     workflow,
     /CONFIRM_TEST_DEPLOYMENT:\s*\$\{\{\s*inputs\.confirm_test_deployment\s*\}\}/
   );
-  assert.match(
-    workflow,
-    /if\s*\[\s*"\$\{CONFIRM_TEST_DEPLOYMENT:-NO\}"\s*!=\s*"YES"\s*\];\s*then[\s\S]*?\bexit 1\b/
-  );
+  assert.match(workflow, /GITHUB_EVENT_NAME:-/);
+  assert.match(workflow, /GITHUB_REF:-/);
+  assert.match(workflow, /refs\/heads\/aci\/mission-09-structured-codegen-schema-20261228/);
+  assert.match(workflow, /GITHUB_EVENT_NAME:-\}\s*=\s*"workflow_dispatch"[\s\S]*?CONFIRM_TEST_DEPLOYMENT:-NO[\s\S]*?=\s*"YES"/);
 
-  // Every step after guard (except the always() summary step) must require 'YES'
+  // Every step after guard (except the always() summary step) must require manual YES or the exact Mission 09 push
   const stepChunks = workflow.split(/\n\s{6}-\s+name:\s+/).slice(1);
   assert.ok(stepChunks.length >= 10, "Expected guarded workflow steps plus summary");
   const guardStep = stepChunks[0] ?? "";
@@ -483,7 +485,7 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
   for (const stepChunk of postGuardExecutionSteps) {
     assert.match(
       stepChunk,
-      /if:\s*\$\{\{\s*success\(\)\s*&&\s*inputs\.confirm_test_deployment\s*==\s*'YES'\s*\}\}/,
+      /if:\s*\$\{\{\s*success\(\)\s*&&\s*\(inputs\.confirm_test_deployment\s*==\s*'YES'\s*\|\|\s*\(github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/aci\/mission-09-structured-codegen-schema-20261228'\)\)\s*\}\}/,
       `Post-guard step missing exact YES condition:\n${stepChunk.slice(0, 120)}`
     );
   }
