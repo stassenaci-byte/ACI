@@ -410,9 +410,19 @@ export async function fetchCiFailureDiagnostics(
     }
   } else if (requiredPolicy.status === "unavailable") {
     const reason = requiredPolicy.reason ?? "unknown error";
+    const normalizedReason = reason.toLowerCase();
+    const statusCode = normalizedReason.includes("403") ||
+      normalizedReason.includes("permission") ||
+      normalizedReason.includes("resource not accessible")
+      ? 403
+      : normalizedReason.includes("rate limit")
+        ? 429
+        : normalizedReason.includes("401") || normalizedReason.includes("unauthorized")
+          ? 401
+          : 502;
     apiErrors.push(describeGitHubReadFailure(
       "Reading required branch-protection checks",
-      new GitHubIntegrationError(reason.toLowerCase().includes("403") ? 403 : 502, "GITHUB_STATUS_CHECKS_UNAVAILABLE", reason),
+      new GitHubIntegrationError(statusCode, "GITHUB_STATUS_CHECKS_UNAVAILABLE", reason),
       "Checks: Read"
     ));
   }
