@@ -241,5 +241,7 @@ export async function executeCognitivePlan(
       throw new CognitiveCoreError(`Engine step "${step.id}" failed.`, "STEP_FAILED");
     }
   }
-  return snapshot(plan.goal.id, "completed", evidence, outputs);
+  const completedReport = snapshot(plan.goal.id, "completed", evidence, outputs);
+  await options.onCheckpoint?.(completedReport);
+  return completedReport;
 }
