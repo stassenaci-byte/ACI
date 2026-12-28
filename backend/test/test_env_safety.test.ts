@@ -469,7 +469,10 @@ test(".github/workflows/aci-test-deploy.yml is branch-scoped or explicitly dispa
   assert.match(workflow, /GITHUB_EVENT_NAME:-/);
   assert.match(workflow, /GITHUB_REF:-/);
   assert.match(workflow, /refs\/heads\/aci\/mission-09-structured-codegen-schema-20261228/);
-  assert.match(workflow, /GITHUB_EVENT_NAME:-\}\s*=\s*"workflow_dispatch"[\s\S]*?CONFIRM_TEST_DEPLOYMENT:-NO[\s\S]*?=\s*"YES"/);
+  assert.ok(
+    workflow.includes(`elif [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] && [ "${CONFIRM_TEST_DEPLOYMENT:-NO}" = "YES" ]`),
+    "Manual dispatch must require explicit YES"
+  );
 
   // Every step after guard (except the always() summary step) must require manual YES or the exact Mission 09 push
   const stepChunks = workflow.split(/\n\s{6}-\s+name:\s+/).slice(1);
