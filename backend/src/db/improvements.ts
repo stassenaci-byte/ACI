@@ -1054,7 +1054,7 @@ export async function recoverExpiredTaskLeases(
 ): Promise<number> {
   const expired = await db
     .prepare(
-      `SELECT id, mission_id, checkpoint_json, attempt_count, max_attempts
+      `SELECT id, mission_id, checkpoint_json, attempt_count, max_attempts, lease_owner, locked_until
        FROM improvement_tasks
        WHERE owner_id = ? AND status = 'running'
          AND locked_until IS NOT NULL AND locked_until < ?
@@ -1067,6 +1067,8 @@ export async function recoverExpiredTaskLeases(
       checkpoint_json: string | null;
       attempt_count: number;
       max_attempts: number;
+      lease_owner: string | null;
+      locked_until: number;
     }>();
 
   const affectedMissions = new Set<string>();
@@ -1102,6 +1104,7 @@ export async function recoverExpiredTaskLeases(
              last_error = COALESCE(last_error, 'Execution lease expired; task recovered using its saved checkpoint.'),
              updated_at = ?
          WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND lease_owner = ? AND locked_until = ?
            AND locked_until IS NOT NULL AND locked_until < ?`
       )
       .bind(
@@ -1111,6 +1114,8 @@ export async function recoverExpiredTaskLeases(
         now,
         row.id,
         ownerId,
+        row.lease_owner,
+        row.locked_until,
         now
       )
       .run();
