@@ -369,7 +369,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const validIds = new Set(FREE_LIVE_SOURCES.map((s) => s.id));
   if (requestedSources && requestedSources.length > 0) {
     const filtered = requestedSources.filter((id) => validIds.has(id));
-    if (filtered.length > 0) return filtered.slice(0, 6);
+    if (filtered.length > 0) return filtered.slice(0, FREE_LIVE_SOURCES.length);
   }
 
   const chosen: string[] = [];
@@ -388,7 +388,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
   if (generalKnowledgeQuery) chosen.push("crossref_works", "openalex_works");
-  return Array.from(new Set(chosen)).slice(0, 6);
+  return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
 
 function extractSafeText(text: string, maxLen: number, extraSecrets: string[]): { safe: string; blocked: boolean } {
