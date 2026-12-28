@@ -886,6 +886,18 @@ test("atomic follow-up enqueue rejects a replaced parent lease", async () => {
     now: 500_001,
   });
   assert.equal(currentInsert, true);
+  const duplicateInsert = await enqueueImprovementTaskIfLeaseOwned(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "generate_code",
+    priority: 80,
+    targetFiles: ["backend/src/routes/lease-fence.ts"],
+    parentTaskId: parent.id,
+    leaseOwner: "replacement-worker",
+    now: 500_002,
+  });
+  assert.equal(duplicateInsert, false, "replaying the same parent stage must not duplicate its follow-up");
   const count = await env.DB
     .prepare("SELECT COUNT(*) AS count FROM improvement_tasks WHERE mission_id = ? AND owner_id = ? AND task_type = 'generate_code'")
     .bind(mission.id, ownerId)
