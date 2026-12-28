@@ -172,7 +172,9 @@ export async function executeCognitivePlan(
 
   while (pending.length > 0) {
     if (options.signal?.aborted) {
-      return snapshot(plan.goal.id, "cancelled", evidence, outputs);
+      const cancelledReport = snapshot(plan.goal.id, "cancelled", evidence, outputs);
+      await options.onCheckpoint?.(cancelledReport);
+      return cancelledReport;
     }
     const index = pending.findIndex((step) =>
       (step.dependsOn ?? []).every((dependency) => completed.has(dependency))
