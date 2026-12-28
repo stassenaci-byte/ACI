@@ -603,14 +603,62 @@ export async function retrieveLiveKnowledge(
       } else if (sourceId === "wikipedia_rest") {
         const wikiTitle = extractWikiTitle(trimmedQuery);
         url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`;
-        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
-        const body = data as {
+        let response = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        let body = response.data as {
           title?: string;
           extract?: string;
           content_urls?: { desktop?: { page?: string } };
           timestamp?: string;
         } | null;
-        if (body?.title && body?.extract) {
+        let sourceUrl = body?.content_urls?.desktop?.page ?? url;
+
+        // REST page-summary lookups frequently return 404 when a user's natural-language
+        // question is not an exact Wikipedia title. Fall back to MediaWiki search instead
+        // of recording a false source outage for a valid, searchable query.
+        if (response.status === 404 || (response.status >= 200 && response.status < 300 && !body?.extract)) {
+          const searchUrl = new URL("https://en.wikipedia.org/w/api.php");
+          searchUrl.searchParams.set("action", "query");
+          searchUrl.searchParams.set("generator", "search");
+          searchUrl.searchParams.set("gsrsearch", trimmedQuery.slice(0, 160));
+          searchUrl.searchParams.set("gsrlimit", "1");
+          searchUrl.searchParams.set("prop", "extracts");
+          searchUrl.searchParams.set("exintro", "1");
+          searchUrl.searchParams.set("explaintext", "1");
+          searchUrl.searchParams.set("format", "json");
+          searchUrl.searchParams.set("redirects", "1");
+          const fallbackUrl = searchUrl.toString();
+          const fallback = await fetchJsonWithTimeout(fallbackUrl, fetchImpl, timeoutMs);
+          const fallbackBody = fallback.data as {
+            query?: { pages?: Record<string, { title?: string; extract?: string }> };
+          } | null;
+          const page = fallbackBody?.query?.pages
+            ? Object.values(fallbackBody.query.pages).find((candidate) => Boolean(candidate.extract))
+            : undefined;
+          if (page?.extract) {
+            response = fallback;
+            body = {
+              title: page.title,
+              extract: page.extract,
+              content_urls: {
+                desktop: {
+                  page: `https://en.wikipedia.org/wiki/${encodeURIComponent((page.title ?? "").replace(/ /g, "_"))}`,
+                },
+              },
+            };
+            sourceUrl = body.content_urls.desktop.page;
+            url = fallbackUrl;
+          } else if (fallback.status < 200 || fallback.status >= 300) {
+            response = fallback;
+            body = null;
+            url = fallbackUrl;
+          } else {
+            response = fallback;
+            body = null;
+            url = fallbackUrl;
+          }
+        }
+
+        if (body?.title && body.extract) {
           const check = extractSafeText(body.extract, 380, extraSecrets);
           if (check.blocked) {
             quarantinedCount += 1;
@@ -619,7 +667,7 @@ export async function retrieveLiveKnowledge(
               sourceUrl: url,
               status: "blocked_injection",
               resultCount: 0,
-              httpStatus: status,
+              httpStatus: response.status,
               errorMessage: "Prompt injection detected in Wikipedia summary.",
               latencyMs: Date.now() - start,
               retrievedAt: clock.epochMs,
@@ -633,7 +681,7 @@ export async function retrieveLiveKnowledge(
               reliabilityScore: 78,
               title: body.title,
               summary: check.safe,
-              sourceUrl: body.content_urls?.desktop?.page ?? url,
+              sourceUrl,
               publishedAt: pubMs && Number.isFinite(pubMs) ? pubMs : null,
               retrievedAt: clock.epochMs,
               lastVerifiedAt: clock.epochMs,
@@ -647,7 +695,7 @@ export async function retrieveLiveKnowledge(
               sourceUrl: url,
               status: "succeeded",
               resultCount: 1,
-              httpStatus: status,
+              httpStatus: response.status,
               errorMessage: null,
               latencyMs: Date.now() - start,
               retrievedAt: clock.epochMs,
@@ -657,10 +705,13 @@ export async function retrieveLiveKnowledge(
           attempts.push({
             sourceId,
             sourceUrl: url,
-            status: status >= 200 && status < 300 ? "empty" : "failed",
+            status: response.status >= 200 && response.status < 300 ? "empty" : "failed",
             resultCount: 0,
-            httpStatus: status,
-            errorMessage: status >= 200 && status < 300 ? "No article summary found." : `HTTP ${status}`,
+            httpStatus: response.status,
+            errorMessage:
+              response.status >= 200 && response.status < 300
+                ? "No article summary found after title lookup and search fallback."
+                : `HTTP ${response.status} after title lookup and search fallback.`,
             latencyMs: Date.now() - start,
             retrievedAt: clock.epochMs,
           });
