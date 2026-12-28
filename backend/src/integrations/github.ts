@@ -645,22 +645,71 @@ export class GitHubClient {
       };
     }
 
-    const pr = await this.requestJson<{
+    let pr: {
       number: number;
       html_url: string;
       state: string;
       title: string;
       draft?: boolean;
-    }>(this.repoPath("/pulls"), {
-      method: "POST",
-      body: {
-        title: sanitizeSecretText(params.title.slice(0, 120), [this.token]),
-        body: sanitizeSecretText(params.body.slice(0, 8000), [this.token]),
-        head: params.headBranch,
-        base: this.baseBranch,
-        draft: params.draft ?? true,
-      },
-    });
+    };
+    try {
+      pr = await this.requestJson<{
+        number: number;
+        html_url: string;
+        state: string;
+        title: string;
+        draft?: boolean;
+      }>(this.repoPath("/pulls"), {
+        method: "POST",
+        body: {
+          title: sanitizeSecretText(params.title.slice(0, 120), [this.token]),
+          body: sanitizeSecretText(params.body.slice(0, 8000), [this.token]),
+          head: params.headBranch,
+          base: this.baseBranch,
+          draft: params.draft ?? true,
+        },
+      });
+    } catch (error) {
+      // A concurrent worker may have created the PR after the initial lookup.
+      // GitHub returns 422 for an already-existing open PR on the same head/base.
+      if (!(error instanceof GitHubIntegrationError) || error.statusCode !== 422) throw error;
+      const retry = await this.requestJson<Array<{
+        number: number;
+        html_url: string;
+        state: string;
+        title: string;
+        draft?: boolean;
+        head?: { ref?: string; repo?: { full_name?: string } };
+        base?: { ref?: string };
+      }>>(this.repoPath(
+        `/pulls?state=open&head=${encodeURIComponent(`${this.owner}:${params.headBranch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=100`
+      ));
+      const matches = retry.filter((candidate) =>
+        candidate.state === "open" &&
+        candidate.head?.ref === params.headBranch &&
+        candidate.head.repo?.full_name?.toLowerCase() === this.repo.toLowerCase() &&
+        candidate.base?.ref === this.baseBranch
+      );
+      if (matches.length !== 1) {
+        throw new GitHubIntegrationError(
+          409,
+          matches.length > 1 ? "GITHUB_DUPLICATE_BRANCH_PRS" : "GITHUB_PR_CREATE_CONFLICT",
+          matches.length > 1
+            ? "Multiple open pull requests exist for this exact improvement branch and base after a create conflict; refusing to select one."
+            : "GitHub rejected pull request creation, but no exact matching open pull request could be recovered."
+        );
+      }
+      const recovered = matches[0]!;
+      return {
+        number: recovered.number,
+        url: recovered.html_url,
+        state: recovered.state,
+        headBranch: params.headBranch,
+        baseBranch: this.baseBranch,
+        title: recovered.title,
+        draft: Boolean(recovered.draft),
+      };
+    }
 
     return {
       number: pr.number,
