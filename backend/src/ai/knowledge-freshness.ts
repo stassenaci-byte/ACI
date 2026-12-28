@@ -247,7 +247,7 @@ export function buildKnowledgeAwareSystemInstruction(params: {
     "2. Personal memory / project knowledge stored in ACI's knowledge base (note verification state).",
     "3. General learned model knowledge (which may predate today's date when not live-retrieved).",
     "4. Unverified claims or unavailable live checks (disclose honestly when no live source was reached).",
-    "CRITICAL PROVENANCE RULE: Never invent, infer, substitute, or add a source name, URL, title, publication, reliability score, retrieval, or failure that is not explicitly present in the supplied live retrieval records. Do not cite Britannica, BBC, UNESCO, Wikipedia, or any other publisher unless that exact source appears as a retrieved item in this turn.",
+    "CRITICAL PROVENANCE RULE: Never invent, infer, substitute, or add a source name, URL, title, publication, reliability score, retrieval, or failure that is not explicitly present in the supplied live retrieval records. Cite a publisher only when that exact source appears as a retrieved item in this turn.",
     "The source count is the number of distinct successful retrieved item records actually supplied, not the number of sources mentioned in the user's question or known from model training. Do not claim a source was attempted or failed unless a matching attempt record is supplied.",
     "A successful HTTP retrieval proves only that content was fetched. It does NOT independently verify factual accuracy. Treat encyclopedia summaries and public discussions as unverified unless independent source records support the same specific claim.",
     "Do not present internal reliability heuristics or confidence values as externally validated percentages or ratings. Do not manufacture numerical reliability scores.",
