@@ -1821,19 +1821,70 @@ export async function runMissionSchedulerStep(
   });
 
   const enqueueNext = async (nextType: "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn", targetFiles: string[]) => {
-    try {
-      await enqueueImprovementTask(env.DB, {
+    // Queue failures must fail the current stage visibly; silently swallowing them can strand a mission.
+    await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId,
+      proposalId: task.proposal_id,
+      taskType: nextType,
+      priority: task.priority,
+      targetFiles,
+      maxAttempts: Math.max(1, (mission?.max_retries ?? 2) + 1),
+    });
+  };
+
+  const failTaskForOwnerReview = async (reason: string, evidence: Record<string, unknown> = {}) => {
+    const checkpoint = {
+      stage: task.task_type,
+      attempt_count: task.attempt_count,
+      max_attempts: task.max_attempts,
+      exhausted: true,
+      failed_at: now,
+      error: reason,
+      ...evidence,
+    };
+    await env.DB
+      .prepare(
+        `UPDATE improvement_tasks
+         SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
+             last_error = ?, next_retry_at = NULL, checkpoint_json = ?, updated_at = ?
+         WHERE id = ? AND owner_id = ?`
+      )
+      .bind(reason, JSON.stringify(checkpoint), now, task.id, ownerId)
+      .run();
+    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+    await Promise.allSettled([
+      insertLearningRecord(env.DB, {
         ownerId,
-        missionId,
         proposalId: task.proposal_id,
-        taskType: nextType,
-        priority: task.priority,
-        targetFiles,
-        maxAttempts: Math.max(1, (mission?.max_retries ?? 2) + 1),
-      });
-    } catch {
-      // Non-fatal if an older DB lacks 'learn' constraint prior to migration 0005
-    }
+        recordType: "failure",
+        title: `Task exhausted: ${task.task_type}`,
+        summary: reason,
+        tags: ["self_improvement", task.task_type, "retry_exhausted", "failure"],
+        evidence: { mission_id: missionId, task_id: task.id, ...checkpoint },
+        confidence: 0.9,
+        now,
+      }),
+      appendAuditEvent(env.DB, {
+        ownerId,
+        eventType: "improvement_task_exhausted",
+        actor: "scheduler",
+        entityType: "improvement_task",
+        entityId: task.id,
+        severity: "error",
+        summary: `Task "${task.task_type}" exhausted ${task.attempt_count}/${task.max_attempts} attempts: ${reason}`,
+        metadata: { mission_id: missionId, proposal_id: task.proposal_id, ...evidence },
+        now,
+      }),
+      setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now),
+    ]);
+    return {
+      status: "failed_exhausted",
+      taskId: task.id,
+      proposalId: task.proposal_id,
+      conflictFiles: [] as string[],
+      message: reason,
+    };
   };
 
   const pauseForGate = async (reason: string) => {
@@ -1933,37 +1984,10 @@ export async function runMissionSchedulerStep(
       if (ci.overallStatus === "pending" || ci.overallStatus === "missing") {
         const exhausted = task.attempt_count >= task.max_attempts;
         if (exhausted) {
-          await env.DB
-            .prepare(
-              `UPDATE improvement_tasks
-               SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
-                   last_error = ?, checkpoint_json = ?, updated_at = ?
-               WHERE id = ? AND owner_id = ?`
-            )
-            .bind(
-              `CI remained "${ci.overallStatus}" after ${task.attempt_count} attempt(s): ${ci.failingStepSummary}`,
-              JSON.stringify({ stage: "verify", ci_status: ci.overallStatus, exhausted: true }),
-              now,
-              task.id,
-              ownerId
-            )
-            .run();
-          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-          await setMissionStatus(
-            env.DB,
-            ownerId,
-            missionId,
-            "awaiting_approval",
-            `CI stayed ${ci.overallStatus}; owner review required.`,
-            now
+          return failTaskForOwnerReview(
+            `CI remained "${ci.overallStatus}" after ${task.attempt_count} attempt(s): ${ci.failingStepSummary}`,
+            { ci_status: ci.overallStatus, failing_step_summary: ci.failingStepSummary }
           );
-          return {
-            status: "failed_exhausted",
-            taskId: task.id,
-            proposalId: task.proposal_id,
-            conflictFiles: [],
-            message: `CI remained ${ci.overallStatus} after max attempts; paused for owner review.`,
-          };
         }
         await env.DB
           .prepare(
@@ -1973,7 +1997,7 @@ export async function runMissionSchedulerStep(
              WHERE id = ? AND owner_id = ?`
           )
           .bind(
-            now + 60_000,
+            now + getImprovementTaskRetryDelayMs(task.attempt_count),
             JSON.stringify({ stage: "verify", ci_status: ci.overallStatus }),
             now,
             task.id,
@@ -2032,7 +2056,10 @@ export async function runMissionSchedulerStep(
         // CI still pending / missing / indeterminate -> schedule retry or pause honestly (never mark completed!)
         const exhausted = task.attempt_count >= task.max_attempts;
         if (exhausted) {
-          return pauseForGate(`Repair waited for CI (${repair.diagnosis}) and reached max attempts.`);
+          return failTaskForOwnerReview(
+            `Repair waited for CI and reached max attempts: ${repair.diagnosis}`,
+            { repair_outcome: repair.outcome, diagnosis: repair.diagnosis }
+          );
         }
         await env.DB
           .prepare(
