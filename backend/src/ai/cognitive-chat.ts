@@ -33,7 +33,10 @@ export async function executeCognitiveChatTurn(
     ],
     createdAt: now,
   };
-  const routerEngine: CognitiveEngine<RoutedInferenceResult> = {
+  const routerEngine: CognitiveEngine<
+    | { ok: true; result: RoutedInferenceResult }
+    | { ok: false; error: unknown }
+  > = {
     descriptor: {
       id: "inference.router",
       version: "1.0.0",
