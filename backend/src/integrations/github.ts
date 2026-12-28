@@ -617,7 +617,7 @@ export class GitHubClient {
       head?: { ref?: string; repo?: { full_name?: string } };
       base?: { ref?: string };
     }>>(this.repoPath(
-      `/pulls?state=open&head=${encodeURIComponent(`${this.owner}:${params.headBranch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=10`
+      `/pulls?state=open&head=${encodeURIComponent(`${this.owner}:${params.headBranch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=100`
     ));
     const exactMatches = existing.filter((candidate) =>
       candidate.state === "open" &&
