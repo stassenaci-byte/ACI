@@ -742,7 +742,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
           body: JSON.stringify({
             title: "ACI chat-requested autonomous execution",
             objective: prompt,
-            use_ai: true,
+            use_ai: false,
           }),
         });
         const missionResponse = await handleStartAutonomousMission({
