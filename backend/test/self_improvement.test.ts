@@ -297,6 +297,52 @@ test("GitHubClient fails closed when multiple exact-branch open PRs exist", asyn
   assert.equal(createAttempted, false);
 });
 
+test("GitHubClient recovers an exact PR created concurrently after GitHub rejects duplicate creation", async () => {
+  const { env } = createTestEnv({
+    GITHUB_TOKEN: "test-gh-token-placeholder",
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    GITHUB_BASE_BRANCH: "main",
+  });
+  const calls: string[] = [];
+  let lookupCount = 0;
+  const client = new GitHubClient(env, async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    calls.push(method);
+    if (method === "POST") {
+      return new Response(JSON.stringify({
+        message: "Validation Failed",
+        errors: [{ message: "A pull request already exists for this branch" }],
+      }), { status: 422, headers: { "Content-Type": "application/json" } });
+    }
+    lookupCount += 1;
+    const matches = lookupCount === 1 ? [] : [{
+      number: 741,
+      html_url: "https://github.com/stassenaci-byte/ACI/pull/741",
+      state: "open",
+      title: "[ACI] Concurrently created PR",
+      draft: true,
+      head: { ref: "aci-improve/concurrent-test", repo: { full_name: "stassenaci-byte/ACI" } },
+      base: { ref: "main" },
+    }];
+    assert.equal(url.searchParams.get("base"), "main");
+    return new Response(JSON.stringify(matches), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+
+  const pr = await client.openPullRequest({
+    headBranch: "aci-improve/concurrent-test",
+    title: "[ACI] Concurrently created PR",
+    body: "Concurrent recovery test",
+    draft: true,
+  });
+  assert.equal(pr.number, 741);
+  assert.equal(pr.url, "https://github.com/stassenaci-byte/ACI/pull/741");
+  assert.deepEqual(calls, ["GET", "POST", "GET"]);
+});
+
 test("GitHubClient refuses automated merges into protected branches", async () => {
   const { env } = createTestEnv({
     GITHUB_TOKEN: "test-gh-token-placeholder",
