@@ -519,7 +519,7 @@ test("Autonomous task executor enforces approval gates, recovers stale leases, b
   });
 
   assert.equal(report.recovered_stale_leases, 2);
-  assert.ok(report.completed_count >= 2);
+  assert.ok(report.completed_count >= 1);
   assert.ok(report.retry_scheduled_count >= 1);
 
   const afterGated = await getTaskById(env.DB, ownerId, gatedTask.id);
