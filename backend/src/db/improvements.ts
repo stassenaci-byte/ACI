@@ -1196,6 +1196,17 @@ export async function claimNextRunnableTask(
            AND status IN ('queued', 'retry_scheduled')
            AND (status != 'retry_scheduled' OR next_retry_at IS NULL OR next_retry_at <= ?)
            AND attempt_count < max_attempts
+           AND NOT EXISTS (
+             SELECT 1
+             FROM improvement_tasks running
+             JOIN json_each(running.target_files_json) active_file
+             JOIN json_each(improvement_tasks.target_files_json) candidate_file
+             WHERE running.owner_id = improvement_tasks.owner_id
+               AND running.mission_id = improvement_tasks.mission_id
+               AND running.status = 'running'
+               AND lower(replace(trim(CAST(active_file.value AS TEXT)), char(92), '/')) =
+                   lower(replace(trim(CAST(candidate_file.value AS TEXT)), char(92), '/'))
+           )
            AND EXISTS (
              SELECT 1 FROM improvement_missions m
              WHERE m.id = improvement_tasks.mission_id
