@@ -1809,6 +1809,24 @@ export async function runMissionSchedulerStep(
   }
 
   const task = claimed.task;
+  const leaseOwner = task.lease_owner;
+  if (!leaseOwner) {
+    throw new Error("Claimed improvement task has no lease owner; refusing an unguarded state transition.");
+  }
+  const updateClaimedTask = async (sql: string, values: unknown[]) => {
+    const result = await env.DB
+      .prepare(sql)
+      .bind(...values, task.id, ownerId, leaseOwner)
+      .run();
+    return Number(result.meta?.changes ?? 0) === 1;
+  };
+  const leaseLostResult = () => ({
+    status: "lease_lost",
+    taskId: task.id,
+    proposalId: task.proposal_id,
+    conflictFiles: [] as string[],
+    message: "Task lease was lost or superseded; stale worker made no further state changes.",
+  });
   const now = Date.now();
   const mission = await getMissionById(env.DB, ownerId, missionId);
   await enqueueJobIdempotent(env.DB, {
@@ -1844,15 +1862,14 @@ export async function runMissionSchedulerStep(
       error: reason,
       ...evidence,
     };
-    await env.DB
-      .prepare(
-        `UPDATE improvement_tasks
-         SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
-             last_error = ?, next_retry_at = NULL, checkpoint_json = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ?`
-      )
-      .bind(reason, JSON.stringify(checkpoint), now, task.id, ownerId)
-      .run();
+    const transitioned = await updateClaimedTask(
+      `UPDATE improvement_tasks
+       SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
+           last_error = ?, next_retry_at = NULL, checkpoint_json = ?, updated_at = ?
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+      [reason, JSON.stringify(checkpoint), now]
+    );
+    if (!transitioned) return leaseLostResult();
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
     await Promise.allSettled([
       insertLearningRecord(env.DB, {
@@ -1889,15 +1906,14 @@ export async function runMissionSchedulerStep(
   };
 
   const pauseForGate = async (reason: string) => {
-    await env.DB
-      .prepare(
-        `UPDATE improvement_tasks
-         SET status = 'awaiting_approval', lease_owner = NULL, locked_until = NULL,
-             checkpoint_json = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ?`
-      )
-      .bind(JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now, task.id, ownerId)
-      .run();
+    const transitioned = await updateClaimedTask(
+      `UPDATE improvement_tasks
+       SET status = 'awaiting_approval', lease_owner = NULL, locked_until = NULL,
+           checkpoint_json = ?, updated_at = ?
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+      [JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now]
+    );
+    if (!transitioned) return leaseLostResult();
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
     await setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now);
     return {
@@ -1922,15 +1938,14 @@ export async function runMissionSchedulerStep(
       const refreshed = await getProposalById(env.DB, ownerId, task.proposal_id);
       if (refreshed?.status === "awaiting_approval") {
         // Do NOT enqueue generate_code while awaiting owner approval — releaseApprovedProposalTasks queues it only after approval!
-        await env.DB
-          .prepare(
-            `UPDATE improvement_tasks
-             SET status = 'completed', lease_owner = NULL, locked_until = NULL,
-                 completed_at = ?, updated_at = ?, checkpoint_json = ?
-             WHERE id = ? AND owner_id = ?`
-          )
-          .bind(now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true }), task.id, ownerId)
-          .run();
+        const transitioned = await updateClaimedTask(
+          `UPDATE improvement_tasks
+           SET status = 'completed', lease_owner = NULL, locked_until = NULL,
+               completed_at = ?, updated_at = ?, checkpoint_json = ?
+           WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+          [now, now, JSON.stringify({ completed_stage: "plan", awaits_owner_approval: true })]
+        );
+        if (!transitioned) return leaseLostResult();
         await env.DB
           .prepare(
             `UPDATE improvement_missions
@@ -1990,21 +2005,18 @@ export async function runMissionSchedulerStep(
             { ci_status: ci.overallStatus, failing_step_summary: ci.failingStepSummary }
           );
         }
-        await env.DB
-          .prepare(
-            `UPDATE improvement_tasks
-             SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
-                 next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
-          )
-          .bind(
+        const transitioned = await updateClaimedTask(
+          `UPDATE improvement_tasks
+           SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
+               next_retry_at = ?, checkpoint_json = ?, updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+          [
             now + getImprovementTaskRetryDelayMs(task.attempt_count),
             JSON.stringify({ stage: "verify", ci_status: ci.overallStatus }),
             now,
-            task.id,
-            ownerId
-          )
-          .run();
+          ]
+        );
+        if (!transitioned) return leaseLostResult();
         await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
         return {
           status: "retry_scheduled",
@@ -2062,21 +2074,18 @@ export async function runMissionSchedulerStep(
             { repair_outcome: repair.outcome, diagnosis: repair.diagnosis }
           );
         }
-        await env.DB
-          .prepare(
-            `UPDATE improvement_tasks
-             SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
-                 next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
-          )
-          .bind(
+        const transitioned = await updateClaimedTask(
+          `UPDATE improvement_tasks
+           SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
+               next_retry_at = ?, checkpoint_json = ?, updated_at = ?
+           WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+          [
             now + getImprovementTaskRetryDelayMs(task.attempt_count),
             JSON.stringify({ stage: "repair", outcome: repair.outcome, diagnosis: repair.diagnosis }),
             now,
-            task.id,
-            ownerId
-          )
-          .run();
+          ]
+        );
+        if (!transitioned) return leaseLostResult();
         await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
         return {
           status: "retry_scheduled",
@@ -2097,15 +2106,14 @@ export async function runMissionSchedulerStep(
       stageNote = `Recorded outcome lesson and refreshed metrics for "${proposal.title}".`;
     }
 
-    await env.DB
-      .prepare(
-        `UPDATE improvement_tasks
-         SET status = 'completed', lease_owner = NULL, locked_until = NULL,
-             completed_at = ?, updated_at = ?, checkpoint_json = ?
-         WHERE id = ? AND owner_id = ?`
-      )
-      .bind(now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote }), task.id, ownerId)
-      .run();
+    const completed = await updateClaimedTask(
+      `UPDATE improvement_tasks
+       SET status = 'completed', lease_owner = NULL, locked_until = NULL,
+           completed_at = ?, updated_at = ?, checkpoint_json = ?
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+      [now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote })]
+    );
+    if (!completed) return leaseLostResult();
 
     await env.DB
       .prepare(
@@ -2143,23 +2151,20 @@ export async function runMissionSchedulerStep(
       failure_recorded_at: now,
       error: safeError,
     };
-    await env.DB
-      .prepare(
-        `UPDATE improvement_tasks
-         SET status = ?, lease_owner = NULL, locked_until = NULL,
-             last_error = ?, next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-         WHERE id = ? AND owner_id = ?`
-      )
-      .bind(
+    const transitioned = await updateClaimedTask(
+      `UPDATE improvement_tasks
+       SET status = ?, lease_owner = NULL, locked_until = NULL,
+           last_error = ?, next_retry_at = ?, checkpoint_json = ?, updated_at = ?
+       WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ?`,
+      [
         exhausted ? "failed_exhausted" : "retry_scheduled",
         safeError,
         exhausted ? null : now + getImprovementTaskRetryDelayMs(task.attempt_count),
         JSON.stringify(checkpoint),
         now,
-        task.id,
-        ownerId
-      )
-      .run();
+      ]
+    );
+    if (!transitioned) return leaseLostResult();
     await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
 
     if (exhausted) {
