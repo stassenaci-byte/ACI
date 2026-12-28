@@ -898,9 +898,10 @@ test("atomic follow-up enqueue rejects a replaced parent lease", async () => {
     now: 500_002,
   });
   assert.equal(duplicateInsert, false, "replaying the same parent stage must not duplicate its follow-up");
-  const count = await env.DB
-    .prepare("SELECT COUNT(*) AS count FROM improvement_tasks WHERE mission_id = ? AND owner_id = ? AND task_type = 'generate_code'")
+  const followUps = await env.DB
+    .prepare("SELECT id, depends_on_json FROM improvement_tasks WHERE mission_id = ? AND owner_id = ? AND task_type = 'generate_code'")
     .bind(mission.id, ownerId)
-    .first<{ count: number }>();
-  assert.equal(Number(count?.count ?? 0), 1);
+    .all<{ id: string; depends_on_json: string }>();
+  assert.equal(followUps.results.length, 1);
+  assert.deepEqual(JSON.parse(followUps.results[0]!.depends_on_json), [parent.id]);
 });
