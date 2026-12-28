@@ -66,6 +66,13 @@ test("region eligibility, reward parsing, ranking, and completion guide are hone
   const na = parseRegionAndNamibiaEligibility("Namibia");
   assert.equal(na.namibia_eligibility, "eligible");
 
+  const africa = parseRegionAndNamibiaEligibility("Africa");
+  assert.equal(africa.region_scope, "international");
+  assert.equal(africa.namibia_eligibility, "unverified");
+
+  const southernAfrica = parseRegionAndNamibiaEligibility("Southern Africa");
+  assert.equal(southernAfrica.namibia_eligibility, "unverified");
+
   const ww = parseRegionAndNamibiaEligibility("Worldwide");
   assert.equal(ww.region_scope, "worldwide");
   assert.equal(ww.namibia_eligibility, "likely_international");

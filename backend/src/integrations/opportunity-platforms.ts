@@ -296,11 +296,21 @@ export function parseRegionAndNamibiaEligibility(
     };
   }
 
-  if (/\bnamibia\b|\bsouthern africa\b|\bafrica\b/i.test(loc)) {
+  // Only an explicit Namibia match is treated as confirmed eligible.
+  // Broad regional labels do not prove an employer accepts or pays workers in Namibia.
+  if (/\bnamibia\b/i.test(loc)) {
     return {
-      region_scope: /\bafrica\b/i.test(loc) ? "international" : "country_specific",
+      region_scope: "country_specific",
       countries: [loc.slice(0, 80)],
       namibia_eligibility: "eligible",
+    };
+  }
+
+  if (/\b(southern africa|africa)\b/i.test(loc)) {
+    return {
+      region_scope: "international",
+      countries: [loc.slice(0, 80)],
+      namibia_eligibility: "unverified",
     };
   }
 
