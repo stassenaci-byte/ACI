@@ -1184,7 +1184,10 @@ export async function generateAndValidateCodeChange(
     }
     sourceTreePaths = new Set(sourceTree.entries.filter((entry) => entry.type === "blob").map((entry) => entry.path));
     sourceTreeComplete = true;
-    const pathsToLoad = Array.from(new Set([...candidateChanges.map((c) => c.path), ...proposal.target_files])).slice(0, 6);
+    const pathsToLoad = Array.from(new Set([...candidateChanges.map((c) => c.path), ...proposal.target_files]));
+    if (pathsToLoad.length > 6) {
+      throw new Error("SOURCE_INSPECTION_LIMIT: proposal targets more than six files; split it into smaller verified changes.");
+    }
     const existingTargets = pathsToLoad.filter((path) => sourceTreePaths.has(path));
     if (existingTargets.length > 0) {
       const fetched = await client.readFilesBounded(existingTargets, sourceTree.commitSha, {
@@ -1242,6 +1245,10 @@ export async function generateAndValidateCodeChange(
         solution: proposal.proposed_solution,
         plan: proposal.plan,
         target_files: proposal.target_files,
+        target_file_actions: proposal.target_files.map((path) => ({
+          path,
+          action: sourceTreePaths.has(path) ? "update" : "create",
+        })),
         acceptance_criteria: proposal.acceptance_criteria,
         verification_checks: verificationPlan.checks.map((c) => c.label),
         base_commit_sha: baseCommitSha,
