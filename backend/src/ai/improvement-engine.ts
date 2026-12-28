@@ -1653,7 +1653,18 @@ export async function runMissionSchedulerStep(
     now,
   });
 
+  const ownsLease = async (): Promise<boolean> => {
+    const active = await env.DB
+      .prepare(
+        "SELECT id FROM improvement_tasks WHERE id = ? AND owner_id = ? AND status = 'running' AND lease_owner = ? LIMIT 1"
+      )
+      .bind(task.id, ownerId, leaseOwner)
+      .first<{ id: string }>();
+    return Boolean(active);
+  };
+
   const enqueueNext = async (nextType: "plan" | "generate_code" | "submit_pr" | "verify" | "repair" | "learn", targetFiles: string[]) => {
+    if (!(await ownsLease())) return;
     try {
       await enqueueImprovementTask(env.DB, {
         ownerId,
@@ -1670,7 +1681,7 @@ export async function runMissionSchedulerStep(
   };
 
   const pauseForGate = async (reason: string) => {
-    await env.DB
+    const released = await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = 'awaiting_approval', lease_owner = NULL, locked_until = NULL,
@@ -1679,8 +1690,10 @@ export async function runMissionSchedulerStep(
       )
       .bind(JSON.stringify({ stage: task.task_type, paused_at: now, reason }), now, task.id, ownerId, leaseOwner)
       .run();
-    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-    await setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now);
+    if (Number(released.meta?.changes ?? 0) === 1) {
+      await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+      await setMissionStatus(env.DB, ownerId, missionId, "awaiting_approval", reason, now);
+    }
     return {
       status: "awaiting_approval",
       taskId: task.id,
@@ -1905,7 +1918,7 @@ export async function runMissionSchedulerStep(
       stageNote = `Recorded outcome lesson and refreshed metrics for "${proposal.title}".`;
     }
 
-    await env.DB
+    const completed = await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = 'completed', lease_owner = NULL, locked_until = NULL,
@@ -1915,15 +1928,10 @@ export async function runMissionSchedulerStep(
       .bind(now, now, JSON.stringify({ completed_stage: task.task_type, note: stageNote }), task.id, ownerId, leaseOwner)
       .run();
 
-    await env.DB
-      .prepare(
-        `UPDATE improvement_missions
-         SET active_task_count = MAX(0, active_task_count - 1), updated_at = ?
-         WHERE id = ? AND owner_id = ?`
-      )
-      .bind(now, missionId, ownerId)
-      .run();
-    await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
+    if (Number(completed.meta?.changes ?? 0) === 1) {
+      await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+      await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
+    }
 
     return {
       status: "completed",
@@ -1938,7 +1946,7 @@ export async function runMissionSchedulerStep(
       extraSecretsFromEnv(env)
     );
     const exhausted = task.attempt_count >= task.max_attempts;
-    await env.DB
+    const released = await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = ?, lease_owner = NULL, locked_until = NULL,
@@ -1955,8 +1963,10 @@ export async function runMissionSchedulerStep(
         leaseOwner
       )
       .run();
-    await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-    await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
+    if (Number(released.meta?.changes ?? 0) === 1) {
+      await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+      await reconcileMissionLifecycle(env.DB, ownerId, missionId, now);
+    }
     return {
       status: exhausted ? "failed_exhausted" : "retry_scheduled",
       taskId: task.id,
