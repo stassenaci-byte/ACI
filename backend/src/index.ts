@@ -523,10 +523,19 @@ export async function runScheduledTick(
     try {
       await action();
       if (outcomes[name] !== "idle" && outcomes[name] !== "failed") outcomes[name] = "completed";
-      await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
-        phase: name,
-        outcome: outcomes[name],
-      });
+      if (outcomes[name] === "failed") {
+        await audit(
+          "scheduler_phase_completed_with_errors",
+          `ACI scheduler phase '${name}' completed but reported failed work.`,
+          "warning",
+          { phase: name, outcome: "completed_with_errors" }
+        );
+      } else {
+        await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
+          phase: name,
+          outcome: outcomes[name],
+        });
+      }
     } catch (err) {
       outcomes[name] = "failed";
       const errorName = err instanceof Error ? err.name : "UnknownError";
