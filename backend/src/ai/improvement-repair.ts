@@ -468,10 +468,16 @@ export async function fetchCiFailureDiagnostics(
                   const rawLog = await client.getJobLogs(job.id, 24_000);
                   logExcerpt = sanitizeSecretText(extractFailureExcerptFromLogs(rawLog, 4000), secrets);
                 } catch (logErr) {
+                  incomplete = true;
                   logExcerpt = `Unable to fetch job logs: ${sanitizeSecretText(
                     logErr instanceof Error ? logErr.message : "unknown",
                     secrets
                   )}`;
+                  apiErrors.push(describeGitHubReadFailure(
+                    `Reading logs for workflow job ${job.id}`,
+                    logErr,
+                    "Actions: Read"
+                  ));
                 }
               }
               failedJobs.push({
@@ -524,7 +530,11 @@ export async function fetchCiFailureDiagnostics(
   // Strict fail-closed status precedence:
   // ONLY explicit all-success + zero missing required checks + complete pagination + zero API errors => "passed".
   let overallStatus: CiOverallStatus;
-  if (allClasses.includes("failed") || failedJobs.some((j) => classifyCheckConclusion("completed", j.conclusion) === "failed")) {
+  const failedJobLogsUnavailable = failedJobs.some((job) => job.logExcerpt.startsWith("Unable to fetch job logs:"));
+  if (failedJobLogsUnavailable) {
+    // A failed check without readable diagnostics is not safe input for an automatic code patch.
+    overallStatus = "indeterminate";
+  } else if (allClasses.includes("failed") || failedJobs.some((j) => classifyCheckConclusion("completed", j.conclusion) === "failed")) {
     overallStatus = "failed";
   } else if (allClasses.includes("blocked") || failedRequired.length > 0) {
     overallStatus = "blocked";
