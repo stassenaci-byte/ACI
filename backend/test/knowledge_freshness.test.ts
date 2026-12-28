@@ -232,6 +232,8 @@ test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-refere
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     }
+    if (url.includes("api.crossref.org/works")) return new Response(JSON.stringify({ message: { items: [] } }), { status: 200 });
+    if (url.includes("api.openalex.org/works")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
     return new Response("unexpected URL", { status: 500 });
   };
 
@@ -454,6 +456,8 @@ test("multi-source retrieval preserves a successful Wikidata result when Wikiped
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     }
+    if (url.includes("api.crossref.org/works")) return new Response(JSON.stringify({ message: { items: [] } }), { status: 200 });
+    if (url.includes("api.openalex.org/works")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
     return new Response("unexpected URL", { status: 500 });
   };
 
