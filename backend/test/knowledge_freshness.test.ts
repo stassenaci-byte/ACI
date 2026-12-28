@@ -246,6 +246,61 @@ test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-refere
   );
 });
 
+test("Wikidata query normalization, identifier validation, and secret-safe output are enforced", async () => {
+  let requestedUrl = "";
+  const mockFetch: typeof fetch = async (input) => {
+    requestedUrl = String(input);
+    return new Response(
+      JSON.stringify({
+        search: [
+          { id: "not-an-entity", label: "Namibia", description: "invalid identifier" },
+          {
+            id: "Q1030",
+            label: "Namibia PRIVATE_SECRET",
+            description: "country in southern Africa",
+            concepturi: "https://attacker.example/entity/Q999",
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  const result = await retrieveLiveKnowledge("history of Namibia", {
+    fetchImpl: mockFetch,
+    requestedSources: ["wikidata_entities"],
+    extraSecrets: ["PRIVATE_SECRET"],
+  });
+
+  const requested = new URL(requestedUrl);
+  assert.equal(requested.searchParams.get("search"), "Namibia");
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]?.title.includes("PRIVATE_SECRET"), false);
+  assert.equal(result.items[0]?.sourceUrl, "https://www.wikidata.org/entity/Q1030");
+  assert.equal(result.items[0]?.sourceUrl.includes("attacker.example"), false);
+});
+
+test("Wikipedia metadata cannot inject an untrusted external source link", async () => {
+  const mockFetch: typeof fetch = async () =>
+    new Response(
+      JSON.stringify({
+        title: "History of Namibia",
+        extract: "A short encyclopedia summary.",
+        content_urls: { desktop: { page: "https://attacker.example/fake-source" } },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+
+  const result = await retrieveLiveKnowledge("history of Namibia", {
+    fetchImpl: mockFetch,
+    requestedSources: ["wikipedia_rest"],
+  });
+
+  assert.equal(result.items.length, 1);
+  assert.match(result.items[0]?.sourceUrl ?? "", /^https:\/\/en\.wikipedia\.org\//);
+  assert.equal(result.items[0]?.sourceUrl.includes("attacker.example"), false);
+});
+
 test("multi-source retrieval preserves a successful Wikidata result when Wikipedia is unavailable", async () => {
   const mockFetch: typeof fetch = async (input) => {
     const url = String(input);
