@@ -1913,7 +1913,13 @@ export async function releaseApprovedProposalTasks(
         `UPDATE improvement_tasks
          SET status = 'queued', lease_owner = NULL, locked_until = NULL,
              next_retry_at = NULL, updated_at = ?
-         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'`
+         WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'
+           AND EXISTS (
+             SELECT 1 FROM improvement_missions m
+             WHERE m.id = improvement_tasks.mission_id
+               AND m.owner_id = improvement_tasks.owner_id
+               AND m.status = 'awaiting_approval'
+           )`
       )
       .bind(now, String(row.id), ownerId)
       .run();
