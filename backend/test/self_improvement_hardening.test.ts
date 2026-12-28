@@ -219,7 +219,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       expectedStatus: "indeterminate",
     },
     {
-      name: "branch-protection permission denial identifies Checks: Read",
+      name: "branch-protection permission denial identifies Administration: Read",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
       requiredChecksForbidden: true,
       expectedStatus: "indeterminate",
@@ -392,7 +392,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
     if (s.requiredChecksForbidden) {
-      assert.ok(result.failingStepSummary.includes("Checks: Read"));
+      assert.ok(result.failingStepSummary.includes("Administration: Read"));
       assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
   }
