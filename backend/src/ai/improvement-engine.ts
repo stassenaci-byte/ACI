@@ -1644,15 +1644,6 @@ export async function runMissionSchedulerStep(
   const task = claimed.task;
   const now = Date.now();
   const mission = await getMissionById(env.DB, ownerId, missionId);
-  await enqueueJobIdempotent(env.DB, {
-    ownerId,
-    jobType: `self_improvement_${task.task_type}`,
-    idempotencyKey: `si-task-${task.id}-attempt-${task.attempt_count}`,
-    payload: { mission_id: missionId, proposal_id: task.proposal_id, task_id: task.id },
-    maxAttempts: task.max_attempts,
-    now,
-  });
-
   const ownsLease = async (): Promise<boolean> => {
     const active = await env.DB
       .prepare(
@@ -1704,6 +1695,14 @@ export async function runMissionSchedulerStep(
   };
 
   try {
+    await enqueueJobIdempotent(env.DB, {
+      ownerId,
+      jobType: `self_improvement_${task.task_type}`,
+      idempotencyKey: `si-task-${task.id}-attempt-${task.attempt_count}`,
+      payload: { mission_id: missionId, proposal_id: task.proposal_id, task_id: task.id },
+      maxAttempts: task.max_attempts,
+      now,
+    });
     const proposal = await getProposalById(env.DB, ownerId, task.proposal_id);
     if (!proposal) throw new Error("Proposal not found for scheduled task.");
     let stageNote = `Executed task "${task.task_type}" successfully.`;
