@@ -39,6 +39,7 @@ import {
   type ProposalSeverity,
 } from "../db/improvements.js";
 import { GitHubClient, GitHubIntegrationError } from "../integrations/github.js";
+import { ProviderError } from "./provider.js";
 import { listProviderDescriptors } from "./provider-registry.js";
 import { executeRoutedInference } from "./routed-inference.js";
 import {
@@ -1020,6 +1021,14 @@ export async function planProposalWithReasoning(
         generated_at: Date.now(),
       };
     } catch (err) {
+      // Quota exhaustion is a scheduling deferral, not a reason to silently
+      // downgrade to deterministic planning and mark the task complete.
+      if (
+        err instanceof ProviderError &&
+        (err.code === "AI_RATE_LIMITED" || err.code === "AI_QUOTA_EXHAUSTED")
+      ) {
+        throw err;
+      }
       warning = sanitizeSecretText(
         err instanceof Error ? err.message : "AI planning unavailable; fallback plan created.",
         extraSecretsFromEnv(env)
@@ -2062,18 +2071,42 @@ export async function runMissionSchedulerStep(
       err instanceof Error ? err.message : "Task execution error.",
       extraSecretsFromEnv(env)
     );
-    const exhausted = task.attempt_count >= task.max_attempts;
+    const providerQuotaLimited =
+      err instanceof ProviderError &&
+      (err.code === "AI_RATE_LIMITED" || err.code === "AI_QUOTA_EXHAUSTED");
+    // Provider quotas are temporary availability limits, not failed code attempts.
+    // Preserve the task and checkpoint it for the next scheduled tick; never hot-loop.
+    const retryAfterMs =
+      providerQuotaLimited && err instanceof ProviderError && err.options?.retryAfterSeconds
+        ? Math.max(60_000, err.options.retryAfterSeconds * 1_000)
+        : 5 * 60_000;
+    const quotaCooldownMs = Math.min(6 * 60 * 60_000, retryAfterMs);
+    const exhausted = !providerQuotaLimited && task.attempt_count >= task.max_attempts;
+    const nextRetryAt = providerQuotaLimited
+      ? now + quotaCooldownMs
+      : exhausted ? null : now + 30_000;
     await env.DB
       .prepare(
         `UPDATE improvement_tasks
          SET status = ?, lease_owner = NULL, locked_until = NULL,
-             last_error = ?, next_retry_at = ?, updated_at = ?
+             attempt_count = CASE WHEN ? = 1 THEN MAX(0, attempt_count - 1) ELSE attempt_count END,
+             last_error = ?, next_retry_at = ?, checkpoint_json = ?, updated_at = ?
          WHERE id = ? AND owner_id = ?`
       )
       .bind(
         exhausted ? "failed_exhausted" : "retry_scheduled",
+        providerQuotaLimited ? 1 : 0,
         safeError,
-        exhausted ? null : now + 30_000,
+        nextRetryAt,
+        JSON.stringify({
+          stage: task.task_type,
+          deferred_for_provider_quota: providerQuotaLimited,
+          provider_error_code: providerQuotaLimited && err instanceof ProviderError ? err.code : null,
+          cooldown_until: nextRetryAt,
+          retry_after_seconds: providerQuotaLimited && err instanceof ProviderError
+            ? err.options?.retryAfterSeconds ?? null
+            : null,
+        }),
         now,
         task.id,
         ownerId
@@ -2085,7 +2118,9 @@ export async function runMissionSchedulerStep(
       taskId: task.id,
       proposalId: task.proposal_id,
       conflictFiles: [],
-      message: safeError,
+      message: providerQuotaLimited
+        ? `Provider quota/rate limit reached; task checkpointed and will resume after cooldown. ${safeError}`
+        : safeError,
     };
   }
 }

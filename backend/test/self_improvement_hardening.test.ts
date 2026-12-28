@@ -928,3 +928,61 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   });
   assert.equal(gen.safetyStatus, "passed");
 });
+
+
+test("provider quota exhaustion checkpoints self-improvement work and schedules cooldown without consuming retries", async () => {
+  const { env, db } = makeGitHubBaseEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const { proposal } = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Quota recovery proposal",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Exercise quota recovery.",
+    proposedSolution: "Retry after provider cooldown.",
+    expectedBenefits: "No lost work.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Task resumes after cooldown.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/example.ts"],
+    requiresOwnerApproval: false,
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Quota recovery mission",
+    objective: "Preserve progress during provider quota exhaustion",
+    maxRetries: 2,
+  });
+  await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: proposal.target_files,
+    maxAttempts: 3,
+  });
+  const quotaFetch: typeof fetch = async () =>
+    new Response(
+      JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED", message: "Quota exceeded for this test." } }),
+      { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "120" } }
+    );
+
+  const result = await runMissionSchedulerStep(env, ownerId, mission.id, { fetchImpl: quotaFetch });
+  assert.equal(result.status, "retry_scheduled");
+  assert.match(result.message, /checkpointed and will resume after cooldown/i);
+
+  const task = db.raw.prepare(
+    "SELECT status, attempt_count, next_retry_at, checkpoint_json FROM improvement_tasks WHERE mission_id = ? AND task_type = 'plan'"
+  ).get(mission.id) as { status: string; attempt_count: number; next_retry_at: number; checkpoint_json: string };
+  assert.equal(task.status, "retry_scheduled");
+  assert.equal(task.attempt_count, 0, "provider quota exhaustion must not consume a code/task retry");
+  assert.ok(task.next_retry_at > Date.now() + 60_000, "task must wait for a cooldown, not hot-loop");
+  const checkpoint = JSON.parse(task.checkpoint_json) as { deferred_for_provider_quota?: boolean; provider_error_code?: string };
+  assert.equal(checkpoint.deferred_for_provider_quota, true);
+  assert.equal(checkpoint.provider_error_code, "AI_QUOTA_EXHAUSTED");
+});
