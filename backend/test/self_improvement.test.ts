@@ -1080,6 +1080,53 @@ test("stale mission worker cannot complete a replaced lease or alter mission acc
   assert.equal(Number(followUp?.count ?? 0), 0);
 });
 
+
+test("task claims treat equivalent dot-segment and repeated-separator paths as conflicts", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwnerToken(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Canonical path conflict fixture",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Equivalent path spellings must not bypass worker conflict exclusion.",
+    proposedSolution: "Normalize dot segments and repeated separators in the atomic claim guard.",
+    expectedBenefits: "Prevent concurrent writes to the same repository file.",
+    riskLevel: "low",
+    riskAssessment: "Test-only fixture.",
+    effortEstimate: "S",
+    acceptanceCriteria: "A path with ./ and repeated separators conflicts with its canonical spelling.",
+    verificationMethod: "Canonical path claim regression test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/routes/canonical-path.ts"],
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Canonical path conflict mission",
+    objective: "Verify equivalent path spellings cannot be claimed concurrently.",
+    concurrencyLimit: 2,
+  });
+  const active = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "plan", priority: 90, targetFiles: ["backend/src//routes/canonical-path.ts"],
+  });
+  const queued = await enqueueImprovementTask(env.DB, {
+    ownerId, missionId: mission.id, proposalId: proposal.proposal.id,
+    taskType: "plan", priority: 80, targetFiles: ["./backend/src/routes/./canonical-path.ts"],
+  });
+  const first = await claimNextRunnableTask(env.DB, {
+    ownerId, missionId: mission.id, leaseOwner: "canonical-worker-a", now: 80_000,
+  });
+  assert.equal(first.task?.id, active.id);
+  const second = await claimNextRunnableTask(env.DB, {
+    ownerId, missionId: mission.id, leaseOwner: "canonical-worker-b", now: 80_001,
+  });
+  assert.equal(second.task, null);
+  const state = await env.DB.prepare("SELECT status FROM improvement_tasks WHERE id = ?").bind(queued.id).first<{status:string}>();
+  assert.equal(state?.status, "queued");
+});
+
 test("concurrent workers cannot exceed a mission concurrency limit", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwnerToken(env);
