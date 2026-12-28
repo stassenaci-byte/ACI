@@ -331,6 +331,36 @@ export function classifyRepositoryTargets(
   return { existingPaths, missingPaths };
 }
 
+export function assertInspectedBranchUnchanged(params: {
+  branchName: string;
+  existedAtInspection: boolean;
+  expectedHeadSha?: string;
+  currentHeadSha: string | null;
+}): void {
+  const { branchName, existedAtInspection, expectedHeadSha, currentHeadSha } = params;
+  if (existedAtInspection && !currentHeadSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Inspected isolated branch "${branchName}" disappeared before commit; refusing to recreate it from a different source.`
+    );
+  }
+  if (!existedAtInspection && currentHeadSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Isolated branch "${branchName}" appeared after source inspection; refusing to commit against an uninspected branch.`
+    );
+  }
+  if (expectedHeadSha && currentHeadSha !== expectedHeadSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Isolated branch "${branchName}" moved from ${expectedHeadSha.slice(0, 7)} to ${currentHeadSha?.slice(0, 7) ?? "missing"}; refusing stale overwrite.`
+    );
+  }
+}
+
 export function validateRepositoryChanges(
   changes: Array<{ path: string; action: string }>,
   approvedTargetPaths: string[],
@@ -1621,31 +1651,22 @@ export async function submitProposalPullRequest(
     try {
       const existingHead = await client.getBranchHeadSha(finalBranch);
       branchAlreadyExists = true;
-      if (branchWasAbsentAtValidation) {
-        throw new GitHubIntegrationError(
-          409,
-          "GITHUB_STALE_BASE_CONFLICT",
-          `Isolated branch "${finalBranch}" appeared after source inspection; refusing to commit against an uninspected branch.`
-        );
-      }
-      if (expectedBranchHeadSha && existingHead !== expectedBranchHeadSha) {
-        throw new GitHubIntegrationError(
-          409,
-          "GITHUB_STALE_BASE_CONFLICT",
-          `Isolated branch "${finalBranch}" moved from ${expectedBranchHeadSha.slice(0, 7)} to ${existingHead.slice(0, 7)}. Refusing stale overwrite.`
-        );
-      }
+      assertInspectedBranchUnchanged({
+        branchName: finalBranch,
+        existedAtInspection: !branchWasAbsentAtValidation,
+        expectedHeadSha: expectedBranchHeadSha,
+        currentHeadSha: existingHead,
+      });
       expectedParentSha = existingHead;
     } catch (err) {
       if (err instanceof GitHubIntegrationError && err.statusCode === 404) {
         branchAlreadyExists = false;
-        if (expectedBranchHeadSha) {
-          throw new GitHubIntegrationError(
-            409,
-            "GITHUB_STALE_BASE_CONFLICT",
-            `Inspected isolated branch "${finalBranch}" disappeared before commit; refusing to recreate it from a different source.`
-          );
-        }
+        assertInspectedBranchUnchanged({
+          branchName: finalBranch,
+          existedAtInspection: !branchWasAbsentAtValidation,
+          expectedHeadSha: expectedBranchHeadSha,
+          currentHeadSha: null,
+        });
         const created = await client.createIsolatedBranch(finalBranch);
         expectedParentSha = created.commitSha;
       } else {
