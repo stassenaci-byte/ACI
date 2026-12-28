@@ -128,6 +128,30 @@ test("region eligibility, reward parsing, ranking, and completion guide are hone
   });
   assert.equal(noPay.est_hourly_usd, null);
   assert.equal(noPay.is_time_estimated, true);
+  assert.ok(noPay.rank_reasons.some((reason) => reason.includes("No explicit USD reward")));
+  assert.ok(noPay.rank_reasons.some((reason) => reason.includes("time-to-first-payment are not verified")));
+  assert.ok(noPay.rank_reasons.some((reason) => reason.includes("eligibility is unverified")));
+
+  const sameTaskWithVerifiedReward = rankOpportunity({
+    title: "Website UX test",
+    description: "Test checkout page",
+    category: "website_testing",
+    reward_usd: 5,
+    region_scope: "international",
+    namibia_eligibility: "eligible",
+    positions_available: null,
+    availability_status: "available",
+    proof_type: "screenshot",
+    expires_at: null,
+  });
+  assert.ok(
+    sameTaskWithVerifiedReward.rank_score > noPay.rank_score,
+    "a listing with an explicit reward and confirmed Namibia eligibility must rank above an otherwise similar unverified listing"
+  );
+  assert.ok(
+    sameTaskWithVerifiedReward.rank_reasons.some((reason) => reason.includes("time-to-first-payment are not verified")),
+    "unknown payout timing and withdrawal costs must remain visible even when the reward is listed"
+  );
 
   const guide = buildTaskCompletionGuide({
     title: "Find reference product image",
