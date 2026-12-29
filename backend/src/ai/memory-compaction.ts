@@ -95,7 +95,7 @@ export async function compactOwnerMemory(
       duplicateCount: compacted.duplicateCount, quarantinedCount: compacted.quarantinedCount,
     };
   }
-  const item = await createMemoryItem(db, {
+  const created = await createMemoryItem(db, {
     ownerId,
     memoryType: "project_knowledge",
     title: "Compacted owner knowledge",
@@ -108,8 +108,17 @@ export async function compactOwnerMemory(
     extraSecrets: options.extraSecrets,
     now: options.now,
   });
+  if (created.duplicate) {
+    return {
+      status: "already_current",
+      memoryItemId: created.existing_id ?? created.item.id,
+      sourceIds: compacted.sourceIds,
+      duplicateCount: compacted.duplicateCount,
+      quarantinedCount: compacted.quarantinedCount,
+    };
+  }
   return {
-    status: "created", memoryItemId: item.id, sourceIds: compacted.sourceIds,
+    status: "created", memoryItemId: created.item.id, sourceIds: compacted.sourceIds,
     duplicateCount: compacted.duplicateCount, quarantinedCount: compacted.quarantinedCount,
   };
 }

@@ -123,6 +123,7 @@ import {
   handleGetProposalDetail,
   handleGitHubCheck,
   handleAutonomousCycle,
+  handleRunCognitiveImprovement,
   handleRunProposalPipeline,
   handleImprovementsAnalyze,
   handleImprovementsStatus,
@@ -412,6 +413,7 @@ export function createWorkerRouter(): Router {
   router.get("/v1/improvements/intelligence", withDatabase(handleGetIntelligence));
   router.post("/v1/improvements/impact", withDatabase(handleComputeImpact));
   router.post("/v1/improvements/proposals/:proposalId/pipeline", withDatabase(handleRunProposalPipeline));
+  router.post("/v1/improvements/proposals/:proposalId/cognitive-run", withDatabase(handleRunCognitiveImprovement));
   router.get("/v1/improvements/learning", withDatabase(handleSearchLearning));
   router.get("/v1/improvements/audit", withDatabase(handleGetAuditTrail));
   router.post("/v1/improvements/github/check", withDatabase(handleGitHubCheck));

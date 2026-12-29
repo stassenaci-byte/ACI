@@ -71,6 +71,11 @@ import {
 } from "./improvement-safety.js";
 import { evaluatePatchForTestWeakening } from "./improvement-test-guard.js";
 import { selectVerificationPlan } from "./improvement-verification.js";
+import {
+  applyAnchoredPatches,
+  type AnchoredPatchOperation,
+  type PatchDiffSummary,
+} from "./improvement-patch.js";
 
 export interface RepoManifestFile {
   path: string;
@@ -1096,6 +1101,8 @@ export async function generateAndValidateCodeChange(
   proposalId: string,
   options: {
     changes?: FileChangeCandidate[];
+    anchoredPatches?: AnchoredPatchOperation[];
+    originalContents?: ReadonlyMap<string, string>;
     diffSummary?: string;
     branchName?: string;
     taskId?: string | null;
@@ -1110,6 +1117,7 @@ export async function generateAndValidateCodeChange(
   provider: string;
   model: string | null;
   files: Array<{ path: string; action: string; byteSize: number }>;
+  patchSummaries?: PatchDiffSummary[];
 }> {
   const proposal = await getProposalById(env.DB, ownerId, proposalId);
   if (!proposal) throw new Error("Proposal not found.");
@@ -1133,12 +1141,15 @@ export async function generateAndValidateCodeChange(
   const fetchImpl = options.fetchImpl ?? fetch;
   const branchName = options.branchName ?? buildIsolatedBranchName(proposal.title);
   let candidateChanges = options.changes ?? [];
+  let patchSummaries: PatchDiffSummary[] | undefined;
   let diffSummary = options.diffSummary ?? proposal.proposed_solution;
   let providerName = options.changes?.length ? "owner_or_caller_supplied" : "deterministic";
   let modelName: string | null = null;
   let baseCommitSha: string | null = null;
   let expectedBranchHeadSha: string | null = null;
-  const originalContentByPath = new Map<string, string>();
+  const originalContentByPath = new Map<string, string>(
+    options.originalContents ? Array.from(options.originalContents.entries()) : []
+  );
 
   let sourceReadWarning: string | null = null;
   // Capture base commit SHA & isolated branch head SHA (if branch already exists) whenever GitHub is configured
@@ -1154,7 +1165,11 @@ export async function generateAndValidateCodeChange(
         }
       }
       const pathsToLoad = Array.from(
-        new Set([...candidateChanges.map((c) => c.path), ...proposal.target_files])
+        new Set([
+          ...candidateChanges.map((c) => c.path),
+          ...(options.anchoredPatches ?? []).map((p) => p.path),
+          ...proposal.target_files,
+        ])
       ).slice(0, 6);
       if (pathsToLoad.length > 0) {
         const fetched = await client.readFilesBounded(pathsToLoad, expectedBranchHeadSha ?? baseCommitSha, {
@@ -1173,6 +1188,21 @@ export async function generateAndValidateCodeChange(
         extraSecretsFromEnv(env)
       );
     }
+  }
+
+  if (options.anchoredPatches && options.anchoredPatches.length > 0) {
+    const applied = await applyAnchoredPatches(options.anchoredPatches, originalContentByPath);
+    if (!applied.ok) {
+      const summary = applied.errors.map((e) => `${e.code} (${e.path}): ${e.message}`).join(" | ");
+      throw new GitHubIntegrationError(
+        422,
+        "ANCHORED_PATCH_FAILED",
+        `Anchored patch validation failed closed: ${summary}`
+      );
+    }
+    candidateChanges = applied.changes;
+    patchSummaries = applied.summaries;
+    providerName = "anchored_patch_supplied";
   }
 
   if (candidateChanges.length === 0) {
@@ -1341,6 +1371,9 @@ export async function generateAndValidateCodeChange(
       finding_count: combinedFindings.length,
       base_commit_sha: baseCommitSha,
       expected_branch_head_sha: expectedBranchHeadSha,
+      anchored_patch_count: patchSummaries?.length ?? 0,
+      lines_added: patchSummaries?.reduce((sum, s) => sum + s.linesAdded, 0) ?? null,
+      lines_removed: patchSummaries?.reduce((sum, s) => sum + s.linesRemoved, 0) ?? null,
     },
   });
 
@@ -1353,6 +1386,7 @@ export async function generateAndValidateCodeChange(
     provider: providerName,
     model: modelName,
     files: fileSummaries.map((f) => ({ path: f.path, action: f.action, byteSize: f.byteSize })),
+    ...(patchSummaries ? { patchSummaries } : {}),
   };
 }
 

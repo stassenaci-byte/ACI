@@ -170,6 +170,152 @@ function rowToDto(row: MemoryItemRow): MemoryItemDto {
   };
 }
 
+export interface CreateMemoryItemResult {
+  item: MemoryItemDto;
+  duplicate: boolean;
+  existing_id: string | null;
+  fingerprint: string;
+}
+
+export class MemoryConflictError extends Error {
+  readonly code = "DUPLICATE_MEMORY_CONFLICT" as const;
+
+  constructor(
+    message: string,
+    public readonly existingId: string,
+    public readonly fingerprint: string
+  ) {
+    super(message);
+    this.name = "MemoryConflictError";
+  }
+}
+
+export function normalizeMemoryText(text: string): string {
+  return text.normalize("NFC").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+export async function computeMemoryContentFingerprint(
+  title: string,
+  content: string
+): Promise<string> {
+  const canonical = `${normalizeMemoryText(title)}\u0000${normalizeMemoryText(content)}`;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function isMissingFingerprintColumnError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /no such column:\s*content_fingerprint/i.test(msg);
+}
+
+function isActiveFingerprintUniqueViolation(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    /unique constraint failed/i.test(msg) &&
+    /(content_fingerprint|idx_memory_items_owner_active_fingerprint)/i.test(msg)
+  );
+}
+
+async function selectActiveMemoryByFingerprint(
+  db: D1Database,
+  ownerId: string,
+  fingerprint: string,
+  excludeId?: string
+): Promise<MemoryItemDto | null> {
+  const excludeClause = excludeId ? "AND id != ?" : "";
+  const binds = excludeId ? [ownerId, fingerprint, excludeId] : [ownerId, fingerprint];
+  let columnAvailable = true;
+
+  try {
+    const row = await db
+      .prepare(
+        `SELECT id, owner_id, memory_type, title, content, source_type, source_ref,
+                source_url, confidence, verification_status, freshness_status, published_at,
+                retrieved_at, last_verified_at, expires_at, superseded_by_id, revision_number,
+                last_refresh_error, tags_json, archived_at, created_at, updated_at
+         FROM memory_items
+         WHERE owner_id = ? AND archived_at IS NULL AND content_fingerprint = ? ${excludeClause}
+         LIMIT 1`
+      )
+      .bind(...binds)
+      .first<MemoryItemRow>();
+    if (row) return rowToDto(row);
+  } catch (error) {
+    if (isMissingFingerprintColumnError(error)) {
+      columnAvailable = false;
+    } else {
+      // Older test schemas might omit freshness columns (0011); retry minimal columns
+      try {
+        const row = await db
+          .prepare(
+            `SELECT id, owner_id, memory_type, title, content, source_type, source_ref,
+                    confidence, verification_status, tags_json, archived_at, created_at, updated_at
+             FROM memory_items
+             WHERE owner_id = ? AND archived_at IS NULL AND content_fingerprint = ? ${excludeClause}
+             LIMIT 1`
+          )
+          .bind(...binds)
+          .first<MemoryItemRow>();
+        if (row) return rowToDto(row);
+      } catch (innerError) {
+        if (isMissingFingerprintColumnError(innerError)) {
+          columnAvailable = false;
+        } else {
+          throw innerError;
+        }
+      }
+    }
+  }
+
+  // Scan legacy active rows (content_fingerprint IS NULL) or all active rows on pre-0015 DBs.
+  const scanWhere = columnAvailable
+    ? `owner_id = ? AND archived_at IS NULL AND content_fingerprint IS NULL ${excludeClause}`
+    : `owner_id = ? AND archived_at IS NULL ${excludeClause}`;
+  const scanBinds = excludeId ? [ownerId, excludeId] : [ownerId];
+
+  let legacyRows: MemoryItemRow[] = [];
+  try {
+    const res = await db
+      .prepare(
+        `SELECT id, owner_id, memory_type, title, content, source_type, source_ref,
+                source_url, confidence, verification_status, freshness_status, published_at,
+                retrieved_at, last_verified_at, expires_at, superseded_by_id, revision_number,
+                last_refresh_error, tags_json, archived_at, created_at, updated_at
+         FROM memory_items
+         WHERE ${scanWhere}
+         ORDER BY created_at ASC, rowid ASC
+         LIMIT 500`
+      )
+      .bind(...scanBinds)
+      .all<MemoryItemRow>();
+    legacyRows = res.results;
+  } catch {
+    const res = await db
+      .prepare(
+        `SELECT id, owner_id, memory_type, title, content, source_type, source_ref,
+                confidence, verification_status, tags_json, archived_at, created_at, updated_at
+         FROM memory_items
+         WHERE ${scanWhere}
+         ORDER BY created_at ASC, rowid ASC
+         LIMIT 500`
+      )
+      .bind(...scanBinds)
+      .all<MemoryItemRow>();
+    legacyRows = res.results;
+  }
+
+  for (const row of legacyRows) {
+    const rowFingerprint = await computeMemoryContentFingerprint(row.title, row.content);
+    if (rowFingerprint === fingerprint) {
+      return rowToDto(row);
+    }
+  }
+
+  return null;
+}
+
 export async function createMemoryItem(
   db: D1Database,
   params: {
@@ -186,7 +332,7 @@ export async function createMemoryItem(
     extraSecrets?: string[];
     now?: number;
   }
-): Promise<MemoryItemDto> {
+): Promise<CreateMemoryItemResult> {
   const now = params.now ?? Date.now();
   const id = params.id?.trim() || crypto.randomUUID();
   const safeTitle = sanitizeSecretText(params.title.trim(), params.extraSecrets).slice(0, 200);
@@ -202,43 +348,106 @@ export async function createMemoryItem(
   // Fail-closed: verified_improvement requires explicit verified status only when backed by evidence
   const verificationStatus = params.verificationStatus ?? "unverified";
   const tags = normalizeTags(params.tags ?? []);
+  const fingerprint = await computeMemoryContentFingerprint(safeTitle, safeContent);
 
-  await db
-    .prepare(
-      `INSERT INTO memory_items (
-         id, owner_id, memory_type, title, content, source_type, source_ref,
-         confidence, verification_status, tags_json, archived_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
-    )
-    .bind(
-      id,
-      params.ownerId,
-      params.memoryType,
-      safeTitle,
-      safeContent,
-      sourceType,
-      sourceRef,
-      confidence,
-      verificationStatus,
-      JSON.stringify(tags),
-      now,
-      now
-    )
-    .run();
+  const existing = await selectActiveMemoryByFingerprint(db, params.ownerId, fingerprint);
+  if (existing) {
+    return {
+      item: existing,
+      duplicate: true,
+      existing_id: existing.id,
+      fingerprint,
+    };
+  }
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO memory_items (
+           id, owner_id, memory_type, title, content, source_type, source_ref,
+           confidence, verification_status, tags_json, content_fingerprint,
+           archived_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      )
+      .bind(
+        id,
+        params.ownerId,
+        params.memoryType,
+        safeTitle,
+        safeContent,
+        sourceType,
+        sourceRef,
+        confidence,
+        verificationStatus,
+        JSON.stringify(tags),
+        fingerprint,
+        now,
+        now
+      )
+      .run();
+  } catch (error) {
+    if (isActiveFingerprintUniqueViolation(error)) {
+      const winner = await selectActiveMemoryByFingerprint(db, params.ownerId, fingerprint);
+      if (winner) {
+        return {
+          item: winner,
+          duplicate: true,
+          existing_id: winner.id,
+          fingerprint,
+        };
+      }
+      throw new MemoryConflictError(
+        "A duplicate active memory item was created concurrently.",
+        id,
+        fingerprint
+      );
+    }
+    if (isMissingFingerprintColumnError(error)) {
+      await db
+        .prepare(
+          `INSERT INTO memory_items (
+             id, owner_id, memory_type, title, content, source_type, source_ref,
+             confidence, verification_status, tags_json, archived_at, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+        )
+        .bind(
+          id,
+          params.ownerId,
+          params.memoryType,
+          safeTitle,
+          safeContent,
+          sourceType,
+          sourceRef,
+          confidence,
+          verificationStatus,
+          JSON.stringify(tags),
+          now,
+          now
+        )
+        .run();
+    } else {
+      throw error;
+    }
+  }
 
   return {
-    id,
-    memory_type: params.memoryType,
-    title: safeTitle,
-    content: safeContent,
-    source_type: sourceType,
-    source_ref: sourceRef,
-    confidence,
-    verification_status: verificationStatus,
-    tags,
-    archived_at: null,
-    created_at: now,
-    updated_at: now,
+    item: {
+      id,
+      memory_type: params.memoryType,
+      title: safeTitle,
+      content: safeContent,
+      source_type: sourceType,
+      source_ref: sourceRef,
+      confidence,
+      verification_status: verificationStatus,
+      tags,
+      archived_at: null,
+      created_at: now,
+      updated_at: now,
+    },
+    duplicate: false,
+    existing_id: null,
+    fingerprint,
   };
 }
 
@@ -380,6 +589,18 @@ export async function updateMemoryItem(
         ? null
         : existing.archived_at;
 
+  const nextFingerprint = await computeMemoryContentFingerprint(nextTitle, nextContent);
+  if (nextArchivedAt === null) {
+    const conflict = await selectActiveMemoryByFingerprint(db, ownerId, nextFingerprint, id);
+    if (conflict) {
+      throw new MemoryConflictError(
+        `An active memory item with the same normalized title and content already exists (${conflict.id}).`,
+        conflict.id,
+        nextFingerprint
+      );
+    }
+  }
+
   const changed =
     nextType !== existing.memory_type ||
     nextTitle !== existing.title ||
@@ -413,29 +634,68 @@ export async function updateMemoryItem(
     }
   }
 
-  await db
-    .prepare(
-      `UPDATE memory_items
-       SET memory_type = ?, title = ?, content = ?, source_ref = ?,
-           confidence = ?, verification_status = ?, tags_json = ?,
-           archived_at = ?, revision_number = revision_number + ?, updated_at = ?
-       WHERE owner_id = ? AND id = ?`
-    )
-    .bind(
-      nextType,
-      nextTitle,
-      nextContent,
-      nextSourceRef,
-      nextConfidence,
-      nextStatus,
-      JSON.stringify(nextTags),
-      nextArchivedAt,
-      changed ? 1 : 0,
-      now,
-      ownerId,
-      id
-    )
-    .run();
+  try {
+    await db
+      .prepare(
+        `UPDATE memory_items
+         SET memory_type = ?, title = ?, content = ?, source_ref = ?,
+             confidence = ?, verification_status = ?, tags_json = ?,
+             content_fingerprint = ?, archived_at = ?, revision_number = revision_number + ?, updated_at = ?
+         WHERE owner_id = ? AND id = ?`
+      )
+      .bind(
+        nextType,
+        nextTitle,
+        nextContent,
+        nextSourceRef,
+        nextConfidence,
+        nextStatus,
+        JSON.stringify(nextTags),
+        nextFingerprint,
+        nextArchivedAt,
+        changed ? 1 : 0,
+        now,
+        ownerId,
+        id
+      )
+      .run();
+  } catch (error) {
+    if (isActiveFingerprintUniqueViolation(error)) {
+      const conflict = await selectActiveMemoryByFingerprint(db, ownerId, nextFingerprint, id);
+      throw new MemoryConflictError(
+        `An active memory item with the same normalized title and content already exists${conflict ? ` (${conflict.id})` : ""}.`,
+        conflict?.id ?? id,
+        nextFingerprint
+      );
+    }
+    if (isMissingFingerprintColumnError(error)) {
+      await db
+        .prepare(
+          `UPDATE memory_items
+           SET memory_type = ?, title = ?, content = ?, source_ref = ?,
+               confidence = ?, verification_status = ?, tags_json = ?,
+               archived_at = ?, revision_number = revision_number + ?, updated_at = ?
+           WHERE owner_id = ? AND id = ?`
+        )
+        .bind(
+          nextType,
+          nextTitle,
+          nextContent,
+          nextSourceRef,
+          nextConfidence,
+          nextStatus,
+          JSON.stringify(nextTags),
+          nextArchivedAt,
+          changed ? 1 : 0,
+          now,
+          ownerId,
+          id
+        )
+        .run();
+    } else {
+      throw error;
+    }
+  }
 
   return {
     ...existing,

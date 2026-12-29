@@ -54,6 +54,10 @@ import {
 } from "../ai/improvement-intelligence.js";
 import { runTenStagePipelineReview } from "../ai/improvement-pipeline.js";
 import {
+  runCognitiveImprovementWorkflow,
+  type CognitiveImprovementStage,
+} from "../ai/cognitive-improvement.js";
+import {
   diagnoseAndRepairProposalFromCi,
   fetchCiFailureDiagnostics,
 } from "../ai/improvement-repair.js";
@@ -1012,6 +1016,73 @@ export async function handleRunProposalPipeline(ctx: RouteContext): Promise<Resp
       sourceFiles,
     });
     return jsonOk({ pipeline: report });
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+const VALID_COGNITIVE_STAGES = new Set<CognitiveImprovementStage>([
+  "analyze",
+  "plan",
+  "generate",
+  "submit_pr",
+  "check_ci",
+  "repair",
+  "learn",
+]);
+
+export async function handleRunCognitiveImprovement(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const proposalId = (ctx.params.proposalId ?? "").trim();
+    if (!proposalId) {
+      return jsonError(400, "INVALID_INPUT", "proposalId is required.");
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      body = await readJsonBody(ctx.request);
+    } catch {
+      body = {};
+    }
+
+    const stages: CognitiveImprovementStage[] = Array.isArray(body.stages)
+      ? body.stages
+          .filter((s): s is string => typeof s === "string")
+          .filter((s): s is CognitiveImprovementStage =>
+            VALID_COGNITIVE_STAGES.has(s as CognitiveImprovementStage)
+          )
+      : ["plan"];
+
+    if (stages.length === 0) {
+      return jsonError(
+        400,
+        "INVALID_STAGES",
+        "stages must include at least one of: analyze, plan, generate, submit_pr, check_ci, repair, learn."
+      );
+    }
+
+    const approvedStepIds = Array.isArray(body.approved_step_ids)
+      ? new Set(body.approved_step_ids.filter((s): s is string => typeof s === "string"))
+      : undefined;
+
+    const result = await runCognitiveImprovementWorkflow(
+      ctx.env,
+      auth.owner.ownerId,
+      proposalId,
+      {
+        stages,
+        approvedStepIds,
+        fetchImpl: ctx.fetchImpl,
+      }
+    );
+
+    return jsonOk({
+      goal_id: result.plan.goal.id,
+      report: result.report,
+      checkpoints_persisted: result.checkpointsPersisted,
+    });
   } catch (err) {
     return handleError(err);
   }
