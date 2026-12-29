@@ -427,7 +427,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     chosen.push("hacker_news_algolia");
   }
 
-  const researchIntent = isResearchIntentQuery(query);
+  const researchIntent = isResearchIntentQuery(query);\n  const biomedicalIntent = BIOMEDICAL_QUERY_RE.test(query);
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
@@ -436,7 +436,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
-  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");
+  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");\n  if (biomedicalIntent) chosen.push("europe_pmc");
   chosen.push(...relevantRequested);
   return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
