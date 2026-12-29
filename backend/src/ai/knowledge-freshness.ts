@@ -1359,7 +1359,7 @@ export async function retrieveLiveKnowledge(
           }
           const doi = record.externalIds?.DOI;
           const sourceUrl = typeof doi === "string" && /^10\.\d{4,9}\//.test(doi)
-            ? `https://doi.org/${encodeURIComponent(doi)}`
+            ? `https://doi.org/${encodeURIComponent(doi).replace(/%2F/gi, "/")}`
             : safeHttpsSourceUrl(record.url, url, "www.semanticscholar.org");
           const publishedAt = record.publicationDate ? Date.parse(record.publicationDate) :
             typeof record.year === "number" ? Date.UTC(record.year, 0, 1) : NaN;
@@ -1683,6 +1683,35 @@ export async function retrieveLiveKnowledge(
     }
   }));
 
+  const evidenceIdentity = (item: LiveRetrievedItem): string => {
+    try {
+      const parsed = new URL(item.sourceUrl);
+      if (parsed.hostname.toLowerCase() === "doi.org") {
+        return `doi:${decodeURIComponent(parsed.pathname.replace(/^\\//, "")).toLowerCase()}`;
+      }
+      parsed.hash = "";
+      for (const key of [...parsed.searchParams.keys()]) {
+        if (/^(utm_.+|fbclid|gclid|ref|source)$/i.test(key)) parsed.searchParams.delete(key);
+      }
+      parsed.searchParams.sort();
+      return `url:${parsed.toString().replace(/\\/$/, "").toLowerCase()}`;
+    } catch {
+      return `url:${item.sourceUrl.trim().toLowerCase()}`;
+    }
+  };
+  const seenEvidence = new Set<string>();
+  let duplicateDiscoveryCount = 0;
+  const uniqueItems = items.filter((item) => {
+    const identity = evidenceIdentity(item);
+    if (seenEvidence.has(identity)) {
+      duplicateDiscoveryCount += 1;
+      return false;
+    }
+    seenEvidence.add(identity);
+    return true;
+  });
+  items.splice(0, items.length, ...uniqueItems);
+
   const sourceOrder = new Map(selectedIds.map((id, index) => [id, index]));
   const sourceOrderFor = (id: string) =>
     sourceOrder.get(id) ?? (id === "publisher_article_content" ? sourceOrder.get("gdelt_news") ?? 999 : 999);
@@ -1708,6 +1737,7 @@ export async function retrieveLiveKnowledge(
       : limitedItems.length > 0
         ? `${succeededCount} free public source(s) responded as of ${clock.isoUtc}` +
           (failedCount > 0 ? ` (${failedCount} failed)` : "") +
+          (duplicateDiscoveryCount > 0 ? `; merged ${duplicateDiscoveryCount} duplicate discovery record(s) by DOI/source URL` : "") +
           (quarantinedCount > 0 ? `; quarantined ${quarantinedCount} unsafe hit(s).` : ".") +
           researchEvidenceDisclosure
         : failedCount > 0
