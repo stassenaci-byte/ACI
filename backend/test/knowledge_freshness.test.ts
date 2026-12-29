@@ -1178,6 +1178,34 @@ test("Semantic Scholar adds independent scholarly records with abstract, authors
   assert.ok(result.attempts.some((attempt) => attempt.sourceId === "semantic_scholar" && attempt.status === "succeeded"));
 });
 
+test("arXiv is selected for technical research and preserves preprint provenance", async () => {
+  const query = "Research machine learning methods for image retrieval";
+  assert.ok(selectSourcesForQuery(query).includes("arxiv_papers"));
+  let requestedUrl = "";
+  const atom = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+    <entry>
+      <id>http://arxiv.org/abs/2601.12345v1</id>
+      <title>Learning robust visual retrieval representations</title>
+      <summary>This preprint studies robust image retrieval representations and evaluation across diverse visual datasets.</summary>
+      <published>2026-01-12T00:00:00Z</published>
+      <author><name>A. Researcher</name></author>
+    </entry>
+  </feed>`;
+  const result = await retrieveLiveKnowledge(query, {
+    fetchImpl: async (input) => {
+      requestedUrl = String(input);
+      return new Response(atom, { status: 200, headers: { "Content-Type": "application/atom+xml" } });
+    }
+  });
+  assert.ok(requestedUrl.includes("export.arxiv.org/api/query"));
+  const item = result.items.find((entry) => entry.sourceId === "arxiv_papers");
+  assert.ok(item);
+  assert.equal(item?.sourceUrl, "https://arxiv.org/abs/2601.12345v1");
+  assert.equal(item?.freshnessStatus, "unverified");
+  assert.match(item?.summary ?? "", /Preprint discovery record/);
+  assert.match(item?.summary ?? "", /robust image retrieval/);
+});
+
 test("Semantic Scholar provider is selected for explicit multi-source research", () => {
   assert.ok(selectSourcesForQuery("Research solar energy storage technologies").includes("semantic_scholar"));
 });
