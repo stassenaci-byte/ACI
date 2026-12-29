@@ -382,7 +382,7 @@ export function isEmploymentOpportunityQuery(query: string): boolean {
   return EMPLOYMENT_OPPORTUNITY_QUERY_RE.test(query.trim());
 }
 
-const RESEARCH_INTENT_RE = /\\b(?:research|investigat(?:e|ion)|compare|comparison|analy[sz]e|analysis|report|survey|literature review|evidence|sources|deep dive|pros and cons|pros\\s*&\\s*cons)\\b/i;
+const RESEARCH_INTENT_RE = /\b(?:research|investigat(?:e|ion)|compare|comparison|analy[sz]e|analysis|report|survey|literature review|evidence|sources|deep dive|pros and cons|pros\s*&\s*cons)\b/i;
 
 export function isResearchIntentQuery(query: string): boolean {
   return RESEARCH_INTENT_RE.test(query.trim());
@@ -390,15 +390,14 @@ export function isResearchIntentQuery(query: string): boolean {
 
 function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
   if (sourceId === "npm_registry") return KNOWN_NPM_PACKAGES.some(([re]) => re.test(query));
-  if (sourceId === "github_releases") return KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\\brelease\\b/i.test(query);
+  if (sourceId === "github_releases") return KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\brelease\b/i.test(query);
   if (sourceId === "frankfurter_fx") return parseCurrencyPair(query) !== null;
-  if (sourceId === "hacker_news_algolia") return /\\b(?:news|today|latest|recent|update|announcement|launch)\\b/i.test(query);
-  if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\\b(?:news|today|latest|recent|current events)\\b/i.test(query);
+  if (sourceId === "hacker_news_algolia") return /\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query);
+  if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\b(?:news|today|latest|recent|current events)\b/i.test(query);
   return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"].includes(sourceId);
 }
 
 export function selectSourcesForQuery(query: string, requestedSources?: string[]): string[] {
-  // Do not route employment requests into unrelated registries; no job-board adapter is configured.
   if (isEmploymentOpportunityQuery(query)) return [];
 
   const validIds = new Set(FREE_LIVE_SOURCES.map((s) => s.id));
@@ -408,16 +407,16 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const chosen: string[] = [];
   if (parseCurrencyPair(query)) chosen.push("frankfurter_fx");
   if (KNOWN_NPM_PACKAGES.some(([re]) => re.test(query))) chosen.push("npm_registry");
-  if (KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\\brelease\\b/i.test(query)) {
+  if (KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\brelease\b/i.test(query)) {
     chosen.push("github_releases");
   }
-  if (/\\b(?:news|today|latest|recent|update|announcement|launch)\\b/i.test(query)) {
+  if (/\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query)) {
     chosen.push("hacker_news_algolia");
   }
 
   const researchIntent = isResearchIntentQuery(query);
   const generalKnowledgeQuery =
-    /\\b(?:who|what|explain|history|define|overview|tell me about|background)\\b/i.test(query);
+    /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
     chosen.push("wikipedia_rest", "crossref_works", "openalex_works", "gdelt_news");
   } else if (chosen.length === 0 || generalKnowledgeQuery) {
@@ -425,8 +424,6 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
   if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");
-
-  // Explicitly requested providers may add coverage but cannot suppress research defaults.
   chosen.push(...relevantRequested);
   return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
