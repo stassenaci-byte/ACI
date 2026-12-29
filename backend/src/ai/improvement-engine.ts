@@ -1085,7 +1085,7 @@ export function buildCodeGenerationInferenceRequest(model: string, promptText: s
   return {
     model,
     systemInstruction:
-      "Generate minimal, safe complete-file source code changes (plus regression test updates when warranted) for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
+      "Generate minimal, safe source-preserving changes for ACI in strict JSON. Prefer unique anchored patches for existing files; use complete-file replacements only for small files when necessary. Never rewrite or truncate large existing files or test suites. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests or weaken assertions. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
     responseMimeType: "application/json" as const,
     responseSchema: {
       type: "OBJECT" as const,
@@ -1103,8 +1103,33 @@ export function buildCodeGenerationInferenceRequest(model: string, promptText: s
             required: ["path", "action", "content"],
           },
         },
+        anchored_patches: {
+          type: "ARRAY" as const,
+          items: {
+            type: "OBJECT" as const,
+            properties: {
+              mode: { type: "STRING" as const, enum: ["create_file", "replace_anchored", "full_replace"] },
+              path: { type: "STRING" as const },
+              content: { type: "STRING" as const },
+              expected_sha256: { type: "STRING" as const },
+              hunks: {
+                type: "ARRAY" as const,
+                items: {
+                  type: "OBJECT" as const,
+                  properties: {
+                    search: { type: "STRING" as const },
+                    replace: { type: "STRING" as const },
+                    contextLabel: { type: "STRING" as const },
+                  },
+                  required: ["search", "replace"],
+                },
+              },
+            },
+            required: ["mode", "path"],
+          },
+        },
       },
-      required: ["diff_summary", "files"],
+      required: ["diff_summary"],
     },
     // Full-file patches can exceed the old 3,200-token ceiling; use the provider's
     // supported 8,192-token cap while keeping the target-file and safety limits intact.
@@ -1276,7 +1301,7 @@ export async function generateAndValidateCodeChange(
     )}\nCurrent target source files:\n${quoteUntrustedTextForPrompt(
       sourceContext || "(No remote source files retrieved; generate minimal targeted patch only for listed target_files.)",
       16000
-    )}\nReturn JSON: {"diff_summary":"...","files":[{"path":"...","action":"create|update","content":"..."}]}`;
+    )}\nReturn strict JSON with either small complete-file entries in "files" OR source-preserving entries in "anchored_patches". Prefer "replace_anchored" for existing files: {"mode":"replace_anchored","path":"...","hunks":[{"search":"unique exact source text","replace":"replacement text","contextLabel":"purpose"}]}. Use "create_file" only for new files. Do not rewrite large existing files or test suites. Never remove existing tests/assertions; preserve all unrelated source exactly.`;
 
     const routed = await executeRoutedInference(
       env,
@@ -1294,16 +1319,61 @@ export async function generateAndValidateCodeChange(
     const parsed = routed.response.parsedJson as {
       diff_summary?: string;
       files?: Array<{ path?: string; action?: string; content?: string }>;
+      anchored_patches?: Array<{
+        mode?: string;
+        path?: string;
+        content?: string;
+        expected_sha256?: string;
+        hunks?: Array<{ search?: string; replace?: string; contextLabel?: string }>;
+      }>;
     } | undefined;
     diffSummary = parsed?.diff_summary ?? diffSummary;
-    candidateChanges = (parsed?.files ?? [])
-      .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"))
-      .map((f) => ({
-        path: f.path!,
-        action: f.action as FileChangeCandidate["action"],
-        content: typeof f.content === "string" ? f.content : undefined,
-      }));
-    providerName = routed.routing.selected_provider;
+    const generatedPatches: AnchoredPatchOperation[] = (parsed?.anchored_patches ?? [])
+      .filter((p) => typeof p.path === "string" && (
+        p.mode === "create_file" || p.mode === "replace_anchored" || p.mode === "full_replace"
+      ))
+      .map((p) => {
+        if (p.mode === "create_file") {
+          return { mode: "create_file", path: p.path!, content: typeof p.content === "string" ? p.content : "" };
+        }
+        if (p.mode === "full_replace") {
+          return {
+            mode: "full_replace",
+            path: p.path!,
+            content: typeof p.content === "string" ? p.content : "",
+            ...(typeof p.expected_sha256 === "string" ? { expectedSha256: p.expected_sha256 } : {}),
+          };
+        }
+        return {
+          mode: "replace_anchored",
+          path: p.path!,
+          hunks: (p.hunks ?? []).map((h) => ({
+            search: typeof h.search === "string" ? h.search : "",
+            replace: typeof h.replace === "string" ? h.replace : "",
+            ...(typeof h.contextLabel === "string" ? { contextLabel: h.contextLabel } : {}),
+          })),
+          ...(typeof p.expected_sha256 === "string" ? { expectedSha256: p.expected_sha256 } : {}),
+        };
+      });
+    if (generatedPatches.length > 0) {
+      const applied = await applyAnchoredPatches(generatedPatches, originalContentByPath);
+      if (!applied.ok) {
+        const summary = applied.errors.map((e) => `${e.code} (${e.path}): ${e.message}`).join(" | ");
+        throw new GitHubIntegrationError(422, "ANCHORED_PATCH_FAILED", `Generated anchored patch validation failed closed: ${summary}`);
+      }
+      candidateChanges = applied.changes;
+      patchSummaries = applied.summaries;
+      providerName = routed.routing.selected_provider;
+    } else {
+      candidateChanges = (parsed?.files ?? [])
+        .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"))
+        .map((f) => ({
+          path: f.path!,
+          action: f.action as FileChangeCandidate["action"],
+          content: typeof f.content === "string" ? f.content : undefined,
+        }));
+      providerName = routed.routing.selected_provider;
+    }
     modelName = routed.response.model;
   }
 
