@@ -10,6 +10,7 @@ import {
   retrieveLiveKnowledge,
   selectSourcesForQuery,
   shouldAllowSourceOverwrite,
+  shouldRetrieveLiveKnowledgeForChat,
 } from "../src/ai/knowledge-freshness.js";
 import {
   getRecentRetrievalFailureStats,
@@ -104,6 +105,18 @@ test("all knowledge freshness endpoints reject unauthenticated callers with 401"
     const res = await handleWorkerRequest(req, env);
     assert.equal(res.status, 401, `${req.method} ${req.url} must require owner auth`);
   }
+});
+
+test("chat retrieval trigger includes explicit factual and research prompts but skips casual conversation", () => {
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("What is photosynthesis?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Explain binary search recursion"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("History of Namibia"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Research on solar desalination"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("What is the latest Kotlin release?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("What do you think about this idea?"), false);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Hello, how are you?"), false);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Write a short poem about rain"), false);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat(""), false);
 });
 
 test("freshness status calculation and time-sensitive query detection classify accurately", () => {
