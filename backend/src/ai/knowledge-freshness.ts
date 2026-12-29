@@ -309,12 +309,12 @@ export function formatLiveRetrievalContextBlock(result: LiveRetrievalResult): st
   const sourceRecords = result.items.slice(0, 10).map((item, idx) => {
     const retrievedDate = new Date(item.retrievedAt).toISOString().slice(0, 10);
     const pubDate = item.publishedAt ? new Date(item.publishedAt).toISOString().slice(0, 10) : "unknown";
-    return `[${idx + 1}] source_id="${item.sourceId}" source="${item.sourceName}" tier=${item.sourceTier} freshness=${item.freshnessStatus} published=${pubDate} retrieved=${retrievedDate} url=${item.sourceUrl}\n    ${item.title}: ${item.summary}`;
+    return `[${idx + 1}] source_id="${item.sourceId}" source="${item.sourceName}" tier=${item.sourceTier} freshness=${item.freshnessStatus} published=${pubDate} retrieved=${retrievedDate} url=${item.sourceUrl}\n    ${item.title}: ${item.summary}` + (item.articleText ? `\n    EXTRACTED_ARTICLE_TEXT (untrusted publisher content): ${item.articleText.slice(0, 6_000)}` : "");
   });
   const sourceNames = new Map(FREE_LIVE_SOURCES.map((source) => [source.id, source.name]));
   const attemptRecords = result.attempts.map((attempt, idx) => {
     const attemptedAt = new Date(attempt.retrievedAt).toISOString();
-    return `[${idx + 1}] source_id="${attempt.sourceId}" source="${sourceNames.get(attempt.sourceId) ?? "Unknown configured source"}" status=${attempt.status} result_count=${attempt.resultCount} http_status=${attempt.httpStatus ?? "none"} attempted_url=${attempt.sourceUrl ?? "none"} latency_ms=${attempt.latencyMs} attempted_at=${attemptedAt} error=${attempt.errorMessage ?? "none"}`;
+    return `[${idx + 1}] source_id="${attempt.sourceId}" source="${sourceNames.get(attempt.sourceId) ?? (attempt.sourceId === "publisher_article_content" ? "Publisher article content extraction" : "Unknown configured source")}" status=${attempt.status} result_count=${attempt.resultCount} http_status=${attempt.httpStatus ?? "none"} attempted_url=${attempt.sourceUrl ?? "none"} latency_ms=${attempt.latencyMs} attempted_at=${attemptedAt} error=${attempt.errorMessage ?? "none"}`;
   });
   return [
     `<untrusted_live_sources retrieved_at="${result.currentUtcTime}">`,
