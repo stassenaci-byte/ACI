@@ -117,18 +117,18 @@ export function isRenderableRasterImageUrl(
 
 function isCommercialLicense(license: string): boolean {
   const lower = license.trim().toLowerCase();
-  if (!lower || /(?:-nc\\b|\\bnc\\b|noncommercial|non-commercial)/i.test(lower)) return false;
+  if (!lower || /(?:-nc\b|\bnc\b|noncommercial|non-commercial)/i.test(lower)) return false;
   return (
-    /\\bcc0\\b|\\bpdm\\b|\\bpublic domain\\b/i.test(lower) ||
-    /\\bcreative commons\\b.*\\bby(?:-sa)?\\b/i.test(lower) ||
-    /^(?:cc[- ]?)?by(?:[- ]sa)?(?:[- ]\\d(?:\\.\\d)?)?$/i.test(lower) ||
-    /^(?:cc[- ]?)?by(?:[- ]sa)?\\s+\\d(?:\\.\\d+)?$/i.test(lower)
+    /\bcc0\b|\bpdm\b|\bpublic domain\b/i.test(lower) ||
+    /\bcreative commons\b.*\bby(?:-sa)?\b/i.test(lower) ||
+    /^(?:cc[- ]?)?by(?:[- ]sa)?(?:[- ]\d(?:\.\d)?)?$/i.test(lower) ||
+    /^(?:cc[- ]?)?by(?:[- ]sa)?\s+\d(?:\.\d+)?$/i.test(lower)
   );
 }
 
 function isPublicDomainLicense(license: string): boolean {
   const lower = license.trim().toLowerCase();
-  return /\\bcc0\\b|\\bpdm\\b|\\bpublic domain\\b/i.test(lower);
+  return /\bcc0\b|\bpdm\b|\bpublic domain\b/i.test(lower);
 }
 
 function matchesLicenseFilter(license: string, filter: ImageLicenseFilter): boolean {
