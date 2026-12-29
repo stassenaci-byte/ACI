@@ -326,6 +326,15 @@ export class GitHubClient {
     truncated: boolean;
   }> {
     const commitSha = await this.getBranchHeadSha(branch);
+    return this.getRepoTreeAtCommit(commitSha, branch);
+  }
+
+  async getRepoTreeAtCommit(commitSha: string, label = commitSha): Promise<{
+    branch: string;
+    commitSha: string;
+    entries: GitHubTreeEntry[];
+    truncated: boolean;
+  }> {
     const tree = await this.requestJson<{
       tree?: Array<{ path?: string; type?: string; sha?: string; size?: number }>;
       truncated?: boolean;
@@ -342,12 +351,34 @@ export class GitHubClient {
       });
     }
 
-    return {
-      branch,
-      commitSha,
-      entries,
-      truncated: Boolean(tree.truncated),
-    };
+    return { branch: label, commitSha, entries, truncated: Boolean(tree.truncated) };
+  }
+
+  async findCommitByMessageMarker(branch: string, marker: string): Promise<{ sha: string; message: string } | null> {
+    const commits = await this.requestJson<Array<{ sha?: string; commit?: { message?: string } }>>(
+      this.repoPath(`/commits?sha=${encodeURIComponent(branch)}&per_page=100`)
+    );
+    const match = commits.find((item) =>
+      typeof item.sha === "string" &&
+      typeof item.commit?.message === "string" &&
+      item.commit.message.split("\\n").includes(marker)
+    );
+    return match?.sha ? { sha: match.sha, message: match.commit?.message ?? "" } : null;
+  }
+
+  async findOpenPullRequestForBranch(branch: string): Promise<GitHubPullRequestResult | null> {
+    const prs = await this.requestJson<Array<{
+      number: number; html_url: string; state: string; title: string; draft?: boolean;
+      head?: { ref?: string }; base?: { ref?: string };
+    }>>(
+      this.repoPath(`/pulls?state=open&head=${encodeURIComponent(`${this.owner}:${branch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=100`)
+    );
+    const pr = prs.find((item) => item.head?.ref === branch && item.base?.ref === this.baseBranch);
+    return pr ? {
+      number: pr.number, url: pr.html_url, state: pr.state,
+      headBranch: pr.head?.ref ?? branch, baseBranch: pr.base?.ref ?? this.baseBranch,
+      title: pr.title, draft: Boolean(pr.draft),
+    } : null;
   }
 
   async readFile(filePath: string, ref = this.baseBranch): Promise<{ path: string; sha: string; content: string }> {
