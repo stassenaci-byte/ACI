@@ -13,7 +13,7 @@ import {
   WorkersAiProvider,
 } from "../src/ai/workers-ai.js";
 import { ProviderError } from "../src/ai/provider.js";
-import { runDueTasksBatch } from "../src/ai/task-executor.js";
+import { ownsLiveTaskLease, releaseTaskLease, runDueTasksBatch, startTaskLeaseHeartbeat } from "../src/ai/task-executor.js";
 import { generateRealCreationArtifact } from "../src/creations/generators.js";
 import {
   extractOfficeOpenXmlText,
@@ -427,6 +427,81 @@ test("End-to-end creations API generates, downloads with SHA-256, versions v2 WA
   assert.ok(discJson.resources.every((r) => r.zero_cost_tier));
 });
 
+test("Task lease release is fenced to the current worker owner", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Lease fencing test",
+    taskType: "integration",
+  });
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+     VALUES (?, ?, 'worker-new', ?, 1, ?)`
+  ).bind(task.id, ownerId, now + 60_000, now).run();
+
+  assert.equal(await ownsLiveTaskLease(env.DB, ownerId, task.id, "worker-new", now), true);
+  assert.equal(await ownsLiveTaskLease(env.DB, ownerId, task.id, "worker-old", now), false);
+
+  await releaseTaskLease(env.DB, ownerId, task.id, "worker-old");
+  const leaseAfterStaleRelease = await env.DB.prepare(
+    "SELECT lease_owner FROM aci_task_leases WHERE task_id = ? AND owner_id = ?"
+  ).bind(task.id, ownerId).first<{ lease_owner: string }>();
+  assert.equal(leaseAfterStaleRelease?.lease_owner, "worker-new");
+
+  await releaseTaskLease(env.DB, ownerId, task.id, "worker-new");
+  const leaseAfterOwnerRelease = await env.DB.prepare(
+    "SELECT lease_owner FROM aci_task_leases WHERE task_id = ? AND owner_id = ?"
+  ).bind(task.id, ownerId).first<{ lease_owner: string }>();
+  assert.equal(leaseAfterOwnerRelease, null);
+});
+
+test("Task lease heartbeat extends only the current worker's live lease", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Lease heartbeat test",
+    taskType: "integration",
+  });
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+     VALUES (?, ?, 'heartbeat-worker', ?, 1, ?)`
+  ).bind(task.id, ownerId, now + 5_000, now).run();
+
+  const heartbeat = startTaskLeaseHeartbeat(env.DB, ownerId, task.id, "heartbeat-worker", 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await heartbeat.stop();
+
+  const lease = await env.DB.prepare(
+    "SELECT leased_until FROM aci_task_leases WHERE task_id = ? AND owner_id = ?"
+  ).bind(task.id, ownerId).first<{ leased_until: number }>();
+  assert.ok(lease?.leased_until && lease.leased_until > now + 5_000);
+});
+
+test("Task lease heartbeat stop resolves immediately while its timer is pending", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Lease heartbeat shutdown test",
+    taskType: "integration",
+  });
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+     VALUES (?, ?, 'shutdown-worker', ?, 1, ?)`
+  ).bind(task.id, ownerId, now + 60_000, now).run();
+
+  const heartbeat = startTaskLeaseHeartbeat(env.DB, ownerId, task.id, "shutdown-worker", 60_000);
+  await Promise.race([
+    heartbeat.stop(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Heartbeat stop did not resolve promptly.")), 100)),
+  ]);
+});
+
 test("Autonomous task executor enforces approval gates, recovers stale leases, backs off retries, and executes AI + artifact tasks", async () => {
   resetProviderHealthRegistry();
   const { env } = createTestEnv({
@@ -459,6 +534,23 @@ test("Autonomous task executor enforces approval gates, recovers stale leases, b
      VALUES (?, ?, 'crashed-worker', ?, 1, ?)`
   )
     .bind(staleTask.id, ownerId, now - 5_000, now - 5_000)
+    .run();
+
+  const exhaustedStaleTask = await createTask(env.DB, {
+    ownerId,
+    title: "Exhausted Crashed Task",
+    taskType: "integration",
+    maxRetries: 0,
+    now: now - 10_000,
+  });
+  await env.DB.prepare("UPDATE aci_tasks SET status = 'running' WHERE id = ? AND owner_id = ?")
+    .bind(exhaustedStaleTask.id, ownerId)
+    .run();
+  await env.DB.prepare(
+    `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+     VALUES (?, ?, 'crashed-worker', ?, 1, ?)`
+  )
+    .bind(exhaustedStaleTask.id, ownerId, now - 5_000, now - 5_000)
     .run();
 
   const aiTask = await createTask(env.DB, {
@@ -501,24 +593,48 @@ test("Autonomous task executor enforces approval gates, recovers stale leases, b
     },
   });
 
-  assert.equal(report.recovered_stale_leases, 1);
-  assert.ok(report.completed_count >= 2);
+  assert.equal(report.recovered_stale_leases, 2);
+  assert.ok(report.completed_count >= 1);
   assert.ok(report.retry_scheduled_count >= 1);
 
   const afterGated = await getTaskById(env.DB, ownerId, gatedTask.id);
   assert.equal(afterGated?.status, "awaiting_approval");
 
   const afterStale = await getTaskById(env.DB, ownerId, staleTask.id);
-  assert.equal(afterStale?.status, "completed");
+  assert.equal(afterStale?.status, "pending", "Expired leases must schedule a bounded retry instead of immediately rerunning.");
+  assert.equal(afterStale?.retry_count, 1);
+  assert.ok((afterStale?.next_run_at ?? 0) > now);
+
+  const afterExhaustedStale = await getTaskById(env.DB, ownerId, exhaustedStaleTask.id);
+  assert.equal(afterExhaustedStale?.status, "failed", "A crashed task with no retries remaining must stop.");
+  assert.equal(afterExhaustedStale?.retry_count, 1);
+  assert.equal(afterExhaustedStale?.next_run_at, null);
+
+  const recoveryRetry = await runDueTasksBatch(env, ownerId, {
+    maxConcurrency: 2,
+    maxTasks: 10,
+    now: now + 60_000,
+    fetchImpl: async () => new Response(
+      JSON.stringify({
+        model: "oss-worker",
+        choices: [{ message: { content: "Recovered task output." }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12 },
+      }),
+      { status: 200 }
+    ),
+  });
+  assert.ok(recoveryRetry.completed_count >= 1, "Recovered pending work should run after its backoff expires.");
+  const afterStaleRetry = await getTaskById(env.DB, ownerId, staleTask.id);
+  assert.equal(afterStaleRetry?.status, "completed");
 
   const afterAi = await getTaskById(env.DB, ownerId, aiTask.id);
   assert.equal(afterAi?.status, "completed");
   assert.ok(afterAi?.linked_creation_id);
 
   const afterFail = await getTaskById(env.DB, ownerId, failingTask.id);
-  assert.equal(afterFail?.status, "pending");
+  assert.equal(afterFail?.status, "completed", "The later batch runs the flaky task after its retry backoff expires.");
   assert.equal(afterFail?.retry_count, 1);
-  assert.ok((afterFail?.next_run_at ?? 0) > now);
+  assert.equal(afterFail?.next_run_at, null);
 
   resetProviderHealthRegistry();
 });

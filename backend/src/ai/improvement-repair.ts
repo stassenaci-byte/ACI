@@ -18,6 +18,7 @@ import {
   recordRepairAttempt,
   recordTestRun,
   releaseProposalLock,
+  startProposalLockHeartbeat,
   searchLearningRecords,
   updateProposalStatusAndPlan,
 } from "../db/improvements.js";
@@ -328,6 +329,35 @@ function extractFailureExcerptFromLogs(rawLog: string, maxChars = 4000): string 
   return excerpt.slice(0, maxChars);
 }
 
+function describeGitHubReadFailure(
+  operation: string,
+  error: unknown,
+  requiredPermission:
+    | "Actions: Read"
+    | "Checks: Read"
+    | "Contents: Read"
+    | "Pull requests: Read"
+    | "Administration: Read"
+): string {
+  const message = error instanceof Error ? error.message : "Unknown GitHub API error.";
+  const safeMessage = message.slice(0, 500);
+  if (error instanceof GitHubIntegrationError) {
+    if (error.statusCode === 401 || error.code === "GITHUB_UNAUTHORIZED") {
+      return `${operation} failed: GitHub authentication is invalid or expired. Renew the token; do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+    if (error.statusCode === 403 || error.code === "GITHUB_FORBIDDEN") {
+      return `${operation} was denied by GitHub. Check the fine-grained token's ${requiredPermission} permission for this repository. Do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+    if (error.statusCode === 429 || error.code === "GITHUB_RATE_LIMITED") {
+      return `${operation} was rate-limited by GitHub. Pause and retry after the rate-limit reset; do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+    if (error.code === "GITHUB_NETWORK_ERROR" || error.statusCode >= 500) {
+      return `${operation} could not reach GitHub because of a transient service or network failure. Retry later; do not attempt a source-code repair. Details: ${safeMessage}`;
+    }
+  }
+  return `${operation} could not be completed. CI remains unverified; do not attempt a source-code repair. Details: ${safeMessage}`;
+}
+
 export async function fetchCiFailureDiagnostics(
   env: Env,
   ownerId: string,
@@ -351,14 +381,28 @@ export async function fetchCiFailureDiagnostics(
 
   const client = new GitHubClient(env, options?.fetchImpl ?? fetch);
   const secrets = extraSecretsFromEnv(env);
-  const headSha = await client.getBranchHeadSha(branchName);
-
+  // The last recorded commit SHA is useful for diagnostics if reading the live
+  // branch ref is denied, but it is never sufficient to verify a passing result.
+  let headSha = latestChange?.commit_sha ? String(latestChange.commit_sha) : "";
   const apiErrors: string[] = [];
   let incomplete = false;
-  const checkRunsResult = await client.listCheckRunsDetailed(headSha);
-  if (checkRunsResult.incomplete) incomplete = true;
+  try {
+    headSha = await client.getBranchHeadSha(branchName);
+  } catch (error) {
+    incomplete = true;
+    apiErrors.push(describeGitHubReadFailure("Reading the isolated branch head", error, "Contents: Read"));
+  }
+  let rawCheckRuns: Awaited<ReturnType<GitHubClient["listCheckRunsDetailed"]>>["checkRuns"] = [];
+  try {
+    const checkRunsResult = await client.listCheckRunsDetailed(headSha);
+    rawCheckRuns = checkRunsResult.checkRuns;
+    if (checkRunsResult.incomplete) incomplete = true;
+  } catch (error) {
+    incomplete = true;
+    apiErrors.push(describeGitHubReadFailure("Reading commit check runs", error, "Checks: Read"));
+  }
 
-  const classifiedCheckRuns = checkRunsResult.checkRuns.map((r) => ({
+  const classifiedCheckRuns = rawCheckRuns.map((r) => ({
     ...r,
     classification: classifyCheckConclusion(r.status, r.conclusion),
   }));
@@ -378,7 +422,22 @@ export async function fetchCiFailureDiagnostics(
       }
     }
   } else if (requiredPolicy.status === "unavailable") {
-    apiErrors.push(`Required status checks unavailable: ${requiredPolicy.reason ?? "unknown error"}`);
+    const reason = requiredPolicy.reason ?? "unknown error";
+    const normalizedReason = reason.toLowerCase();
+    const statusCode = normalizedReason.includes("403") ||
+      normalizedReason.includes("permission") ||
+      normalizedReason.includes("resource not accessible")
+      ? 403
+      : normalizedReason.includes("rate limit")
+        ? 429
+        : normalizedReason.includes("401") || normalizedReason.includes("unauthorized")
+          ? 401
+          : 502;
+    apiErrors.push(describeGitHubReadFailure(
+      "Reading required branch-protection checks",
+      new GitHubIntegrationError(statusCode, "GITHUB_STATUS_CHECKS_UNAVAILABLE", reason),
+      "Administration: Read"
+    ));
   }
 
   // ALWAYS inspect workflow runs & jobs for this head SHA so failures/cancels/skips are never hidden
@@ -410,10 +469,16 @@ export async function fetchCiFailureDiagnostics(
                   const rawLog = await client.getJobLogs(job.id, 24_000);
                   logExcerpt = sanitizeSecretText(extractFailureExcerptFromLogs(rawLog, 4000), secrets);
                 } catch (logErr) {
+                  incomplete = true;
                   logExcerpt = `Unable to fetch job logs: ${sanitizeSecretText(
                     logErr instanceof Error ? logErr.message : "unknown",
                     secrets
                   )}`;
+                  apiErrors.push(describeGitHubReadFailure(
+                    `Reading logs for workflow job ${job.id}`,
+                    logErr,
+                    "Actions: Read"
+                  ));
                 }
               }
               failedJobs.push({
@@ -428,22 +493,20 @@ export async function fetchCiFailureDiagnostics(
           }
         }
       } catch (jobErr) {
-        apiErrors.push(
-          `Failed to list jobs for workflow run ${run.id}: ${sanitizeSecretText(
-            jobErr instanceof Error ? jobErr.message : "unknown",
-            secrets
-          )}`
-        );
+        apiErrors.push(describeGitHubReadFailure(
+          `Reading jobs for workflow run ${run.id}`,
+          jobErr,
+          "Actions: Read"
+        ));
       }
     }
   } catch (runErr) {
     const safeRunError = sanitizeSecretText(runErr instanceof Error ? runErr.message : "unknown", secrets);
-    apiErrors.push(
-      `Failed to list workflow runs for "${branchName}": ${safeRunError}`
-    );
-    if (runErr instanceof GitHubIntegrationError && runErr.statusCode === 403) {
-      apiErrors.push("The GitHub token was denied access to workflow runs. For a fine-grained token, check Actions: Read and Checks: Read permissions for this repository.");
-    }
+    apiErrors.push(describeGitHubReadFailure(
+      `Reading workflow runs for "${branchName}"`,
+      runErr,
+      "Actions: Read"
+    ));
   }
 
   // Tally classification breakdown honestly
@@ -468,7 +531,12 @@ export async function fetchCiFailureDiagnostics(
   // Strict fail-closed status precedence:
   // ONLY explicit all-success + zero missing required checks + complete pagination + zero API errors => "passed".
   let overallStatus: CiOverallStatus;
-  if (allClasses.includes("failed") || failedJobs.some((j) => classifyCheckConclusion("completed", j.conclusion) === "failed")) {
+  const failedJobLogsUnavailable = failedJobs.some((job) => job.logExcerpt.startsWith("Unable to fetch job logs:"));
+  const diagnosticsIncomplete = failedJobLogsUnavailable || incomplete || apiErrors.length > 0;
+  if (diagnosticsIncomplete) {
+    // Partial CI evidence is never safe input for an automatic source-code repair.
+    overallStatus = "indeterminate";
+  } else if (allClasses.includes("failed") || failedJobs.some((j) => classifyCheckConclusion("completed", j.conclusion) === "failed")) {
     overallStatus = "failed";
   } else if (allClasses.includes("blocked") || failedRequired.length > 0) {
     overallStatus = "blocked";
@@ -514,7 +582,11 @@ export async function fetchCiFailureDiagnostics(
       }
     } catch (prErr) {
       overallStatus = "indeterminate";
-      pullRequestGuardMessage = `Could not confirm pull request #${prNumber} state and diff: ${sanitizeSecretText(prErr instanceof Error ? prErr.message : "unknown", secrets)}`;
+      pullRequestGuardMessage = describeGitHubReadFailure(
+        `Reading pull request #${prNumber} state and changed files`,
+        prErr,
+        "Pull requests: Read"
+      );
     }
   }
 
@@ -962,6 +1034,7 @@ export async function diagnoseAndRepairProposalFromCi(
     );
   }
 
+  const lockHeartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, leaseOwner, 90_000);
   try {
     await client.verifyRepositoryIdentity();
 
@@ -1280,6 +1353,7 @@ export async function diagnoseAndRepairProposalFromCi(
       model: modelName,
     };
   } finally {
+    await lockHeartbeat.stop();
     await releaseProposalLock(env.DB, ownerId, proposalId, leaseOwner);
   }
 }

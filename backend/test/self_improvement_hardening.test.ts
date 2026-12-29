@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleWorkerRequest } from "../src/index.js";
+import { classifySchedulerPhaseOutcome, handleWorkerRequest } from "../src/index.js";
 import {
   classifyCheckConclusion,
   diagnoseAndRepairProposalFromCi,
@@ -22,12 +22,199 @@ import {
   acquireProposalLock,
   createMission,
   enqueueImprovementTask,
+  recoverExpiredTaskLeases,
   recordCodeChange,
   releaseProposalLock,
+  startProposalLockHeartbeat,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
-import { GitHubIntegrationError } from "../src/integrations/github.js";
+import { GitHubClient, GitHubIntegrationError } from "../src/integrations/github.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
+
+test("proposal lock heartbeat renews only its live owner and stops promptly", async () => {
+  const { env, db } = makeGitHubBaseEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Proposal lock heartbeat",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Exercise proposal lock renewal.",
+    proposedSolution: "Keep long-running operations serialized.",
+    expectedBenefits: "Prevent concurrent repair/submit operations.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "XS",
+    acceptanceCriteria: "Lock stays owned until release.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/example.ts"],
+  });
+  const proposalId = proposal.proposal.id;
+  const now = Date.now();
+  assert.equal(await acquireProposalLock(env.DB, {
+    ownerId, proposalId, leaseOwner: "worker-one", operation: "test", ttlMs: 5_000, now,
+  }), true);
+
+  const heartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, "worker-one", 5_000, 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await heartbeat.stop();
+  const renewed = db.raw.prepare(
+    "SELECT lease_owner, locked_until FROM improvement_proposal_locks WHERE owner_id = ? AND proposal_id = ?"
+  ).get(ownerId, proposalId) as { lease_owner: string; locked_until: number };
+  assert.equal(renewed.lease_owner, "worker-one");
+  assert.ok(renewed.locked_until > now + 5_000, "heartbeat must extend the lock expiry");
+
+  const stopped = startProposalLockHeartbeat(env.DB, ownerId, proposalId, "worker-one", 5_000, 60_000);
+  await Promise.race([
+    stopped.stop(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Proposal lock heartbeat stop hung.")), 100)),
+  ]);
+
+  await db.raw.prepare(
+    "UPDATE improvement_proposal_locks SET locked_until = ? WHERE owner_id = ? AND proposal_id = ?"
+  ).run(Date.now() - 1, ownerId, proposalId);
+  assert.equal(await acquireProposalLock(env.DB, {
+    ownerId, proposalId, leaseOwner: "worker-two", operation: "test-reclaim", ttlMs: 5_000,
+  }), true);
+  const staleHeartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, "worker-one", 5_000, 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await staleHeartbeat.stop();
+  const reclaimed = db.raw.prepare(
+    "SELECT lease_owner FROM improvement_proposal_locks WHERE owner_id = ? AND proposal_id = ?"
+  ).get(ownerId, proposalId) as { lease_owner: string };
+  assert.equal(reclaimed.lease_owner, "worker-two", "stale heartbeat must not renew or replace a reclaimed lock");
+  await releaseProposalLock(env.DB, ownerId, proposalId, "worker-two");
+});
+
+test("expired improvement-task recovery finalizes exhausted missions and preserves retryable missions", async () => {
+  const { env, db } = makeGitHubBaseEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Stale task recovery lifecycle",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Exercise expired improvement task recovery.",
+    proposedSolution: "Recover from durable task checkpoints.",
+    expectedBenefits: "No mission remains active after all work is exhausted.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Retryable work is rescheduled; exhausted missions terminate.",
+    verificationMethod: "Database state assertions",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/example.ts"],
+  });
+
+  const exhaustedMission = await createMission(env.DB, {
+    ownerId,
+    title: "Exhausted stale mission",
+    objective: "Must transition to failed after final lease expires.",
+  });
+  const exhaustedTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: exhaustedMission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: proposal.proposal.target_files,
+    maxAttempts: 1,
+  });
+  const dependentTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: exhaustedMission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "generate_code",
+    priority: 40,
+    targetFiles: proposal.proposal.target_files,
+    dependsOn: [exhaustedTask.id],
+    maxAttempts: 3,
+  });
+  const now = Date.now();
+  await db.raw.prepare(
+    `UPDATE improvement_tasks
+     SET status = 'running', attempt_count = 1, lease_owner = 'dead-worker',
+         locked_until = ?, updated_at = ?
+     WHERE id = ? AND owner_id = ?`
+  ).run(now - 1, now - 10_000, exhaustedTask.id, ownerId);
+  await db.raw.prepare(
+    "UPDATE improvement_missions SET active_task_count = 1 WHERE id = ? AND owner_id = ?"
+  ).run(exhaustedMission.id, ownerId);
+
+  const retryMission = await createMission(env.DB, {
+    ownerId,
+    title: "Retryable stale mission",
+    objective: "Must stay active while a bounded retry is pending.",
+  });
+  const retryTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: retryMission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "analyze",
+    priority: 40,
+    targetFiles: proposal.proposal.target_files,
+    maxAttempts: 3,
+  });
+  await db.raw.prepare(
+    `UPDATE improvement_tasks
+     SET status = 'running', attempt_count = 1, lease_owner = 'retry-worker',
+         locked_until = ?, updated_at = ?
+     WHERE id = ? AND owner_id = ?`
+  ).run(now - 1, now - 10_000, retryTask.id, ownerId);
+  await db.raw.prepare(
+    "UPDATE improvement_missions SET active_task_count = 1 WHERE id = ? AND owner_id = ?"
+  ).run(retryMission.id, ownerId);
+
+  const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, now);
+  assert.equal(recovered, 2);
+
+  const exhausted = db.raw.prepare(
+    "SELECT status, next_retry_at, lease_owner, locked_until FROM improvement_tasks WHERE id = ?"
+  ).get(exhaustedTask.id) as { status: string; next_retry_at: number | null; lease_owner: string | null; locked_until: number | null };
+  assert.equal(exhausted.status, "failed_exhausted");
+  assert.equal(exhausted.next_retry_at, null, "exhausted work must not advertise a retry time");
+  assert.equal(exhausted.lease_owner, null);
+  assert.equal(exhausted.locked_until, null);
+  const dependent = db.raw.prepare(
+    "SELECT status, next_retry_at, last_error FROM improvement_tasks WHERE id = ?"
+  ).get(dependentTask.id) as { status: string; next_retry_at: number | null; last_error: string | null };
+  assert.equal(dependent.status, "failed_exhausted", "queued descendants of an exhausted prerequisite must not remain stuck");
+  assert.equal(dependent.next_retry_at, null);
+  assert.match(dependent.last_error ?? "", /dependency task exhausted/i);
+  const failedMission = db.raw.prepare(
+    "SELECT status, active_task_count FROM improvement_missions WHERE id = ?"
+  ).get(exhaustedMission.id) as { status: string; active_task_count: number };
+  assert.equal(failedMission.status, "failed", "mission must not remain active after all tasks exhaust");
+  assert.equal(failedMission.active_task_count, 0);
+
+  const retryable = db.raw.prepare(
+    "SELECT status, next_retry_at, lease_owner, locked_until FROM improvement_tasks WHERE id = ?"
+  ).get(retryTask.id) as { status: string; next_retry_at: number | null; lease_owner: string | null; locked_until: number | null };
+  assert.equal(retryable.status, "retry_scheduled");
+  assert.equal(retryable.next_retry_at, now);
+  assert.equal(retryable.lease_owner, null);
+  assert.equal(retryable.locked_until, null);
+  const activeMission = db.raw.prepare(
+    "SELECT status, active_task_count FROM improvement_missions WHERE id = ?"
+  ).get(retryMission.id) as { status: string; active_task_count: number };
+  assert.equal(activeMission.status, "active");
+  assert.equal(activeMission.active_task_count, 0);
+});
+
+test("scheduler reports retry, recovery, approval, and exhausted work without false success", () => {
+  assert.equal(classifySchedulerPhaseOutcome({ status: "idle" }), "idle");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "awaiting_approval" }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "deferred_conflict" }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "retry_scheduled" }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "failed_exhausted" }), "failed");
+  assert.equal(classifySchedulerPhaseOutcome({ failed_count: 1 }), "failed");
+  assert.equal(classifySchedulerPhaseOutcome({ recovered_stale_leases: 2 }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ retry_scheduled_count: 3 }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ completed_count: 4, failed_count: 0 }), "completed");
+});
 
 const FAKE_GH_TOKEN = "ghp_hardeningMockToken111111111111111111111";
 const FAKE_GEMINI_KEY = "AIzaSyHardeningMockGeminiKey22222222222222";
@@ -67,6 +254,72 @@ function makeGitHubBaseEnv(overrides?: Record<string, string>) {
   });
 }
 
+test("GitHub recovery lookups find an exact ACI commit marker and reuse the matching open PR", async () => {
+  const { env } = makeGitHubBaseEnv();
+  const requests: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.pathname.endsWith("/commits")) {
+      return new Response(JSON.stringify([
+        { sha: "recovered-commit", commit: { message: "aci(improve): recovery\n\nACI-Operation: digest-123" }, parents: [{ sha: "original-parent-sha" }] },
+        { sha: "unrelated-commit", commit: { message: "ACI-Operation: different-digest" } },
+      ]), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname.endsWith("/pulls")) {
+      return new Response(JSON.stringify([
+        {
+          number: 27,
+          html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/27",
+          state: "open",
+          title: "Recovered PR",
+          draft: true,
+          head: { ref: "aci-improve/recovery" },
+          base: { ref: "main" },
+        },
+      ]), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname.endsWith("/git/trees/source-sha")) {
+      return new Response(JSON.stringify({
+        tree: [{ path: "backend/src/example.ts", type: "blob", sha: "blob-sha", size: 12 }],
+        truncated: false,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+  const client = new GitHubClient(env, fetchImpl);
+  const commit = await client.findCommitByMessageMarker("aci-improve/recovery", "ACI-Operation: digest-123");
+  assert.deepEqual(commit, {
+    sha: "recovered-commit",
+    message: "aci(improve): recovery\n\nACI-Operation: digest-123",
+    parentSha: "original-parent-sha",
+  });
+  const pr = await client.findPullRequestForBranch("aci-improve/recovery");
+  assert.equal(pr?.number, 27);
+  assert.equal(pr?.headBranch, "aci-improve/recovery");
+  assert.equal(pr?.baseBranch, "main");
+  const tree = await client.getRepoTreeAtCommit("source-sha", "aci-improve/recovery");
+  assert.equal(tree.commitSha, "source-sha");
+  assert.equal(tree.entries[0]?.path, "backend/src/example.ts");
+  assert.equal(tree.truncated, false);
+  assert.ok(requests.some((request) => request.includes("/commits?sha=aci-improve%2Frecovery")));
+  assert.ok(requests.some((request) => request.includes("/pulls?state=all")));
+
+  const closedClient = new GitHubClient(env, async () => new Response(JSON.stringify([
+    {
+      number: 28,
+      html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/28",
+      state: "closed",
+      title: "Previously closed PR",
+      draft: false,
+      head: { ref: "aci-improve/recovery" },
+      base: { ref: "main" },
+    },
+  ]), { status: 200, headers: { "Content-Type": "application/json" } }));
+  const closedPr = await closedClient.findPullRequestForBranch("aci-improve/recovery");
+  assert.equal(closedPr?.state, "closed", "recovery must detect intentionally closed PRs rather than opening duplicates");
+});
+
 // ---------------------------------------------------------------------------
 // 1. CI VERIFICATION FAIL-CLOSED TESTS
 // ---------------------------------------------------------------------------
@@ -97,6 +350,13 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     totalCountOverride?: number;
     workflowRunsError?: boolean;
     workflowRunsForbidden?: boolean;
+    workflowRunsRateLimited?: boolean;
+    branchHeadForbidden?: boolean;
+    pullRequestForbidden?: boolean;
+    jobLogsForbidden?: boolean;
+    checkRunsForbidden?: boolean;
+    jobsForbidden?: boolean;
+    requiredChecksForbidden?: boolean;
     jobs?: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
     prState?: string;
     changedFiles?: string[];
@@ -181,6 +441,49 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       expectedStatus: "indeterminate",
     },
     {
+      name: "check-run permission denial is diagnosed and never triggers code repair",
+      checkRuns: [],
+      checkRunsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "failed CI with unreadable job logs pauses repair and identifies Actions: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "failure" }],
+      jobs: [{ id: 10, name: "backend", status: "completed", conclusion: "failure" }],
+      jobLogsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "branch-head permission denial identifies Contents: Read and prevents verification",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      branchHeadForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "pull-request permission denial identifies Pull requests: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      pullRequestForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "HTTP 429 rate limit is classified as a transient GitHub read failure",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      workflowRunsRateLimited: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "branch-protection permission denial identifies Administration: Read",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      requiredChecksForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
+      name: "workflow-job permission denial is diagnosed and never triggers code repair",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
+      jobsForbidden: true,
+      expectedStatus: "indeterminate",
+    },
+    {
       name: "green check run but cancelled workflow job",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }],
       jobs: [
@@ -251,9 +554,11 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       const parsed = new URL(String(input));
       const path = parsed.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
       if (path.startsWith("/git/ref/heads/")) {
+        if (s.branchHeadForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(JSON.stringify({ object: { sha: "head-sha-abc" } }), { status: 200 });
       }
       if (path === "/pulls/12") {
+        if (s.pullRequestForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(JSON.stringify({
           number: 12, html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/12",
           state: s.prState ?? "open", title: "CI fixture", draft: true,
@@ -265,6 +570,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         return new Response(JSON.stringify((s.changedFiles ?? ["backend/src/helper.ts"]).map((filename) => ({ filename }))), { status: 200 });
       }
       if (path.includes("/check-runs")) {
+        if (s.checkRunsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(
           JSON.stringify({
             total_count: s.totalCountOverride ?? s.checkRuns.length,
@@ -274,11 +580,13 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path.includes("/protection/required_status_checks")) {
+        if (s.requiredChecksForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         if (!s.requiredContexts) return new Response("Not Found", { status: 404 });
         return new Response(JSON.stringify({ contexts: s.requiredContexts }), { status: 200 });
       }
       if (path === "/actions/runs") {
         if (s.workflowRunsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
+        if (s.workflowRunsRateLimited) return new Response("API rate limit exceeded", { status: 429 });
         if (s.workflowRunsError) return new Response("Internal Server Error", { status: 500 });
         return new Response(
           JSON.stringify({
@@ -291,6 +599,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path === "/actions/runs/50/jobs") {
+        if (s.jobsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response(
           JSON.stringify({
             total_count: (s.jobs ?? []).length,
@@ -300,6 +609,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
         );
       }
       if (path.endsWith("/logs")) {
+        if (s.jobLogsForbidden) return new Response("Resource not accessible by personal access token", { status: 403 });
         return new Response("job log excerpt", { status: 200 });
       }
       return new Response("Not Found", { status: 404 });
@@ -309,7 +619,34 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     assert.equal(result.overallStatus, s.expectedStatus, `Scenario "${s.name}" expected ${s.expectedStatus}, got ${result.overallStatus}`);
     if (s.workflowRunsForbidden) {
       assert.ok(result.failingStepSummary.includes("Actions: Read"));
+    }
+    if (s.workflowRunsRateLimited) {
+      assert.ok(result.failingStepSummary.includes("rate-limited"));
+      assert.ok(result.failingStepSummary.includes("retry after the rate-limit reset"));
+    }
+    if (s.branchHeadForbidden) {
+      assert.ok(result.failingStepSummary.includes("Contents: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.pullRequestForbidden) {
+      assert.ok(result.failingStepSummary.includes("Pull requests: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.jobLogsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Actions: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.checkRunsForbidden) {
       assert.ok(result.failingStepSummary.includes("Checks: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.jobsForbidden) {
+      assert.ok(result.failingStepSummary.includes("Actions: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
+    }
+    if (s.requiredChecksForbidden) {
+      assert.ok(result.failingStepSummary.includes("Administration: Read"));
+      assert.ok(result.failingStepSummary.includes("Do not attempt a source-code repair"));
     }
   }
 });
@@ -497,6 +834,34 @@ test("stale-base protection rejects moved base branch, moved reused isolated bra
     if (path.startsWith("/git/ref/heads/aci-improve/")) {
       return new Response(JSON.stringify({ object: { sha: liveIsoSha } }), { status: 200 });
     }
+    if (path === "/commits" && method === "GET") {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (path.startsWith("/git/trees/") && method === "GET") {
+      return new Response(JSON.stringify({
+        sha: liveIsoSha,
+        truncated: false,
+        tree: [{ path: "backend/src/helper.ts", type: "blob", sha: "file-sha-1", size: 20 }],
+      }), { status: 200 });
+    }
+    if (path.startsWith("/contents/backend/src/helper.ts") && method === "GET") {
+      return new Response(JSON.stringify({
+        path: "backend/src/helper.ts",
+        sha: "file-sha-1",
+        encoding: "base64",
+        content: Buffer.from("export const v = 2;\\n", "utf8").toString("base64"),
+      }), { status: 200 });
+    }
+    if (path === "/pulls" && method === "GET") {
+      return new Response(JSON.stringify([{
+        number: 77,
+        html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/77",
+        state: "open",
+        title: "Draft",
+        head: { ref: prHeadBranch, sha: liveIsoSha },
+        base: { ref: "main", sha: liveMainSha },
+      }]), { status: 200 });
+    }
     if (path === "/pulls/77" && method === "GET") {
       return new Response(
         JSON.stringify({
@@ -510,7 +875,7 @@ test("stale-base protection rejects moved base branch, moved reused isolated bra
         { status: 200 }
       );
     }
-    return new Response("Unexpected", { status: 500 });
+    return new Response(`Unexpected mock GitHub route: ${method} ${path}`, { status: 500 });
   };
 
   // (a) Concurrent lock contention -> 409 PROPOSAL_COMMIT_IN_PROGRESS
@@ -940,7 +1305,8 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   assert.ok(cacheCols.some((c) => c.name === "content_sha256"));
   assert.ok(cacheCols.some((c) => c.name === "is_truncated"));
 
-  // Check generateAndValidateCodeChange works end-to-end with offline base/branch SHAs null
+  // Check generation persists a new file only after a complete, inspected repository tree.
+  // The target is absent from the complete tree, so creation is valid; GitHub itself is mocked.
   const { ownerId } = await bootstrapOwner(env);
   const { proposal } = await upsertProposalDeduplicated(env.DB, {
     ownerId,
@@ -961,7 +1327,19 @@ test("migration 0006 hardening objects exist and expected_branch_head_sha persis
   });
   const gen = await generateAndValidateCodeChange(env, ownerId, proposal.id, {
     changes: [{ path: "backend/src/safe.ts", action: "create", content: "export const ok = 1;\n" }],
-    fetchImpl: async () => new Response("Offline", { status: 503 }),
+    fetchImpl: async (input) => {
+      const path = new URL(String(input)).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+      if (path === "/git/ref/heads/main") {
+        return new Response(JSON.stringify({ object: { sha: "base-commit-safe-test" } }), { status: 200 });
+      }
+      if (path.startsWith("/git/ref/heads/")) {
+        return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      }
+      if (path.startsWith("/git/trees/")) {
+        return new Response(JSON.stringify({ tree: [], truncated: false }), { status: 200 });
+      }
+      return new Response("Unexpected GitHub request", { status: 500 });
+    },
   });
   assert.equal(gen.safetyStatus, "passed");
 });

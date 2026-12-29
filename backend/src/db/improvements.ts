@@ -921,8 +921,38 @@ export async function completeMissionIfDone(
   const mission = await getMissionById(db, ownerId, missionId);
   if (!mission || mission.status !== "active") return mission;
 
-  const tasks = await listTasksForMission(db, ownerId, missionId);
+  let tasks = await listTasksForMission(db, ownerId, missionId);
   if (tasks.length === 0) return mission;
+
+  // Propagate exhausted prerequisites through queued descendants so a dependency
+  // chain cannot leave an otherwise finished mission active forever.
+  const exhaustedIds = new Set(tasks.filter((task) => task.status === "failed_exhausted").map((task) => task.id));
+  let propagated = true;
+  while (propagated && exhaustedIds.size > 0) {
+    propagated = false;
+    for (const task of tasks) {
+      if (
+        (task.status === "queued" || task.status === "retry_scheduled") &&
+        task.depends_on.some((dependencyId) => exhaustedIds.has(dependencyId))
+      ) {
+        const reason = "Dependency task exhausted its retry limit; this task cannot run.";
+        const update = await db
+          .prepare(
+            `UPDATE improvement_tasks
+             SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
+                 next_retry_at = NULL, last_error = ?, updated_at = ?
+             WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')`
+          )
+          .bind(reason, now, task.id, ownerId)
+          .run();
+        if (Number(update.meta?.changes ?? 0) > 0) {
+          exhaustedIds.add(task.id);
+          propagated = true;
+        }
+      }
+    }
+    if (propagated) tasks = await listTasksForMission(db, ownerId, missionId);
+  }
 
   const stillOpen = tasks.some(
     (t) =>
@@ -1131,7 +1161,7 @@ export async function recoverExpiredTaskLeases(
        SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed_exhausted' ELSE 'retry_scheduled' END,
            lease_owner = NULL,
            locked_until = NULL,
-           next_retry_at = ?,
+           next_retry_at = CASE WHEN attempt_count >= max_attempts THEN NULL ELSE ? END,
            last_error = COALESCE(last_error, 'Lease expired before completion; recovered from checkpoint.'),
            updated_at = ?
        WHERE owner_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until < ?`
@@ -1151,6 +1181,9 @@ export async function recoverExpiredTaskLeases(
       )
       .bind(ownerId, row.mission_id, now, ownerId, row.mission_id)
       .run();
+    // Reconcile mission state after lease recovery. Without this, a mission whose
+    // final task exhausts its retries can remain "active" forever with no runnable work.
+    await completeMissionIfDone(db, ownerId, row.mission_id, now);
   }
 
   return Number(res.meta?.changes ?? 0);
@@ -2079,6 +2112,63 @@ export async function acquireProposalLock(
     )
     .run();
   return Number(res.meta?.changes ?? 0) === 1;
+}
+
+/**
+ * Renews an owned proposal lock while long-running AI/GitHub work is in progress.
+ * Renewal is fenced to the current owner and cannot resurrect an expired lock.
+ */
+export function startProposalLockHeartbeat(
+  db: D1Database,
+  ownerId: string,
+  proposalId: string,
+  leaseOwner: string,
+  ttlMs = 90_000,
+  intervalMs = Math.max(1_000, Math.floor(ttlMs / 3))
+): { stop: () => Promise<void> } {
+  const safeTtlMs = Math.max(5_000, Math.min(300_000, ttlMs));
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wakeTimer: (() => void) | undefined;
+  const heartbeat = (async () => {
+    while (!stopped) {
+      await new Promise<void>((resolve) => {
+        wakeTimer = () => {
+          if (timer !== undefined) clearTimeout(timer);
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        };
+        timer = setTimeout(() => {
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        }, intervalMs);
+      });
+      if (stopped) break;
+      const now = Date.now();
+      try {
+        const renewed = await db
+          .prepare(
+            `UPDATE improvement_proposal_locks
+             SET locked_until = ?
+             WHERE owner_id = ? AND proposal_id = ? AND lease_owner = ? AND locked_until > ?`
+          )
+          .bind(now + safeTtlMs, ownerId, proposalId, leaseOwner, now)
+          .run();
+        if (Number(renewed.meta?.changes ?? 0) === 0) stopped = true;
+      } catch {
+        // Retry transient D1 errors on the next interval; never assume ownership.
+      }
+    }
+  })();
+  return {
+    stop: async () => {
+      stopped = true;
+      wakeTimer?.();
+      await heartbeat;
+    },
+  };
 }
 
 export async function releaseProposalLock(

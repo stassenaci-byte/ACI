@@ -73,36 +73,67 @@ export async function recoverExpiredTaskLeases(
 
   let recovered = 0;
   for (const row of expired.results) {
-    await db
-      .prepare("DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ?")
-      .bind(row.task_id, ownerId)
-      .run();
-
     const task = await getTaskById(db, ownerId, row.task_id);
     if (task && task.status === "running") {
-      await db
+      const nextRetry = task.retry_count + 1;
+      const canRetry = task.retry_count < task.max_retries;
+      const nextStatus = canRetry ? "pending" : "failed";
+      const nextRunAt = canRetry ? now + computeRetryBackoffMs(task.retry_count) : null;
+      const update = await db
         .prepare(
           `UPDATE aci_tasks
-           SET status = 'pending',
-               last_error = 'Recovered from expired execution lease.',
+           SET status = ?,
+               retry_count = ?,
+               next_run_at = ?,
+               last_error = ?,
                updated_at = ?
-           WHERE id = ? AND owner_id = ?`
+           WHERE id = ? AND owner_id = ? AND status = 'running'
+             AND EXISTS (
+               SELECT 1 FROM aci_task_leases
+               WHERE task_id = ? AND owner_id = ? AND leased_until <= ?
+             )`
         )
-        .bind(now, task.id, ownerId)
+        .bind(
+          nextStatus,
+          nextRetry,
+          nextRunAt,
+          canRetry
+            ? "Recovered after execution lease expired; bounded retry scheduled."
+            : "Execution lease expired and retry limit was exhausted.",
+          now,
+          task.id,
+          ownerId,
+          task.id,
+          ownerId,
+          now
+        )
         .run();
 
-      await recordTaskEvent(db, {
-        ownerId,
-        taskId: task.id,
-        eventType: "retried",
-        actor: "task-executor",
-        fromStatus: "running",
-        toStatus: "pending",
-        detail: "Stuck running lease expired; automatically returned to pending queue.",
-        now,
-      });
-      recovered++;
+      if ((update.meta?.changes ?? 0) > 0) {
+        await recordTaskEvent(db, {
+          ownerId,
+          taskId: task.id,
+          eventType: canRetry ? "retried" : "failed",
+          actor: "task-executor",
+          fromStatus: "running",
+          toStatus: nextStatus,
+          detail: canRetry
+            ? `Expired execution lease recovered; retry ${nextRetry}/${task.max_retries} scheduled with backoff.`
+            : `Expired execution lease recovered; retry limit ${task.max_retries} exhausted. Task stopped.`,
+          now,
+        });
+        recovered++;
+      }
     }
+
+    // Delete only the expired lease. If another worker already reclaimed it,
+    // its renewed leased_until value protects it from this cleanup.
+    await db
+      .prepare(
+        "DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ? AND leased_until <= ?"
+      )
+      .bind(row.task_id, ownerId, now)
+      .run();
   }
   return recovered;
 }
@@ -138,11 +169,86 @@ async function claimTaskLease(
   return (updated.meta?.changes ?? 0) > 0;
 }
 
-async function releaseTaskLease(db: D1Database, ownerId: string, taskId: string): Promise<void> {
+export async function releaseTaskLease(
+  db: D1Database,
+  ownerId: string,
+  taskId: string,
+  leaseOwner: string
+): Promise<void> {
   await db
-    .prepare("DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ?")
-    .bind(taskId, ownerId)
+    .prepare("DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ? AND lease_owner = ?")
+    .bind(taskId, ownerId, leaseOwner)
     .run();
+}
+
+export async function ownsLiveTaskLease(
+  db: D1Database,
+  ownerId: string,
+  taskId: string,
+  leaseOwner: string,
+  now: number
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS owned FROM aci_task_leases
+       WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?
+       LIMIT 1`
+    )
+    .bind(taskId, ownerId, leaseOwner, now)
+    .first<{ owned: number }>();
+  return Boolean(row?.owned);
+}
+
+export function startTaskLeaseHeartbeat(
+  db: D1Database,
+  ownerId: string,
+  taskId: string,
+  leaseOwner: string,
+  intervalMs = Math.floor(DEFAULT_LEASE_MS / 3)
+): { stop: () => Promise<void> } {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wakeTimer: (() => void) | undefined;
+  const heartbeat = (async () => {
+    while (!stopped) {
+      await new Promise<void>((resolve) => {
+        wakeTimer = () => {
+          if (timer !== undefined) clearTimeout(timer);
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        };
+        timer = setTimeout(() => {
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        }, intervalMs);
+      });
+      if (stopped) break;
+      const now = Date.now();
+      try {
+        const renewed = await db
+          .prepare(
+            `UPDATE aci_task_leases
+             SET leased_until = ?, updated_at = ?
+             WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?`
+          )
+          .bind(now + DEFAULT_LEASE_MS, now, taskId, ownerId, leaseOwner, now)
+          .run();
+        if ((renewed.meta?.changes ?? 0) === 0) stopped = true;
+      } catch {
+        // A transient D1 error is retried on the next heartbeat. The final
+        // task write still requires a live lease, so failures remain fail-closed.
+      }
+    }
+  })();
+  return {
+    stop: async () => {
+      stopped = true;
+      wakeTimer?.();
+      await heartbeat;
+    },
+  };
 }
 
 export async function executeTaskById(
@@ -156,7 +262,10 @@ export async function executeTaskById(
   }
 ): Promise<TaskExecutionResult> {
   const now = options?.now ?? Date.now();
-  const leaseOwner = options?.leaseOwner ?? "aci-worker";
+  // Every invocation gets a unique fencing identity. A stable label such as
+  // "aci-scheduler" is useful for audit context but must never let two
+  // concurrent executions renew or release each other's lease.
+  const leaseOwner = `${options?.leaseOwner ?? "aci-worker"}:${crypto.randomUUID()}`;
   const task = await getTaskById(env.DB, ownerId, taskId);
 
   if (!task) {
@@ -213,10 +322,31 @@ export async function executeTaskById(
     };
   }
 
-  await env.DB
-    .prepare("UPDATE aci_tasks SET status = 'running', last_run_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
-    .bind(now, now, task.id, ownerId)
+  const startUpdate = await env.DB
+    .prepare(
+      `UPDATE aci_tasks
+       SET status = 'running', last_run_at = ?, updated_at = ?
+       WHERE id = ? AND owner_id = ? AND status = ?
+         AND EXISTS (
+           SELECT 1 FROM aci_task_leases
+           WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?
+         )`
+    )
+    .bind(now, now, task.id, ownerId, task.status, task.id, ownerId, leaseOwner, now)
     .run();
+  if ((startUpdate.meta?.changes ?? 0) === 0) {
+    await releaseTaskLease(env.DB, ownerId, task.id, leaseOwner);
+    return {
+      task_id: task.id,
+      status: "skipped",
+      reason: "Task state or execution lease changed before this worker could start.",
+      linked_creation_id: task.linked_creation_id,
+      provider: null,
+      model: null,
+      verification_evidence: task.verification_evidence,
+      next_run_at: task.next_run_at,
+    };
+  }
 
   await recordTaskEvent(env.DB, {
     ownerId,
@@ -229,6 +359,7 @@ export async function executeTaskById(
     now,
   });
 
+  const leaseHeartbeat = startTaskLeaseHeartbeat(env.DB, ownerId, task.id, leaseOwner);
   const metadata = parseMetadata(task.metadata_json);
 
   try {
@@ -359,7 +490,7 @@ export async function executeTaskById(
     }
 
     const doneAt = Math.max(Date.now(), now + 1);
-    await env.DB
+    const completeUpdate = await env.DB
       .prepare(
         `UPDATE aci_tasks
          SET status = 'completed',
@@ -367,12 +498,21 @@ export async function executeTaskById(
              verification_evidence = ?,
              linked_creation_id = ?,
              last_error = NULL,
+             next_run_at = NULL,
              completed_at = ?,
              updated_at = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND EXISTS (
+             SELECT 1 FROM aci_task_leases
+             WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?
+           )`
       )
-      .bind(summary.slice(0, 1500), evidence, linkedCreationId, doneAt, doneAt, task.id, ownerId)
+      .bind(summary.slice(0, 1500), evidence, linkedCreationId, doneAt, doneAt, task.id, ownerId, task.id, ownerId, leaseOwner, Date.now())
       .run();
+
+    if ((completeUpdate.meta?.changes ?? 0) === 0) {
+      throw new Error("Task execution lease expired or changed before completion; stale worker result was discarded.");
+    }
 
     await recordTaskEvent(env.DB, {
       ownerId,
@@ -385,7 +525,7 @@ export async function executeTaskById(
       now: doneAt,
     });
 
-    await releaseTaskLease(env.DB, ownerId, task.id);
+    await releaseTaskLease(env.DB, ownerId, task.id, leaseOwner);
     return {
       task_id: task.id,
       status: "completed",
@@ -400,12 +540,23 @@ export async function executeTaskById(
     const errMsg = err instanceof Error ? err.message : "Task execution failed.";
     const failAt = Math.max(Date.now(), now + 1);
     const canRetry = task.retry_count < task.max_retries;
-    await releaseTaskLease(env.DB, ownerId, task.id);
+    if (!(await ownsLiveTaskLease(env.DB, ownerId, task.id, leaseOwner, failAt))) {
+      return {
+        task_id: task.id,
+        status: "skipped",
+        reason: "This worker no longer owns a live execution lease; stale failure was discarded.",
+        linked_creation_id: task.linked_creation_id,
+        provider: null,
+        model: null,
+        verification_evidence: task.verification_evidence,
+        next_run_at: task.next_run_at,
+      };
+    }
 
     if (canRetry) {
       const nextRetry = task.retry_count + 1;
       const nextRunAt = failAt + computeRetryBackoffMs(nextRetry - 1);
-      await env.DB
+      const retryUpdate = await env.DB
         .prepare(
           `UPDATE aci_tasks
            SET status = 'pending',
@@ -413,10 +564,29 @@ export async function executeTaskById(
                next_run_at = ?,
                last_error = ?,
                updated_at = ?
-           WHERE id = ? AND owner_id = ?`
+           WHERE id = ? AND owner_id = ? AND status = 'running'
+             AND EXISTS (
+               SELECT 1 FROM aci_task_leases
+               WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?
+             )`
         )
-        .bind(nextRetry, nextRunAt, errMsg.slice(0, 1000), failAt, task.id, ownerId)
+        .bind(nextRetry, nextRunAt, errMsg.slice(0, 1000), failAt, task.id, ownerId, task.id, ownerId, leaseOwner, failAt)
         .run();
+
+      if ((retryUpdate.meta?.changes ?? 0) === 0) {
+        await releaseTaskLease(env.DB, ownerId, task.id, leaseOwner);
+        return {
+          task_id: task.id,
+          status: "skipped",
+          reason: "Execution lease changed before retry scheduling; stale worker update was discarded.",
+          linked_creation_id: task.linked_creation_id,
+          provider: null,
+          model: null,
+          verification_evidence: task.verification_evidence,
+          next_run_at: task.next_run_at,
+        };
+      }
+      await releaseTaskLease(env.DB, ownerId, task.id, leaseOwner);
 
       await recordTaskEvent(env.DB, {
         ownerId,
@@ -441,16 +611,35 @@ export async function executeTaskById(
       };
     }
 
-    await env.DB
+    const failUpdate = await env.DB
       .prepare(
         `UPDATE aci_tasks
          SET status = 'failed',
              last_error = ?,
              updated_at = ?
-         WHERE id = ? AND owner_id = ?`
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND EXISTS (
+             SELECT 1 FROM aci_task_leases
+             WHERE task_id = ? AND owner_id = ? AND lease_owner = ? AND leased_until > ?
+           )`
       )
-      .bind(errMsg.slice(0, 1000), failAt, task.id, ownerId)
+      .bind(errMsg.slice(0, 1000), failAt, task.id, ownerId, task.id, ownerId, leaseOwner, failAt)
       .run();
+
+    if ((failUpdate.meta?.changes ?? 0) === 0) {
+      await releaseTaskLease(env.DB, ownerId, task.id, leaseOwner);
+      return {
+        task_id: task.id,
+        status: "skipped",
+        reason: "Execution lease changed before failure recording; stale worker update was discarded.",
+        linked_creation_id: task.linked_creation_id,
+        provider: null,
+        model: null,
+        verification_evidence: task.verification_evidence,
+        next_run_at: task.next_run_at,
+      };
+    }
+    await releaseTaskLease(env.DB, ownerId, task.id, leaseOwner);
 
     await recordTaskEvent(env.DB, {
       ownerId,
@@ -473,6 +662,8 @@ export async function executeTaskById(
       verification_evidence: null,
       next_run_at: null,
     };
+  } finally {
+    await leaseHeartbeat.stop();
   }
 }
 

@@ -27,6 +27,7 @@ import {
   recordRepairAttempt,
   recordTestRun,
   releaseProposalLock,
+  startProposalLockHeartbeat,
   saveRepoSnapshot,
   searchLearningRecords,
   setMissionStatus,
@@ -39,6 +40,7 @@ import {
   type ProposalSeverity,
 } from "../db/improvements.js";
 import { GitHubClient, GitHubIntegrationError } from "../integrations/github.js";
+import { sha256Hex } from "../security/crypto.js";
 import { ProviderError } from "./provider.js";
 import { listProviderDescriptors } from "./provider-registry.js";
 import { executeRoutedInference } from "./routed-inference.js";
@@ -271,9 +273,20 @@ function extraSecretsFromEnv(env: Env): string[] {
   ].filter((s) => s.length >= 6);
 }
 
-function buildCapabilityInventoryFromPaths(
+export function buildCapabilityInventoryFromPaths(
   filePaths: Set<string>,
-  options: { githubConfigured: boolean; geminiConfigured: boolean; hasLiveVerification: boolean }
+  options: {
+    githubConfigured: boolean;
+    geminiConfigured: boolean;
+    hasLiveRuntimeProbe: boolean;
+    expectedCommitSha?: string | null;
+    testEvidence?: {
+      commitSha: string;
+      runId: string;
+      conclusion: "success" | "failure" | "cancelled";
+      testedPaths: string[];
+    } | null;
+  }
 ): DiscoveredCapability[] {
   return DEFAULT_ACI_CAPABILITY_MANIFEST.map((cap) => {
     const matchedFiles = cap.matchPaths.filter((p) => filePaths.has(p));
@@ -288,10 +301,25 @@ function buildCapabilityInventoryFromPaths(
       status = "blocked";
       notes = "Implemented in code, but GEMINI_API_KEY Worker secret is not configured in this environment.";
     } else if (matchedFiles.length === cap.matchPaths.length && matchedTests.length > 0) {
-      status = options.hasLiveVerification ? "verified_operational" : "tested";
-      notes = options.hasLiveVerification
-        ? "Verified operational with live evidence."
-        : "Source and automated test files present; awaiting live environment verification.";
+      const testEvidence = options.testEvidence;
+      const hasCommitBoundPassingTests = Boolean(
+        testEvidence &&
+        options.expectedCommitSha &&
+        testEvidence.commitSha === options.expectedCommitSha &&
+        testEvidence.runId.trim() &&
+        testEvidence.conclusion === "success" &&
+        cap.testPaths.every((path) => testEvidence.testedPaths.includes(path))
+      );
+      status = options.hasLiveRuntimeProbe
+        ? "verified_operational"
+        : hasCommitBoundPassingTests
+          ? "tested"
+          : "implemented";
+      notes = options.hasLiveRuntimeProbe
+        ? "Verified operational by an explicit live runtime probe."
+        : hasCommitBoundPassingTests
+          ? "Passing test evidence " + testEvidence!.runId + " is bound to source commit " + testEvidence!.commitSha + "; deployed runtime is not thereby proven operational."
+          : "Source and test files exist, but no passing test-run evidence bound to this exact source commit was supplied; file presence alone is not a test result.";
     } else if (matchedFiles.length > 0) {
       status = "implemented";
       notes = "Source files detected, but automated tests or companion modules are incomplete.";
@@ -310,6 +338,82 @@ function buildCapabilityInventoryFromPaths(
       notes,
     };
   });
+}
+
+export function classifyRepositoryTargets(
+  targetPaths: string[],
+  treeEntries: Array<{ path: string; type: string }>,
+  treeTruncated: boolean,
+  inspectedPaths: Set<string>
+): { existingPaths: string[]; missingPaths: string[] } {
+  if (treeTruncated) {
+    throw new Error("SOURCE_TREE_INCOMPLETE: refusing code generation from a truncated repository tree.");
+  }
+  const blobPaths = new Set(treeEntries.filter((entry) => entry.type === "blob").map((entry) => entry.path));
+  const existingPaths = targetPaths.filter((path) => blobPaths.has(path));
+  const missingPaths = targetPaths.filter((path) => !blobPaths.has(path));
+  const uninspected = existingPaths.filter((path) => !inspectedPaths.has(path));
+  if (uninspected.length > 0) {
+    throw new Error(`SOURCE_INSPECTION_INCOMPLETE: existing target file(s) were not retrieved and inspected: ${uninspected.join(", ")}`);
+  }
+  return { existingPaths, missingPaths };
+}
+
+export function assertInspectedBranchUnchanged(params: {
+  branchName: string;
+  existedAtInspection: boolean;
+  expectedHeadSha?: string;
+  currentHeadSha: string | null;
+}): void {
+  const { branchName, existedAtInspection, expectedHeadSha, currentHeadSha } = params;
+  if (existedAtInspection && !currentHeadSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Inspected isolated branch "${branchName}" disappeared before commit; refusing to recreate it from a different source.`
+    );
+  }
+  if (!existedAtInspection && currentHeadSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Isolated branch "${branchName}" appeared after source inspection; refusing to commit against an uninspected branch.`
+    );
+  }
+  if (expectedHeadSha && currentHeadSha !== expectedHeadSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Isolated branch "${branchName}" moved from ${expectedHeadSha.slice(0, 7)} to ${currentHeadSha?.slice(0, 7) ?? "missing"}; refusing stale overwrite.`
+    );
+  }
+}
+
+export function validateRepositoryChanges(
+  changes: Array<{ path: string; action: string }>,
+  approvedTargetPaths: string[],
+  existingPaths: Set<string>,
+  inspectedPaths: Set<string>
+): void {
+  const approved = new Set(approvedTargetPaths);
+  for (const change of changes) {
+    if (!approved.has(change.path)) {
+      throw new Error(`GENERATED_PATH_OUT_OF_SCOPE: ${change.path} was not listed in the approved proposal targets.`);
+    }
+    if (change.action !== "create" && change.action !== "update") {
+      throw new Error(`GENERATED_ACTION_UNSUPPORTED: ${change.path} uses unsupported action "${change.action}". Only create and update are permitted.`);
+    }
+    const exists = existingPaths.has(change.path);
+    if (change.action === "create" && exists) {
+      throw new Error(`GENERATED_ACTION_MISMATCH: ${change.path} exists in the inspected repository tree and must be updated, not created.`);
+    }
+    if (change.action === "update" && !exists) {
+      throw new Error(`GENERATED_ACTION_MISMATCH: ${change.path} does not exist in the complete inspected repository tree and must not be replaced.`);
+    }
+    if (change.action === "update" && !inspectedPaths.has(change.path)) {
+      throw new Error(`SOURCE_INSPECTION_INCOMPLETE: existing target file "${change.path}" was not retrieved and inspected.`);
+    }
+  }
 }
 
 function buildCrossLayerInventory(filePaths: string[]): Record<string, unknown> {
@@ -676,33 +780,20 @@ export async function analyzeRepositoryAndDiscover(
 
   const filePaths = Array.from(new Set([...manifestFiles.map((f) => f.path), ...cachedFiles]));
   const filePathSet = new Set(filePaths);
-  let hasLiveVerification = false;
-  try {
-    const passedRow = await env.DB
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM improvement_test_runs
-         WHERE owner_id = ? AND status = 'passed' AND passed_count > 0`
-      )
-      .bind(ownerId)
-      .first<{ cnt: number }>();
-    const ghCheckRow = await env.DB
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM improvement_audit_events
-         WHERE owner_id = ? AND event_type = 'github_check_passed'`
-      )
-      .bind(ownerId)
-      .first<{ cnt: number }>();
-    hasLiveVerification = Number(passedRow?.cnt ?? 0) > 0 && (ghConfig.configured || Number(ghCheckRow?.cnt ?? 0) > 0);
-  } catch {
-    hasLiveVerification = false;
-  }
+  // Repository analysis cannot prove that the current deployed Worker or Android app
+  // is operational. Historical tests and a configured GitHub connection are not
+  // commit-bound live runtime evidence. Keep this false until a dedicated probe flow
+  // records authenticated, version-bound evidence for the capability being assessed.
+  const hasLiveRuntimeProbe = false;
   const configuredFreeAiProviders = listProviderDescriptors(env).filter(
     (p) => p.configured && p.zero_cost_compatible
   );
   const capabilities = buildCapabilityInventoryFromPaths(filePathSet, {
     githubConfigured: ghConfig.configured,
     geminiConfigured: secrets.geminiConfigured || configuredFreeAiProviders.length > 0,
-    hasLiveVerification,
+    hasLiveRuntimeProbe,
+    expectedCommitSha: commitSha,
+    testEvidence: null,
   });
 
   const inventory = buildCrossLayerInventory(filePaths);
@@ -880,7 +971,12 @@ export async function analyzeRepositoryAndDiscover(
           targetFiles: Array.isArray(item.target_files)
             ? item.target_files.filter((x): x is string => typeof x === "string").slice(0, 6)
             : [],
-          requiresOwnerApproval: true,
+          // Low-risk isolated proposals may proceed to code generation and draft PR creation.
+          // Medium/high/critical risk remains owner-gated by the shared approval policy.
+          requiresOwnerApproval: requiresOwnerApproval(
+            "code_proposal",
+            severity === "critical" ? "high" : severity
+          ),
           sourceRef: `ai:${routed.routing.selected_provider}:${response.model}`,
         });
         if (res.deduplicated) deduplicated += 1;
@@ -1141,38 +1237,55 @@ export async function generateAndValidateCodeChange(
   const originalContentByPath = new Map<string, string>();
 
   let sourceReadWarning: string | null = null;
-  // Capture base commit SHA & isolated branch head SHA (if branch already exists) whenever GitHub is configured
-  if (ghConfig.configured) {
+  let sourceTreePaths = new Set<string>();
+  let sourceTreeComplete = false;
+  if (!ghConfig.configured) {
+    throw new Error("GITHUB_SOURCE_REQUIRED: configure ACI_GH_TOKEN and GITHUB_REPO before autonomous code generation.");
+  }
+  // Source inspection is a hard prerequisite. A missing response is never treated as an empty/new file.
+  try {
+    const client = new GitHubClient(env, fetchImpl);
+    baseCommitSha = await client.getBranchHeadSha(ghConfig.baseBranch);
     try {
-      const client = new GitHubClient(env, fetchImpl);
-      baseCommitSha = await client.getBranchHeadSha(ghConfig.baseBranch);
-      try {
-        expectedBranchHeadSha = await client.getBranchHeadSha(branchName);
-      } catch (err) {
-        if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
-          expectedBranchHeadSha = null;
-        }
-      }
-      const pathsToLoad = Array.from(
-        new Set([...candidateChanges.map((c) => c.path), ...proposal.target_files])
-      ).slice(0, 6);
-      if (pathsToLoad.length > 0) {
-        const fetched = await client.readFilesBounded(pathsToLoad, expectedBranchHeadSha ?? baseCommitSha, {
-          maxFiles: 6,
-          maxBytesPerFile: 40_000,
-          maxTotalBytes: 140_000,
-          extraSecrets: extraSecretsFromEnv(env),
-        });
-        for (const f of fetched.files) {
-          originalContentByPath.set(f.path, f.content);
-        }
-      }
+      expectedBranchHeadSha = await client.getBranchHeadSha(branchName);
     } catch (err) {
-      sourceReadWarning = sanitizeSecretText(
-        err instanceof Error ? err.message : "Unable to retrieve remote target files from GitHub.",
-        extraSecretsFromEnv(env)
-      );
+      if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
+        throw err;
+      }
+      expectedBranchHeadSha = null;
     }
+    const sourceRef = expectedBranchHeadSha ? branchName : ghConfig.baseBranch;
+    const sourceTree = await client.getRepoTree(sourceRef);
+    if (sourceTree.truncated) {
+      throw new Error("SOURCE_TREE_INCOMPLETE: GitHub returned a truncated repository tree.");
+    }
+    sourceTreePaths = new Set(sourceTree.entries.filter((entry) => entry.type === "blob").map((entry) => entry.path));
+    sourceTreeComplete = true;
+    const pathsToLoad = Array.from(new Set([...candidateChanges.map((c) => c.path), ...proposal.target_files]));
+    if (pathsToLoad.length > 6) {
+      throw new Error("SOURCE_INSPECTION_LIMIT: proposal targets more than six files; split it into smaller verified changes.");
+    }
+    const existingTargets = pathsToLoad.filter((path) => sourceTreePaths.has(path));
+    if (existingTargets.length > 0) {
+      const fetched = await client.readFilesBounded(existingTargets, sourceTree.commitSha, {
+        maxFiles: 6,
+        maxBytesPerFile: 40_000,
+        maxTotalBytes: 140_000,
+        extraSecrets: extraSecretsFromEnv(env),
+      });
+      for (const file of fetched.files) {
+        originalContentByPath.set(file.path, file.content);
+      }
+    }
+    classifyRepositoryTargets(pathsToLoad, sourceTree.entries, sourceTree.truncated, new Set(originalContentByPath.keys()));
+  } catch (err) {
+    sourceReadWarning = sanitizeSecretText(
+      err instanceof Error ? err.message : "Unable to retrieve and inspect repository target files.",
+      extraSecretsFromEnv(env)
+    );
+  }
+  if (sourceReadWarning || !sourceTreeComplete || !baseCommitSha) {
+    throw new Error(`CODE_GENERATION_HALTED: source inspection was incomplete; no code was generated. ${sourceReadWarning ?? "Repository source evidence unavailable."}`);
   }
 
   if (candidateChanges.length === 0) {
@@ -1209,6 +1322,10 @@ export async function generateAndValidateCodeChange(
         solution: proposal.proposed_solution,
         plan: proposal.plan,
         target_files: proposal.target_files,
+        target_file_actions: proposal.target_files.map((path) => ({
+          path,
+          action: sourceTreePaths.has(path) ? "update" : "create",
+        })),
         acceptance_criteria: proposal.acceptance_criteria,
         verification_checks: verificationPlan.checks.map((c) => c.label),
         base_commit_sha: baseCommitSha,
@@ -1255,16 +1372,25 @@ export async function generateAndValidateCodeChange(
       files?: Array<{ path?: string; action?: string; content?: string }>;
     } | undefined;
     diffSummary = parsed?.diff_summary ?? diffSummary;
-    candidateChanges = (parsed?.files ?? [])
-      .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"))
-      .map((f) => ({
-        path: f.path!,
-        action: f.action as FileChangeCandidate["action"],
-        content: typeof f.content === "string" ? f.content : undefined,
-      }));
+    const generatedFiles = (parsed?.files ?? [])
+      .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"));
+    candidateChanges = generatedFiles.map((file) => ({
+      path: file.path!,
+      action: file.action as FileChangeCandidate["action"],
+      content: typeof file.content === "string" ? file.content : undefined,
+    }));
     providerName = routed.routing.selected_provider;
     modelName = routed.response.model;
   }
+
+  // Enforce repository/path/action integrity for both model-generated and caller-supplied patches.
+  // This prevents a supplied "create" from overwriting an existing file and rejects delete/rename actions.
+  validateRepositoryChanges(
+    candidateChanges,
+    proposal.target_files,
+    sourceTreePaths,
+    new Set(originalContentByPath.keys())
+  );
 
   const safety = evaluateCodeChangesSafety(candidateChanges, {
     extraSecrets: extraSecretsFromEnv(env),
@@ -1368,6 +1494,8 @@ export async function submitProposalPullRequest(
     prBody?: string;
     expectedBaseSha?: string;
     expectedBranchHeadSha?: string;
+    taskId?: string;
+    taskLeaseOwner?: string | null;
     fetchImpl?: typeof fetch;
   }
 ): Promise<{
@@ -1414,10 +1542,174 @@ export async function submitProposalPullRequest(
     existingPrNumber = stored.prNumber;
   }
 
+  // A deterministic marker makes the GitHub side effect recoverable if the
+  // Worker stops after creating the commit but before recording it in D1.
+  branchName = branchName ?? buildIsolatedBranchName(proposal.title);
+  const operationDigest = await sha256Hex(JSON.stringify({
+    proposalId,
+    branchName,
+    changes: resolvedChanges.map((change) => ({
+      path: change.path,
+      fromPath: change.fromPath ?? null,
+      action: change.action,
+      content: change.content ?? null,
+    })),
+  }));
+  const commitMarker = `ACI-Operation: ${operationDigest}`;
+  const persistTaskCheckpoint = async (checkpoint: Record<string, unknown>) => {
+    if (!params.taskId) return;
+    if (!params.taskLeaseOwner) {
+      throw new GitHubIntegrationError(409, "TASK_LEASE_LOST", "Cannot checkpoint a GitHub operation without its task lease owner.");
+    }
+    const checkpointNow = Date.now();
+    const update = await env.DB
+      .prepare(
+        `UPDATE improvement_tasks
+         SET checkpoint_json = ?, updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND lease_owner = ? AND locked_until > ?`
+      )
+      .bind(
+        JSON.stringify({ stage: "submit_pr", operation_digest: operationDigest, branch_name: branchName, ...checkpoint }),
+        checkpointNow,
+        params.taskId,
+        ownerId,
+        params.taskLeaseOwner,
+        checkpointNow
+      )
+      .run();
+    if (Number(update.meta?.changes ?? 0) !== 1) {
+      throw new GitHubIntegrationError(409, "TASK_LEASE_LOST", "Task lease changed before the GitHub operation checkpoint could be saved.");
+    }
+  };
+  let recoveredCommitSha: string | null = null;
+  let recoveredSourceSha: string | null = null;
+  let branchWasAbsentAtValidation = false;
+
+  // Re-read the live base tree at the final commit boundary. This closes the
+  // direct-submit path so caller-supplied and previously stored patches receive
+  // the same source-integrity checks as freshly generated patches.
+  const sourceClient = new GitHubClient(env, params.fetchImpl ?? fetch);
+  const liveBaseShaForValidation = await sourceClient.getBranchHeadSha(sourceClient.baseBranch);
+  expectedBaseSha = expectedBaseSha ?? liveBaseShaForValidation;
+  let submitSourceRef = sourceClient.baseBranch;
+  if (branchName) {
+    try {
+      const liveBranchHead = await sourceClient.getBranchHeadSha(branchName);
+      const priorOperation = await sourceClient.findCommitByMessageMarker(branchName, commitMarker);
+      if (priorOperation) {
+        if (liveBranchHead !== priorOperation.sha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_STALE_BASE_CONFLICT",
+            "A prior ACI commit was found but is no longer the isolated branch HEAD; refusing ambiguous recovery."
+          );
+        }
+        const recoverySourceSha = priorOperation.parentSha ?? expectedBranchHeadSha ?? expectedBaseSha;
+        if (!recoverySourceSha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_RECOVERY_SOURCE_MISSING",
+            "A prior ACI commit was found but its original source SHA is unavailable; refusing to skip source inspection."
+          );
+        }
+        recoveredCommitSha = priorOperation.sha;
+        recoveredSourceSha = recoverySourceSha;
+        submitSourceRef = recoverySourceSha;
+      } else {
+        if (expectedBranchHeadSha && liveBranchHead !== expectedBranchHeadSha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_STALE_BASE_CONFLICT",
+            `Isolated source branch moved from ${expectedBranchHeadSha.slice(0, 7)} to ${liveBranchHead.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
+          );
+        }
+        expectedBranchHeadSha = expectedBranchHeadSha ?? liveBranchHead;
+        submitSourceRef = branchName;
+      }
+    } catch (err) {
+      if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
+        throw err;
+      }
+      branchWasAbsentAtValidation = true;
+      if (expectedBranchHeadSha) {
+        throw new GitHubIntegrationError(
+          409,
+          "GITHUB_STALE_BASE_CONFLICT",
+          "The expected isolated source branch no longer exists; refusing to submit against a different source."
+        );
+      }
+    }
+  }
+  if (expectedBaseSha && liveBaseShaForValidation !== expectedBaseSha && !recoveredCommitSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Base branch moved from ${expectedBaseSha.slice(0, 7)} to ${liveBaseShaForValidation.slice(0, 7)} before final patch validation. Re-generate against the latest source.`
+    );
+  }
+  const submitTree = recoveredCommitSha
+    ? await sourceClient.getRepoTreeAtCommit(submitSourceRef, branchName)
+    : await sourceClient.getRepoTree(submitSourceRef);
+  if (submitTree.truncated) {
+    throw new GitHubIntegrationError(
+      422,
+      "SOURCE_TREE_INCOMPLETE",
+      "Final patch validation received a truncated repository tree; refusing to submit changes without complete path evidence."
+    );
+  }
+  const expectedInspectionSha = recoveredCommitSha ? recoveredSourceSha : expectedBranchHeadSha;
+  if (expectedInspectionSha && submitTree.commitSha !== expectedInspectionSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Inspected source moved from ${expectedInspectionSha.slice(0, 7)} to ${submitTree.commitSha.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
+    );
+  }
+  const submitTreePaths = new Set(
+    submitTree.entries.filter((entry) => entry.type === "blob").map((entry) => entry.path)
+  );
+  const submitPathsToInspect = Array.from(
+    new Set([...resolvedChanges.map((change) => change.path), ...proposal.target_files])
+  );
+  if (submitPathsToInspect.length > 6) {
+    throw new GitHubIntegrationError(
+      422,
+      "SOURCE_INSPECTION_LIMIT",
+      "Final patch validation exceeds the six-file inspection limit; split the proposal."
+    );
+  }
+  const submitExistingPaths = submitPathsToInspect.filter((path) => submitTreePaths.has(path));
+  const submitOriginalContents = new Map<string, string>();
+  if (submitExistingPaths.length > 0) {
+    const inspected = await sourceClient.readFilesBounded(submitExistingPaths, submitTree.commitSha, {
+      maxFiles: 6,
+      maxBytesPerFile: 40_000,
+      maxTotalBytes: 140_000,
+      extraSecrets: extraSecretsFromEnv(env),
+    });
+    if (inspected.skipped.length > 0 || inspected.files.length !== submitExistingPaths.length) {
+      throw new GitHubIntegrationError(
+        422,
+        "SOURCE_INSPECTION_INCOMPLETE",
+        `Final patch validation could not inspect every existing target: ${inspected.skipped.map((item) => item.path).join(", ") || "incomplete file response"}.`
+      );
+    }
+    for (const file of inspected.files) submitOriginalContents.set(file.path, file.content);
+  }
+  validateRepositoryChanges(
+    resolvedChanges,
+    proposal.target_files,
+    submitTreePaths,
+    new Set(submitOriginalContents.keys())
+  );
+
   const safety = evaluateCodeChangesSafety(resolvedChanges, {
     extraSecrets: extraSecretsFromEnv(env),
+    originalContents: submitOriginalContents,
+    requireOriginalContent: true,
   });
-  const testGuard = evaluatePatchForTestWeakening(resolvedChanges, new Map());
+  const testGuard = evaluatePatchForTestWeakening(resolvedChanges, submitOriginalContents);
   if (safety.status === "blocked" || testGuard.status === "blocked") {
     const msgs = [...safety.findings, ...testGuard.findings].map((f) => f.message).join(" | ");
     throw new GitHubIntegrationError(422, "SAFETY_POLICY_BLOCKED", `Refusing to push unsafe changes: ${msgs}`);
@@ -1439,15 +1731,22 @@ export async function submitProposalPullRequest(
     );
   }
 
+  const lockHeartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, leaseOwner, 90_000);
   try {
+    await persistTaskCheckpoint({
+      phase: "prepared",
+      commit_marker: commitMarker,
+      expected_base_sha: expectedBaseSha ?? null,
+      expected_branch_head_sha: expectedBranchHeadSha ?? null,
+    });
     const client = new GitHubClient(env, params.fetchImpl ?? fetch);
     await client.verifyRepositoryIdentity();
 
-    const finalBranch = branchName ?? buildIsolatedBranchName(proposal.title);
+    const finalBranch = branchName;
     const liveBaseSha = await client.getBranchHeadSha(client.baseBranch);
 
     // ALWAYS verify base branch SHA when expectedBaseSha is known (even when reusing an existing isolated branch!)
-    if (expectedBaseSha && liveBaseSha !== expectedBaseSha) {
+    if (expectedBaseSha && liveBaseSha !== expectedBaseSha && !recoveredCommitSha) {
       throw new GitHubIntegrationError(
         409,
         "GITHUB_STALE_BASE_CONFLICT",
@@ -1460,17 +1759,32 @@ export async function submitProposalPullRequest(
     try {
       const existingHead = await client.getBranchHeadSha(finalBranch);
       branchAlreadyExists = true;
-      if (expectedBranchHeadSha && existingHead !== expectedBranchHeadSha) {
-        throw new GitHubIntegrationError(
-          409,
-          "GITHUB_STALE_BASE_CONFLICT",
-          `Isolated branch "${finalBranch}" moved from ${expectedBranchHeadSha.slice(0, 7)} to ${existingHead.slice(0, 7)}. Refusing stale overwrite.`
-        );
+      if (recoveredCommitSha) {
+        if (existingHead !== recoveredCommitSha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_STALE_BASE_CONFLICT",
+            "The isolated branch moved after the interrupted ACI commit; refusing to attach a PR to an ambiguous revision."
+          );
+        }
+      } else {
+        assertInspectedBranchUnchanged({
+          branchName: finalBranch,
+          existedAtInspection: !branchWasAbsentAtValidation,
+          expectedHeadSha: expectedBranchHeadSha,
+          currentHeadSha: existingHead,
+        });
       }
       expectedParentSha = existingHead;
     } catch (err) {
       if (err instanceof GitHubIntegrationError && err.statusCode === 404) {
         branchAlreadyExists = false;
+        assertInspectedBranchUnchanged({
+          branchName: finalBranch,
+          existedAtInspection: !branchWasAbsentAtValidation,
+          expectedHeadSha: expectedBranchHeadSha,
+          currentHeadSha: null,
+        });
         const created = await client.createIsolatedBranch(finalBranch);
         expectedParentSha = created.commitSha;
       } else {
@@ -1489,18 +1803,41 @@ export async function submitProposalPullRequest(
       }
     }
 
-    const commit = await client.commitFilesToIsolatedBranch({
-      branchName: finalBranch,
-      commitMessage: params.commitMessage ?? `aci(improve): ${proposal.title}`,
-      changes: resolvedChanges,
-      expectedParentSha,
-      extraSecrets: extraSecretsFromEnv(env),
+    const commit = recoveredCommitSha
+      ? {
+          commitSha: recoveredCommitSha,
+          treeSha: "",
+          filesCommitted: resolvedChanges.map((change) => change.path),
+        }
+      : await client.commitFilesToIsolatedBranch({
+          branchName: finalBranch,
+          commitMessage: `${params.commitMessage ?? `aci(improve): ${proposal.title}`}\n\n${commitMarker}`,
+          changes: resolvedChanges,
+          expectedParentSha,
+          extraSecrets: extraSecretsFromEnv(env),
+        });
+
+    await persistTaskCheckpoint({
+      phase: "commit_created",
+      commit_sha: commit.commitSha,
+      commit_recovered: Boolean(recoveredCommitSha),
     });
 
     const prBody =
       params.prBody ??
       `## Automated Improvement Proposal\n\n- **Category:** ${proposal.category}\n- **Risk:** ${proposal.risk_level}\n- **Base SHA:** \`${liveBaseSha.slice(0, 7)}\`\n- **Commit:** \`${commit.commitSha.slice(0, 7)}\`\n- **Acceptance criteria:** ${proposal.acceptance_criteria}\n- **Verification:** ${proposal.verification_method}\n\n> Draft PR created on an isolated \`aci-improve/\` branch. Requires owner review before merging.`;
 
+    if (!existingPrNumber) {
+      const recoveredPr = await client.findPullRequestForBranch(finalBranch);
+      if (recoveredPr?.state === "closed") {
+        throw new GitHubIntegrationError(
+          409,
+          "GITHUB_PR_CLOSED",
+          `A previous PR #${recoveredPr.number} for this branch is closed; refusing to create a duplicate PR automatically.`
+        );
+      }
+      existingPrNumber = recoveredPr?.number ?? null;
+    }
     let prUpdated = false;
     const pr = existingPrNumber
       ? ((prUpdated = true),
@@ -1514,6 +1851,14 @@ export async function submitProposalPullRequest(
           body: prBody,
           draft: true,
         });
+
+    await persistTaskCheckpoint({
+      phase: "pull_request_created",
+      commit_sha: commit.commitSha,
+      pr_number: pr.number,
+      pr_url: pr.url,
+      pr_updated: prUpdated,
+    });
 
     const codeChangeId = await recordCodeChange(env.DB, {
       ownerId,
@@ -1571,6 +1916,7 @@ export async function submitProposalPullRequest(
       codeChangeId,
     };
   } finally {
+    await lockHeartbeat.stop();
     await releaseProposalLock(env.DB, ownerId, proposalId, leaseOwner);
   }
 }
@@ -1734,6 +2080,11 @@ export async function recordVerificationAndMaybeRepair(
   };
 }
 
+export function getExternalCiWaitDelayMs(waitCount: number): number {
+  const boundedCount = Math.min(7, Math.max(0, Math.floor(Number.isFinite(waitCount) ? waitCount : 0)));
+  return Math.min(6 * 60 * 60_000, 5 * 60_000 * 2 ** boundedCount);
+}
+
 export async function runMissionSchedulerStep(
   env: Env,
   ownerId: string,
@@ -1882,6 +2233,8 @@ export async function runMissionSchedulerStep(
         return pauseForGate(`Owner approval required before submitting PR for "${proposal.title}".`);
       }
       const pr = await submitProposalPullRequest(env, ownerId, task.proposal_id, {
+        taskId: task.id,
+        taskLeaseOwner: task.lease_owner,
         fetchImpl: options?.fetchImpl,
       });
       await enqueueNext("verify", proposal.target_files);
@@ -1891,62 +2244,54 @@ export async function runMissionSchedulerStep(
         fetchImpl: options?.fetchImpl,
       });
       if (ci.overallStatus === "pending" || ci.overallStatus === "missing") {
-        const exhausted = task.attempt_count >= task.max_attempts;
-        if (exhausted) {
-          await env.DB
-            .prepare(
-              `UPDATE improvement_tasks
-               SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
-                   last_error = ?, checkpoint_json = ?, updated_at = ?
-               WHERE id = ? AND owner_id = ?`
-            )
-            .bind(
-              `CI remained "${ci.overallStatus}" after ${task.attempt_count} attempt(s): ${ci.failingStepSummary}`,
-              JSON.stringify({ stage: "verify", ci_status: ci.overallStatus, exhausted: true }),
-              now,
-              task.id,
-              ownerId
-            )
-            .run();
-          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-          await setMissionStatus(
-            env.DB,
-            ownerId,
-            missionId,
-            "awaiting_approval",
-            `CI stayed ${ci.overallStatus}; owner review required.`,
-            now
-          );
-          return {
-            status: "failed_exhausted",
-            taskId: task.id,
-            proposalId: task.proposal_id,
-            conflictFiles: [],
-            message: `CI remained ${ci.overallStatus} after max attempts; paused for owner review.`,
-          };
-        }
+        // External CI availability is not a code failure. Do not consume the
+        // proposal's bounded repair attempts while GitHub has not produced a result.
+        const previousWaitCount = Number(task.checkpoint?.ci_wait_count ?? 0);
+        const ciWaitCount = Math.min(1000, Math.max(0, previousWaitCount) + 1);
+        const waitMs = getExternalCiWaitDelayMs(ciWaitCount - 1);
+        const lastError = `CI verification is ${ci.overallStatus}; waiting for an external check result.`;
         await env.DB
           .prepare(
             `UPDATE improvement_tasks
-             SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
-                 next_retry_at = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
+             SET status = 'retry_scheduled', attempt_count = MAX(0, attempt_count - 1),
+                 lease_owner = NULL, locked_until = NULL, next_retry_at = ?,
+                 last_error = ?, checkpoint_json = ?, updated_at = ?
+             WHERE id = ? AND owner_id = ? AND lease_owner = ?`
           )
           .bind(
-            now + 60_000,
-            JSON.stringify({ stage: "verify", ci_status: ci.overallStatus }),
+            now + waitMs,
+            lastError,
+            JSON.stringify({
+              stage: "verify",
+              ci_status: ci.overallStatus,
+              ci_wait_count: ciWaitCount,
+              ci_wait_ms: waitMs,
+              external_blocker: true,
+              last_ci_detail: String(ci.failingStepSummary ?? "").slice(0, 500),
+            }),
             now,
             task.id,
-            ownerId
+            ownerId,
+            task.lease_owner
           )
           .run();
         await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        await appendAuditEvent(env.DB, {
+          ownerId,
+          eventType: "ci_verification_deferred_external",
+          actor: "scheduler",
+          entityType: "improvement_task",
+          entityId: task.id,
+          severity: "warning",
+          summary: `CI verification is ${ci.overallStatus}; deferred without consuming a code-repair attempt.`,
+          metadata: { proposal_id: task.proposal_id, ci_status: ci.overallStatus, wait_count: ciWaitCount, retry_in_ms: waitMs },
+        });
         return {
           status: "retry_scheduled",
           taskId: task.id,
           proposalId: task.proposal_id,
           conflictFiles: [],
-          message: `CI checks ${ci.overallStatus}; re-check scheduled.`,
+          message: `CI checks are ${ci.overallStatus}; waiting ${Math.round(waitMs / 60_000)} minute(s) for external verification without exhausting repair attempts.`,
         };
       }
       if (ci.overallStatus === "passed") {

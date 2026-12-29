@@ -135,6 +135,9 @@ function mapGitHubError(status: number, bodyText: string, token: string): GitHub
   if (status === 401) {
     return new GitHubIntegrationError(401, "GITHUB_UNAUTHORIZED", `GitHub authentication failed: ${message}`);
   }
+  if (status === 429) {
+    return new GitHubIntegrationError(429, "GITHUB_RATE_LIMITED", `GitHub rate limit reached: ${message}`);
+  }
   if (status === 403) {
     const isRateLimit = message.toLowerCase().includes("rate limit");
     return new GitHubIntegrationError(
@@ -323,6 +326,15 @@ export class GitHubClient {
     truncated: boolean;
   }> {
     const commitSha = await this.getBranchHeadSha(branch);
+    return this.getRepoTreeAtCommit(commitSha, branch);
+  }
+
+  async getRepoTreeAtCommit(commitSha: string, label = commitSha): Promise<{
+    branch: string;
+    commitSha: string;
+    entries: GitHubTreeEntry[];
+    truncated: boolean;
+  }> {
     const tree = await this.requestJson<{
       tree?: Array<{ path?: string; type?: string; sha?: string; size?: number }>;
       truncated?: boolean;
@@ -339,12 +351,38 @@ export class GitHubClient {
       });
     }
 
-    return {
-      branch,
-      commitSha,
-      entries,
-      truncated: Boolean(tree.truncated),
-    };
+    return { branch: label, commitSha, entries, truncated: Boolean(tree.truncated) };
+  }
+
+  async findCommitByMessageMarker(branch: string, marker: string): Promise<{ sha: string; message: string; parentSha: string | null } | null> {
+    const commits = await this.requestJson<Array<{ sha?: string; commit?: { message?: string }; parents?: Array<{ sha?: string }> }>>(
+      this.repoPath(`/commits?sha=${encodeURIComponent(branch)}&per_page=100`)
+    );
+    const match = commits.find((item) =>
+      typeof item.sha === "string" &&
+      typeof item.commit?.message === "string" &&
+      item.commit.message.split("\n").includes(marker)
+    );
+    return match?.sha ? {
+      sha: match.sha,
+      message: match.commit?.message ?? "",
+      parentSha: match.parents?.[0]?.sha ?? null,
+    } : null;
+  }
+
+  async findPullRequestForBranch(branch: string): Promise<GitHubPullRequestResult | null> {
+    const prs = await this.requestJson<Array<{
+      number: number; html_url: string; state: string; title: string; draft?: boolean;
+      head?: { ref?: string }; base?: { ref?: string };
+    }>>(
+      this.repoPath(`/pulls?state=all&head=${encodeURIComponent(`${this.owner}:${branch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=100`)
+    );
+    const pr = prs.find((item) => item.head?.ref === branch && item.base?.ref === this.baseBranch);
+    return pr ? {
+      number: pr.number, url: pr.html_url, state: pr.state,
+      headBranch: pr.head?.ref ?? branch, baseBranch: pr.base?.ref ?? this.baseBranch,
+      title: pr.title, draft: Boolean(pr.draft),
+    } : null;
   }
 
   async readFile(filePath: string, ref = this.baseBranch): Promise<{ path: string; sha: string; content: string }> {

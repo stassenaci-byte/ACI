@@ -214,6 +214,16 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         );
       }
 
+      // PR lookup used by idempotent submit/recovery before creating a new PR.
+      if (path === "/pulls" && method === "GET") {
+        const requestedHead = parsed.searchParams.get("head")?.split(":").pop();
+        const requestedBase = parsed.searchParams.get("base");
+        const matches = Array.from(state.pullRequests.values())
+          .filter((pr) => pr.head === requestedHead && pr.base === requestedBase)
+          .map((pr) => ({ ...pr, head: { ref: pr.head }, base: { ref: pr.base } }));
+        return new Response(JSON.stringify(matches), { status: 200 });
+      }
+
       // PR create
       if (path === "/pulls" && method === "POST") {
         const body = JSON.parse(rawBody ?? "{}") as { title: string; body: string; head: string; base: string; draft?: boolean };
