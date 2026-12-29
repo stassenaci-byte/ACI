@@ -754,7 +754,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       used_live_sources: Boolean(liveRetrieval && liveRetrieval.items.length > 0),
       live_source_count: liveRetrieval?.items.length ?? 0,
       live_retrieval_attempted: Boolean(liveRetrieval),
-      live_retrieval_trigger: queryIsTimeSensitive ? "time_sensitive" : shouldRetrieveLive ? "explicit_factual_or_research" : body.auto_live_retrieval === false && shouldRetrieveLiveKnowledgeForChat(prompt) ? "disabled_by_request" : "not_needed",
+      live_retrieval_trigger: body.auto_live_retrieval === false && shouldRetrieveLiveKnowledgeForChat(prompt) ? "disabled_by_request" : queryIsTimeSensitive ? "time_sensitive" : shouldRetrieveLive ? "explicit_factual_or_research" : "not_needed",
       live_retrieval_disclosure: liveRetrieval?.disclosure ?? null,
       used_personal_memory: retrievedMemory.items.length > 0,
       personal_memory_count: retrievedMemory.items.length,
