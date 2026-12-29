@@ -971,7 +971,12 @@ export async function analyzeRepositoryAndDiscover(
           targetFiles: Array.isArray(item.target_files)
             ? item.target_files.filter((x): x is string => typeof x === "string").slice(0, 6)
             : [],
-          requiresOwnerApproval: true,
+          // Low-risk isolated proposals may proceed to code generation and draft PR creation.
+          // Medium/high/critical risk remains owner-gated by the shared approval policy.
+          requiresOwnerApproval: requiresOwnerApproval(
+            "code_proposal",
+            severity === "critical" ? "high" : severity
+          ),
           sourceRef: `ai:${routed.routing.selected_provider}:${response.model}`,
         });
         if (res.deduplicated) deduplicated += 1;
