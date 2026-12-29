@@ -208,10 +208,21 @@ export function startTaskLeaseHeartbeat(
 ): { stop: () => Promise<void> } {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let wakeTimer: (() => void) | undefined;
   const heartbeat = (async () => {
     while (!stopped) {
       await new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, intervalMs);
+        wakeTimer = () => {
+          if (timer !== undefined) clearTimeout(timer);
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        };
+        timer = setTimeout(() => {
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        }, intervalMs);
       });
       if (stopped) break;
       const now = Date.now();
@@ -234,7 +245,7 @@ export function startTaskLeaseHeartbeat(
   return {
     stop: async () => {
       stopped = true;
-      if (timer !== undefined) clearTimeout(timer);
+      wakeTimer?.();
       await heartbeat;
     },
   };
