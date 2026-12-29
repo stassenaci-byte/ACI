@@ -170,6 +170,24 @@ function rowToDto(row: MemoryItemRow): MemoryItemDto {
   };
 }
 
+function normalizeMemoryFingerprintText(value: string): string {
+  return value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+async function fingerprintMemory(title: string, content: string): Promise<string> {
+  const normalized = JSON.stringify([
+    normalizeMemoryFingerprintText(title),
+    normalizeMemoryFingerprintText(content),
+  ]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const MEMORY_SELECT_COLUMNS = `id, owner_id, memory_type, title, content, source_type, source_ref,
+  source_url, confidence, verification_status, freshness_status, published_at, retrieved_at,
+  last_verified_at, expires_at, superseded_by_id, revision_number, last_refresh_error,
+  tags_json, archived_at, created_at, updated_at`;
+
 export async function createMemoryItem(
   db: D1Database,
   params: {
@@ -186,11 +204,12 @@ export async function createMemoryItem(
     extraSecrets?: string[];
     now?: number;
   }
-): Promise<MemoryItemDto> {
+): Promise<{ item: MemoryItemDto; duplicate: boolean }> {
   const now = params.now ?? Date.now();
   const id = params.id?.trim() || crypto.randomUUID();
   const safeTitle = sanitizeSecretText(params.title.trim(), params.extraSecrets).slice(0, 200);
   const safeContent = sanitizeSecretText(params.content.trim(), params.extraSecrets).slice(0, 8000);
+  const memoryFingerprint = await fingerprintMemory(safeTitle, safeContent);
   const sourceType = params.sourceType ?? "owner_input";
   const sourceRef = params.sourceRef?.trim()
     ? sanitizeSecretText(params.sourceRef.trim(), params.extraSecrets).slice(0, 240)
@@ -199,46 +218,106 @@ export async function createMemoryItem(
     100,
     Math.max(0, Math.round(Number.isFinite(params.confidence) ? Number(params.confidence) : 70))
   );
-  // Fail-closed: verified_improvement requires explicit verified status only when backed by evidence
   const verificationStatus = params.verificationStatus ?? "unverified";
   const tags = normalizeTags(params.tags ?? []);
 
-  await db
+  // Include legacy rows without fingerprints so this migration is safe for existing memories.
+  const candidates = await db
     .prepare(
-      `INSERT INTO memory_items (
-         id, owner_id, memory_type, title, content, source_type, source_ref,
-         confidence, verification_status, tags_json, archived_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      `SELECT ${MEMORY_SELECT_COLUMNS}, memory_fingerprint
+       FROM memory_items
+       WHERE owner_id = ? AND archived_at IS NULL
+         AND (memory_fingerprint = ? OR memory_fingerprint IS NULL)`
     )
-    .bind(
-      id,
-      params.ownerId,
-      params.memoryType,
-      safeTitle,
-      safeContent,
-      sourceType,
-      sourceRef,
-      confidence,
-      verificationStatus,
-      JSON.stringify(tags),
-      now,
-      now
-    )
-    .run();
+    .bind(params.ownerId, memoryFingerprint)
+    .all<MemoryItemRow & { memory_fingerprint: string | null }>();
+
+  for (const candidate of candidates.results) {
+    const matches =
+      candidate.memory_fingerprint === memoryFingerprint ||
+      (candidate.memory_fingerprint === null &&
+        (await fingerprintMemory(candidate.title, candidate.content)) === memoryFingerprint);
+    if (matches) {
+      // Backfill a matching legacy row so the unique index also protects it from
+      // later concurrent creates. The duplicate response remains safe if a
+      // concurrent backfill or an older duplicate row prevents this update.
+      if (candidate.memory_fingerprint === null) {
+        try {
+          await db
+            .prepare(
+              `UPDATE memory_items
+               SET memory_fingerprint = ?
+               WHERE owner_id = ? AND id = ? AND archived_at IS NULL
+                 AND memory_fingerprint IS NULL`
+            )
+            .bind(memoryFingerprint, params.ownerId, candidate.id)
+            .run();
+        } catch {
+          // The existing row is still returned as the duplicate; do not create another.
+        }
+      }
+      return { item: rowToDto(candidate), duplicate: true };
+    }
+  }
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO memory_items (
+           id, owner_id, memory_type, title, content, source_type, source_ref,
+           confidence, verification_status, tags_json, memory_fingerprint,
+           archived_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      )
+      .bind(
+        id,
+        params.ownerId,
+        params.memoryType,
+        safeTitle,
+        safeContent,
+        sourceType,
+        sourceRef,
+        confidence,
+        verificationStatus,
+        JSON.stringify(tags),
+        memoryFingerprint,
+        now,
+        now
+      )
+      .run();
+  } catch (error) {
+    // The partial unique index closes the race between simultaneous create requests.
+    const concurrentDuplicate = await db
+      .prepare(
+        `SELECT ${MEMORY_SELECT_COLUMNS}
+         FROM memory_items
+         WHERE owner_id = ? AND memory_fingerprint = ? AND archived_at IS NULL
+         LIMIT 1`
+      )
+      .bind(params.ownerId, memoryFingerprint)
+      .first<MemoryItemRow>();
+    if (concurrentDuplicate) {
+      return { item: rowToDto(concurrentDuplicate), duplicate: true };
+    }
+    throw error;
+  }
 
   return {
-    id,
-    memory_type: params.memoryType,
-    title: safeTitle,
-    content: safeContent,
-    source_type: sourceType,
-    source_ref: sourceRef,
-    confidence,
-    verification_status: verificationStatus,
-    tags,
-    archived_at: null,
-    created_at: now,
-    updated_at: now,
+    item: {
+      id,
+      memory_type: params.memoryType,
+      title: safeTitle,
+      content: safeContent,
+      source_type: sourceType,
+      source_ref: sourceRef,
+      confidence,
+      verification_status: verificationStatus,
+      tags,
+      archived_at: null,
+      created_at: now,
+      updated_at: now,
+    },
+    duplicate: false,
   };
 }
 
@@ -331,6 +410,13 @@ export async function listMemoryItems(
   }
 }
 
+export class DuplicateActiveMemoryError extends Error {
+  constructor() {
+    super("An active memory with the same normalized title and content already exists.");
+    this.name = "DuplicateActiveMemoryError";
+  }
+}
+
 export async function updateMemoryItem(
   db: D1Database,
   ownerId: string,
@@ -372,6 +458,7 @@ export async function updateMemoryItem(
       ? Math.min(100, Math.max(0, Math.round(updates.confidence)))
       : existing.confidence;
   const nextStatus = updates.verificationStatus ?? existing.verification_status;
+  const nextFingerprint = await fingerprintMemory(nextTitle, nextContent);
   const nextTags = updates.tags !== undefined ? normalizeTags(updates.tags) : existing.tags;
   const nextArchivedAt =
     updates.archived === true
@@ -379,6 +466,18 @@ export async function updateMemoryItem(
       : updates.archived === false
         ? null
         : existing.archived_at;
+
+  if (nextArchivedAt === null) {
+    const duplicate = await db
+      .prepare(
+        `SELECT id FROM memory_items
+         WHERE owner_id = ? AND id != ? AND memory_fingerprint = ? AND archived_at IS NULL
+         LIMIT 1`
+      )
+      .bind(ownerId, id, nextFingerprint)
+      .first<{ id: string }>();
+    if (duplicate) throw new DuplicateActiveMemoryError();
+  }
 
   const changed =
     nextType !== existing.memory_type ||
@@ -413,29 +512,45 @@ export async function updateMemoryItem(
     }
   }
 
-  await db
-    .prepare(
-      `UPDATE memory_items
-       SET memory_type = ?, title = ?, content = ?, source_ref = ?,
-           confidence = ?, verification_status = ?, tags_json = ?,
-           archived_at = ?, revision_number = revision_number + ?, updated_at = ?
-       WHERE owner_id = ? AND id = ?`
-    )
-    .bind(
-      nextType,
-      nextTitle,
-      nextContent,
-      nextSourceRef,
-      nextConfidence,
-      nextStatus,
-      JSON.stringify(nextTags),
-      nextArchivedAt,
-      changed ? 1 : 0,
-      now,
-      ownerId,
-      id
-    )
-    .run();
+  try {
+    await db
+      .prepare(
+        `UPDATE memory_items
+         SET memory_type = ?, title = ?, content = ?, source_ref = ?,
+             confidence = ?, verification_status = ?, tags_json = ?, memory_fingerprint = ?,
+             archived_at = ?, revision_number = revision_number + ?, updated_at = ?
+         WHERE owner_id = ? AND id = ?`
+      )
+      .bind(
+        nextType,
+        nextTitle,
+        nextContent,
+        nextSourceRef,
+        nextConfidence,
+        nextStatus,
+        JSON.stringify(nextTags),
+        nextFingerprint,
+        nextArchivedAt,
+        changed ? 1 : 0,
+        now,
+        ownerId,
+        id
+      )
+      .run();
+  } catch (error) {
+    if (nextArchivedAt === null) {
+      const duplicate = await db
+        .prepare(
+          `SELECT id FROM memory_items
+           WHERE owner_id = ? AND id != ? AND memory_fingerprint = ? AND archived_at IS NULL
+           LIMIT 1`
+        )
+        .bind(ownerId, id, nextFingerprint)
+        .first<{ id: string }>();
+      if (duplicate) throw new DuplicateActiveMemoryError();
+    }
+    throw error;
+  }
 
   return {
     ...existing,

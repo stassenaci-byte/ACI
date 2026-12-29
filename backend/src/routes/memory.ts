@@ -19,6 +19,7 @@ import {
 import {
   archiveMemoryItem,
   createMemoryItem,
+  DuplicateActiveMemoryError,
   getMemoryItemById,
   getMemoryItemCounts,
   listMemoryItems,
@@ -158,7 +159,7 @@ export async function handleCreateMemoryItem(ctx: RouteContext): Promise<Respons
     return jsonError(400, "INVALID_VERIFICATION_STATUS", "Invalid verification_status.");
   }
 
-  const item = await createMemoryItem(ctx.env.DB, {
+  const result = await createMemoryItem(ctx.env.DB, {
     ownerId: auth.owner.ownerId,
     memoryType,
     title,
@@ -171,7 +172,14 @@ export async function handleCreateMemoryItem(ctx: RouteContext): Promise<Respons
     extraSecrets: extraSecrets(ctx.env),
   });
 
-  return jsonOk({ item }, 201);
+  return jsonOk(
+    {
+      item: result.item,
+      duplicate: result.duplicate,
+      existing_memory_id: result.duplicate ? result.item.id : null,
+    },
+    result.duplicate ? 200 : 201
+  );
 }
 
 interface UpdateMemoryBody extends Record<string, unknown> {
@@ -206,17 +214,25 @@ export async function handleUpdateMemoryItem(ctx: RouteContext): Promise<Respons
     return jsonError(400, "INVALID_VERIFICATION_STATUS", "Invalid verification_status.");
   }
 
-  const updated = await updateMemoryItem(ctx.env.DB, auth.owner.ownerId, itemId, {
-    memoryType: body.memory_type as MemoryType | undefined,
-    title: typeof body.title === "string" ? body.title : undefined,
-    content: typeof body.content === "string" ? body.content : undefined,
-    sourceRef: body.source_ref === undefined ? undefined : (body.source_ref ? String(body.source_ref) : null),
-    confidence: typeof body.confidence === "number" ? body.confidence : undefined,
-    verificationStatus: body.verification_status as MemoryVerificationStatus | undefined,
-    tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
-    archived: typeof body.archived === "boolean" ? body.archived : undefined,
-    extraSecrets: extraSecrets(ctx.env),
-  });
+  let updated;
+  try {
+    updated = await updateMemoryItem(ctx.env.DB, auth.owner.ownerId, itemId, {
+      memoryType: body.memory_type as MemoryType | undefined,
+      title: typeof body.title === "string" ? body.title : undefined,
+      content: typeof body.content === "string" ? body.content : undefined,
+      sourceRef: body.source_ref === undefined ? undefined : (body.source_ref ? String(body.source_ref) : null),
+      confidence: typeof body.confidence === "number" ? body.confidence : undefined,
+      verificationStatus: body.verification_status as MemoryVerificationStatus | undefined,
+      tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
+      archived: typeof body.archived === "boolean" ? body.archived : undefined,
+      extraSecrets: extraSecrets(ctx.env),
+    });
+  } catch (error) {
+    if (error instanceof DuplicateActiveMemoryError) {
+      return jsonError(409, "DUPLICATE_ACTIVE_MEMORY", error.message);
+    }
+    throw error;
+  }
 
   if (!updated) return jsonError(404, "MEMORY_NOT_FOUND", "Memory item not found.");
   return jsonOk({ item: updated });
