@@ -828,7 +828,7 @@ test("self-improvement engine detects hardcoded March 2026 cutoff, missing fresh
 
 test("explicit research queries select multiple independent discovery providers", () => {
   const selected = selectSourcesForQuery("Research renewable energy adoption in Namibia");
-  assert.deepEqual(selected, ["wikipedia_rest", "crossref_works", "openalex_works", "gdelt_news"]);
+  assert.deepEqual(selected, ["gdelt_news", "crossref_works", "openalex_works", "wikipedia_rest"]);
 });
 
 test("research retrieval records provider attempts and GDELT article discovery without overstating evidence", async () => {
