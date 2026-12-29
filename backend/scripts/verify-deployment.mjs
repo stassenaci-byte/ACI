@@ -207,7 +207,7 @@ export async function verifyDeployment(options = {}) {
           "NOT TESTED",
           `R2 bucket ${label}`,
           body.checks?.r2?.note ??
-            "Optional R2 storage is unconfigured (Google Drive is primary archive)"
+            "Optional R2 storage is unconfigured; persistent text memory uses D1 and personal files remain device-local"
         );
       } else {
         record(
@@ -231,7 +231,7 @@ export async function verifyDeployment(options = {}) {
         results,
         strict ? "FAILED" : "NOT TESTED",
         "Cloudflare Worker secrets flags",
-        `Missing configured secrets: ${missingSecrets.join(", ")}`
+        `Missing configured non-Drive secrets: ${missingSecrets.join(", ")}`
       );
     }
 
