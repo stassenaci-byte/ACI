@@ -24,10 +24,68 @@ import {
   enqueueImprovementTask,
   recordCodeChange,
   releaseProposalLock,
+  startProposalLockHeartbeat,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
 import { GitHubIntegrationError } from "../src/integrations/github.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
+
+test("proposal lock heartbeat renews only its live owner and stops promptly", async () => {
+  const { env, db } = makeGitHubBaseEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Proposal lock heartbeat",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Exercise proposal lock renewal.",
+    proposedSolution: "Keep long-running operations serialized.",
+    expectedBenefits: "Prevent concurrent repair/submit operations.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "XS",
+    acceptanceCriteria: "Lock stays owned until release.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/example.ts"],
+  });
+  const proposalId = proposal.proposal.id;
+  const now = Date.now();
+  assert.equal(await acquireProposalLock(env.DB, {
+    ownerId, proposalId, leaseOwner: "worker-one", operation: "test", ttlMs: 5_000, now,
+  }), true);
+
+  const heartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, "worker-one", 5_000, 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await heartbeat.stop();
+  const renewed = db.raw.prepare(
+    "SELECT lease_owner, locked_until FROM improvement_proposal_locks WHERE owner_id = ? AND proposal_id = ?"
+  ).get(ownerId, proposalId) as { lease_owner: string; locked_until: number };
+  assert.equal(renewed.lease_owner, "worker-one");
+  assert.ok(renewed.locked_until > now + 5_000, "heartbeat must extend the lock expiry");
+
+  const stopped = startProposalLockHeartbeat(env.DB, ownerId, proposalId, "worker-one", 5_000, 60_000);
+  await Promise.race([
+    stopped.stop(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Proposal lock heartbeat stop hung.")), 100)),
+  ]);
+
+  await db.raw.prepare(
+    "UPDATE improvement_proposal_locks SET locked_until = ? WHERE owner_id = ? AND proposal_id = ?"
+  ).run(Date.now() - 1, ownerId, proposalId);
+  assert.equal(await acquireProposalLock(env.DB, {
+    ownerId, proposalId, leaseOwner: "worker-two", operation: "test-reclaim", ttlMs: 5_000,
+  }), true);
+  const staleHeartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, "worker-one", 5_000, 1);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await staleHeartbeat.stop();
+  const reclaimed = db.raw.prepare(
+    "SELECT lease_owner FROM improvement_proposal_locks WHERE owner_id = ? AND proposal_id = ?"
+  ).get(ownerId, proposalId) as { lease_owner: string };
+  assert.equal(reclaimed.lease_owner, "worker-two", "stale heartbeat must not renew or replace a reclaimed lock");
+  await releaseProposalLock(env.DB, ownerId, proposalId, "worker-two");
+});
 
 test("scheduler reports retry, recovery, approval, and exhausted work without false success", () => {
   assert.equal(classifySchedulerPhaseOutcome({ status: "idle" }), "idle");
