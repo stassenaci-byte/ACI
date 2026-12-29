@@ -2080,8 +2080,49 @@ export async function runMissionSchedulerStep(
           triggeredBy: "scheduler_ci",
         });
         await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId: task.proposal_id, status: "verified" });
+
+        // Standing authorization covers only routine low/medium-risk code changes.
+        // Protected files, high/critical risk, paid actions, deployment and migrations remain gated.
+        if (proposal.requires_owner_approval || !["low", "medium"].includes(proposal.risk_level)) {
+          return pauseForGate("Verified change still requires owner approval because its recorded risk is not within the routine low/medium authorization.");
+        }
+        const prAudit = await env.DB.prepare(
+          `SELECT metadata_json FROM improvement_audit_events
+           WHERE owner_id = ? AND entity_type = 'proposal' AND entity_id = ?
+             AND event_type IN ('github_pr_opened', 'github_pr_updated')
+           ORDER BY created_at DESC, rowid DESC LIMIT 1`
+        ).bind(ownerId, task.proposal_id).first<{ metadata_json: string }>();
+        let prNumber = 0;
+        try {
+          const metadata = prAudit?.metadata_json ? JSON.parse(prAudit.metadata_json) as Record<string, unknown> : {};
+          prNumber = Number(metadata.pr_number ?? 0);
+        } catch {
+          prNumber = 0;
+        }
+        if (!Number.isInteger(prNumber) || prNumber <= 0) {
+          return pauseForGate("CI passed, but the scheduler could not recover the associated GitHub PR number from the audit trail.");
+        }
+        const github = new GitHubClient(env, options?.fetchImpl ?? fetch);
+        const livePr = await github.getPullRequest(prNumber);
+        if (livePr.draft) {
+          await github.markPullRequestReadyForReview(prNumber);
+        }
+        if (!livePr.headSha) {
+          return pauseForGate("CI passed, but GitHub did not provide the exact PR head SHA required for safe merge.");
+        }
+        const merge = await github.mergeVerifiedRoutinePullRequest(prNumber, livePr.headSha);
+        await appendAuditEvent(env.DB, {
+          ownerId,
+          eventType: "routine_pr_auto_merged",
+          actor: "github",
+          entityType: "proposal",
+          entityId: task.proposal_id,
+          severity: "info",
+          summary: `Automatically merged verified routine PR #${prNumber} after live safety and CI checks.`,
+          metadata: { pr_number: prNumber, head_sha: livePr.headSha, merge_commit_sha: merge.mergeCommitSha, authorization: "owner_standing_routine_merge" },
+        });
         await enqueueNext("learn", proposal.target_files);
-        stageNote = `All CI check runs passed (${ci.checkRuns.length}). Queued learning stage.`;
+        stageNote = `All CI checks passed (${ci.checkRuns.length}); routine PR #${prNumber} merged as ${merge.mergeCommitSha.slice(0, 7)}. Queued learning stage.`;
       } else if (ci.overallStatus === "failed") {
         await enqueueNext("repair", proposal.target_files);
         stageNote = `CI failure detected (${ci.failingStepSummary}); queued bounded repair.`;
@@ -2141,7 +2182,7 @@ export async function runMissionSchedulerStep(
       await learnFromProposalOutcome(env, ownerId, task.proposal_id, {
         recordType: verified ? "success" : "lesson",
         title: `${verified ? "Verified" : "Completed"}: ${proposal.title}`,
-        summary: `Mission stage completed with proposal status "${proposal.status}". Manual owner review required before merge.`,
+        summary: `Mission stage completed with proposal status "${proposal.status}". Verified routine changes are merged under standing authorization; consequential actions remain owner-gated.`,
       });
       await computeAndPersistMetrics(env.DB, ownerId, { persist: true });
       stageNote = `Recorded outcome lesson and refreshed metrics for "${proposal.title}".`;
