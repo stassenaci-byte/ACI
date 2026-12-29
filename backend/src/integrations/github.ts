@@ -3,6 +3,7 @@ import {
   evaluateCodeChangesSafety,
   isProtectedBranch,
   normalizeRepoPath,
+  matchProtectedRepoPath,
   sanitizeSecretText,
   validateIsolatedBranchName,
   type FileChangeCandidate,
@@ -951,6 +952,73 @@ export class GitHubClient {
       accept: "application/vnd.github+json",
       maxBytes: Math.max(1000, Math.min(64_000, maxBytes)),
     });
+  }
+
+  /**
+   * Merge an ACI-generated PR only after deterministic, live GitHub verification.
+   * The caller must be the scheduler's standing-authorization path; this method
+   * never deploys production and refuses stale, draft, unsafe, or unverified PRs.
+   */
+  async mergeVerifiedRoutinePullRequest(
+    prNumber: number,
+    expectedHeadSha: string
+  ): Promise<{ merged: boolean; mergeCommitSha: string }> {
+    if (!Number.isInteger(prNumber) || prNumber <= 0 || !/^[a-f0-9]{40}$/i.test(expectedHeadSha)) {
+      throw new GitHubIntegrationError(400, "GITHUB_INVALID_MERGE_INPUT", "A valid PR number and exact head SHA are required.");
+    }
+
+    const pr = await this.getPullRequest(prNumber);
+    if (pr.state !== "open" || pr.draft || pr.baseBranch !== this.baseBranch) {
+      throw new GitHubIntegrationError(403, "AUTO_MERGE_PR_STATE_BLOCKED", "Only an open, non-draft PR targeting the configured base branch can be considered.");
+    }
+    if (!pr.headBranch.startsWith("aci-improve/") || pr.headSha !== expectedHeadSha) {
+      throw new GitHubIntegrationError(409, "AUTO_MERGE_HEAD_MISMATCH", "PR must come from an isolated ACI improvement branch at the exact expected head SHA.");
+    }
+
+    const currentBaseSha = await this.getBranchHeadSha(this.baseBranch);
+    if (!pr.baseSha || pr.baseSha !== currentBaseSha) {
+      throw new GitHubIntegrationError(409, "AUTO_MERGE_BASE_STALE", "PR base is not current with the protected base branch.");
+    }
+    const comparison = await this.compareCommits(currentBaseSha, expectedHeadSha);
+    if (comparison.behindBy !== 0 || comparison.aheadBy < 1 || comparison.baseCommitSha !== currentBaseSha) {
+      throw new GitHubIntegrationError(409, "AUTO_MERGE_BRANCH_DIVERGED", "PR branch is behind, unchanged, or based on a different commit.");
+    }
+
+    const changed = await this.listPullRequestFilesDetailed(prNumber, { maxPages: 4 });
+    if (changed.incomplete || changed.files.length === 0) {
+      throw new GitHubIntegrationError(422, "AUTO_MERGE_DIFF_INCOMPLETE", "Cannot merge when the complete PR file list is unavailable.");
+    }
+    for (const file of changed.files) {
+      const normalized = normalizeRepoPath(file);
+      if (!normalized || matchProtectedRepoPath(normalized) || normalized.toLowerCase() === "backend/src/ai/improvement-safety.ts") {
+        throw new GitHubIntegrationError(403, "AUTO_MERGE_PROTECTED_PATH", `PR touches a protected or invalid path: ${file}`);
+      }
+    }
+
+    const workflows = await this.listWorkflowRunsForRefDetailed(pr.headBranch, { headSha: expectedHeadSha, maxPages: 4 });
+    if (workflows.incomplete || workflows.runs.length === 0 || workflows.runs.some((run) => run.headSha !== expectedHeadSha || run.status !== "completed" || run.conclusion !== "success")) {
+      throw new GitHubIntegrationError(409, "AUTO_MERGE_CI_NOT_GREEN", "Every workflow run for the exact PR head must be complete and successful.");
+    }
+    for (const run of workflows.runs) {
+      const jobs = await this.listJobsForRunDetailed(run.id, { maxPages: 4 });
+      if (jobs.incomplete || jobs.jobs.length === 0 || jobs.jobs.some((job) => job.status !== "completed" || (job.conclusion !== "success" && job.conclusion !== "skipped"))) {
+        throw new GitHubIntegrationError(409, "AUTO_MERGE_JOBS_NOT_GREEN", `Workflow run ${run.id} has incomplete or unsuccessful jobs.`);
+      }
+    }
+
+    const checks = await this.listCheckRunsDetailed(expectedHeadSha, { maxPages: 5 });
+    if (checks.incomplete || checks.checkRuns.length === 0 || checks.checkRuns.some((check) => check.status !== "completed" || check.conclusion !== "success")) {
+      throw new GitHubIntegrationError(409, "AUTO_MERGE_CHECKS_NOT_GREEN", "Every check run for the exact PR head must be complete and successful.");
+    }
+
+    const merged = await this.requestJson<{ merged?: boolean; sha?: string; message?: string }>(
+      this.repoPath(`/pulls/${prNumber}/merge`),
+      { method: "PUT", body: { merge_method: "squash", sha: expectedHeadSha } }
+    );
+    if (!merged.merged || !merged.sha) {
+      throw new GitHubIntegrationError(409, "AUTO_MERGE_NOT_CONFIRMED", "GitHub did not confirm the PR merge.");
+    }
+    return { merged: true, mergeCommitSha: merged.sha };
   }
 
   async mergePullRequest(_prNumber: number, _ownerApproved: boolean): Promise<never> {

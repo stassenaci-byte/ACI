@@ -303,6 +303,33 @@ test("safety policy blocks protected branches, prod configs, secrets, auth remov
   assert.ok(redacted.includes("[REDACTED]"));
 });
 
+test("verified routine merge fails closed for draft PRs before any merge request", async () => {
+  const { env } = createTestEnv({
+    GITHUB_TOKEN: "test-gh-token-placeholder",
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    GITHUB_BASE_BRANCH: "main",
+  });
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({
+      number: 7,
+      html_url: "https://github.com/stassenaci-byte/ACI/pull/7",
+      state: "open",
+      title: "Draft improvement",
+      draft: true,
+      head: { ref: "aci-improve/safe-change-abc123", sha: "a".repeat(40) },
+      base: { ref: "main", sha: "b".repeat(40) },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const client = new GitHubClient(env, fetchImpl);
+  await assert.rejects(
+    () => client.mergeVerifiedRoutinePullRequest(7, "a".repeat(40)),
+    /open, non-draft PR/
+  );
+  assert.equal(calls, 1, "must stop before comparing branches or attempting a merge");
+});
+
 test("GitHubClient refuses automated merges into protected branches", async () => {
   const { env } = createTestEnv({
     GITHUB_TOKEN: "test-gh-token-placeholder",
