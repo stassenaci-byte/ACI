@@ -695,7 +695,7 @@ test("repository inventory requires explicit live runtime evidence before markin
     hasLiveRuntimeProbe: false,
   });
   const chatRouter = withoutProbe.find((item) => item.key === "chat_tool_router");
-  assert.equal(chatRouter?.status, "tested");
+  assert.equal(chatRouter?.status, "implemented");
   assert.match(chatRouter?.notes ?? "", /does not prove the deployed runtime is operational/i);
 
   const withProbe = buildCapabilityInventoryFromPaths(paths, {
