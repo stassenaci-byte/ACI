@@ -1,5 +1,5 @@
 export type ImageLicenseFilter = "all" | "commercial" | "public_domain";
-export type ImageSourceFilter = "all" | "openverse" | "wikimedia";
+export type ImageSourceFilter = "all" | "openverse" | "wikimedia" | "nasa" | "loc";
 
 export interface ImageSearchCandidate {
   id: string;
@@ -8,13 +8,14 @@ export interface ImageSearchCandidate {
   original_url: string;
   source_page_url: string;
   source_name: string;
-  provider: "openverse" | "wikimedia";
+  provider: "openverse" | "wikimedia" | "nasa" | "loc";
   creator: string | null;
   license: string;
   license_url: string | null;
   attribution: string;
   width: number | null;
   height: number | null;
+  aspect_ratio?: string | null;
   tags: string[];
   commercial_friendly: boolean;
   relevance_score: number;
@@ -24,6 +25,8 @@ export interface ImageSearchResult {
   query: string;
   license_filter: ImageLicenseFilter;
   source_filter: ImageSourceFilter;
+  page?: number;
+  has_more?: boolean;
   cached: boolean;
   cache_age_seconds: number;
   providers_queried: string[];
@@ -174,6 +177,18 @@ function computeRelevanceScore(
   else if (isCommercialLicense(license)) score += 6;
 
   return score;
+}
+
+function computeAspectRatioLabel(width: number | null, height: number | null): string | null {
+  if (!width || !height || width <= 0 || height <= 0) return null;
+  const r = width / height;
+  if (Math.abs(r - 1) < 0.08) return "1:1";
+  if (Math.abs(r - 16 / 9) < 0.12) return "16:9";
+  if (Math.abs(r - 4 / 3) < 0.1) return "4:3";
+  if (Math.abs(r - 3 / 2) < 0.1) return "3:2";
+  if (Math.abs(r - 9 / 16) < 0.1) return "9:16";
+  if (Math.abs(r - 3 / 4) < 0.1) return "3:4";
+  return `${r.toFixed(2)}:1`;
 }
 
 function describeHttpFailure(resp: Response): string {
@@ -476,9 +491,140 @@ async function searchWikimediaCommons(
   return out;
 }
 
-function buildCacheKey(query: string, license: ImageLicenseFilter, source: ImageSourceFilter): string {
+async function searchNasaImages(
+  query: string,
+  limit: number,
+  page: number,
+  licenseFilter: ImageLicenseFilter,
+  fetchImpl: typeof fetch
+): Promise<ImageSearchCandidate[]> {
+  if (!matchesLicenseFilter("Public Domain", licenseFilter)) return [];
+  const params = new URLSearchParams({
+    q: query,
+    media_type: "image",
+    page: String(page),
+  });
+  const endpoint = `https://images-api.nasa.gov/search?${params.toString()}`;
+  const json = (await fetchJsonWithTimeout(endpoint, fetchImpl)) as {
+    collection?: {
+      items?: Array<{
+        data?: Array<{
+          nasa_id?: string;
+          title?: string;
+          photographer?: string;
+          center?: string;
+          keywords?: string[];
+        }>;
+        links?: Array<{ href?: string; rel?: string; render?: string }>;
+      }>;
+    };
+  };
+  const items = Array.isArray(json?.collection?.items) ? json.collection.items : [];
+  const out: ImageSearchCandidate[] = [];
+  for (const item of items.slice(0, Math.min(20, Math.max(6, limit * 2)))) {
+    const meta = item.data?.[0];
+    const previewLink = item.links?.find((l) => l.rel === "preview" || l.render === "image");
+    const safeUrl = isSafeHttpsUrl(previewLink?.href);
+    if (!meta?.nasa_id || !safeUrl || !isRenderableRasterImageUrl(safeUrl)) continue;
+    const title = (meta.title?.trim() || meta.nasa_id).slice(0, 140);
+    const creator = meta.photographer?.trim() || meta.center?.trim() || "NASA";
+    const tags = Array.isArray(meta.keywords) ? meta.keywords.map(String).slice(0, 6) : [];
+    const sourcePage = `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id)}`;
+    out.push({
+      id: `nasa_${meta.nasa_id}`,
+      title,
+      thumbnail_url: safeUrl,
+      original_url: safeUrl,
+      source_page_url: sourcePage,
+      source_name: "NASA Images",
+      provider: "nasa",
+      creator,
+      license: "Public Domain (NASA)",
+      license_url: "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+      attribution: `${title} by ${creator} (Public Domain) via NASA Images`,
+      width: null,
+      height: null,
+      aspect_ratio: null,
+      tags,
+      commercial_friendly: true,
+      relevance_score: computeRelevanceScore(query, title, tags, null, null, "Public Domain"),
+    });
+  }
+  return out;
+}
+
+async function searchLibraryOfCongress(
+  query: string,
+  limit: number,
+  page: number,
+  licenseFilter: ImageLicenseFilter,
+  fetchImpl: typeof fetch
+): Promise<ImageSearchCandidate[]> {
+  if (!matchesLicenseFilter("Public Domain", licenseFilter)) return [];
+  const params = new URLSearchParams({
+    q: query,
+    fo: "json",
+    c: String(Math.min(20, Math.max(6, limit * 2))),
+    sp: String(page),
+  });
+  const endpoint = `https://www.loc.gov/photos/?${params.toString()}`;
+  const json = (await fetchJsonWithTimeout(endpoint, fetchImpl)) as {
+    results?: Array<{
+      id?: string;
+      title?: string;
+      url?: string;
+      image_url?: string[];
+      contributor?: string[];
+      subject?: string[];
+    }>;
+  };
+  const results = Array.isArray(json?.results) ? json.results : [];
+  const out: ImageSearchCandidate[] = [];
+  for (const item of results) {
+    const imgs = Array.isArray(item.image_url) ? item.image_url : [];
+    const safeImgs = imgs
+      .map((u) => isSafeHttpsUrl(u))
+      .filter((u): u is string => Boolean(u) && isRenderableRasterImageUrl(u));
+    const thumb = safeImgs[0];
+    const orig = safeImgs[safeImgs.length - 1] ?? thumb;
+    const sourcePage = isSafeHttpsUrl(item.url ?? item.id) ?? orig;
+    if (!thumb || !orig || !sourcePage) continue;
+    const title = (item.title?.trim() || query).slice(0, 140);
+    const creator = item.contributor?.[0]?.trim() || "Library of Congress";
+    const tags = Array.isArray(item.subject) ? item.subject.map(String).slice(0, 6) : [];
+    out.push({
+      id: `loc_${(item.id ?? crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, "_").slice(-36)}`,
+      title,
+      thumbnail_url: thumb,
+      original_url: orig,
+      source_page_url: sourcePage,
+      source_name: "Library of Congress",
+      provider: "loc",
+      creator,
+      license: "Public Domain / Open Access (LOC)",
+      license_url: "https://www.loc.gov/legal/",
+      attribution: `${title} (${creator}) via Library of Congress`,
+      width: null,
+      height: null,
+      aspect_ratio: null,
+      tags,
+      commercial_friendly: true,
+      relevance_score: computeRelevanceScore(query, title, tags, null, null, "Public Domain"),
+    });
+  }
+  return out;
+}
+
+function buildCacheKey(
+  query: string,
+  license: ImageLicenseFilter,
+  source: ImageSourceFilter,
+  page = 1
+): string {
   const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
-  return `${source}:${license}:${normalized}`;
+  return page <= 1
+    ? `${source}:${license}:${normalized}`
+    : `${source}:${license}:p${page}:${normalized}`;
 }
 
 export async function searchPublicImages(
@@ -486,6 +632,7 @@ export async function searchPublicImages(
   options: {
     query: string;
     limit?: number;
+    page?: number;
     license?: ImageLicenseFilter;
     source?: ImageSourceFilter;
     bypassCache?: boolean;
@@ -495,11 +642,12 @@ export async function searchPublicImages(
 ): Promise<ImageSearchResult> {
   const query = options.query.trim().slice(0, 160);
   const limit = Math.min(12, Math.max(1, Math.round(options.limit ?? 8)));
+  const page = Math.min(10, Math.max(1, Math.round(options.page ?? 1)));
   const licenseFilter: ImageLicenseFilter = options.license ?? "all";
   const sourceFilter: ImageSourceFilter = options.source ?? "all";
   const nowMs = options.nowMs ?? Date.now();
   const fetchImpl = options.fetchImpl ?? fetch;
-  const cacheKey = buildCacheKey(query, licenseFilter, sourceFilter);
+  const cacheKey = buildCacheKey(query, licenseFilter, sourceFilter, page);
 
   if (!options.bypassCache && db && typeof db.prepare === "function") {
     const cachedRow = await db
@@ -517,7 +665,7 @@ export async function searchPublicImages(
         const parsed = JSON.parse(cachedRow.results_json) as ImageSearchCandidate[];
         if (Array.isArray(parsed)) {
           const safeCached = parsed
-            .map((c) => {
+            .map((c): ImageSearchCandidate | null => {
               const safeOrig = isSafeHttpsUrl(c?.original_url);
               const safeThumb = isSafeHttpsUrl(c?.thumbnail_url);
               const validOrig = safeOrig && isRenderableRasterImageUrl(safeOrig) ? safeOrig : null;
@@ -532,6 +680,7 @@ export async function searchPublicImages(
                 thumbnail_url: finalThumb,
                 source_page_url: safePage,
                 license_url: isSafeHttpsUrl(c?.license_url),
+                aspect_ratio: c.aspect_ratio ?? computeAspectRatioLabel(c.width ?? null, c.height ?? null),
               };
             })
             .filter((c): c is ImageSearchCandidate => c !== null);
@@ -540,6 +689,8 @@ export async function searchPublicImages(
               query,
               license_filter: licenseFilter,
               source_filter: sourceFilter,
+              page,
+              has_more: safeCached.length > limit,
               cached: true,
               cache_age_seconds: Math.max(0, Math.round((nowMs - cachedRow.fetched_at) / 1000)),
               providers_queried: cachedRow.source_id.split(",").filter(Boolean),
@@ -561,6 +712,12 @@ export async function searchPublicImages(
 
   const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "openverse";
   const shouldTryWikimedia = sourceFilter === "all" || sourceFilter === "wikimedia";
+  const isSpaceOrScienceQuery =
+    /\b(?:nasa|space|planet|mars|moon|galaxy|nebula|star|asteroid|comet|orbit|rocket|launch|satellite|astronaut|telescope|cosmos|universe|solar|eclipse|earth from space|iss)\b/i.test(
+      query
+    );
+  const shouldTryNasa = sourceFilter === "nasa" || (sourceFilter === "all" && isSpaceOrScienceQuery && candidates.length < limit);
+  const shouldTryLoc = sourceFilter === "loc";
 
   if (shouldTryOpenverse) {
     providersQueried.push("openverse");
@@ -587,14 +744,41 @@ export async function searchPublicImages(
     }
   }
 
-  // Deduplicate by original URL and sort by relevance.
+  if (shouldTryNasa && (sourceFilter === "nasa" || candidates.length < limit)) {
+    providersQueried.push("nasa");
+    try {
+      const ns = await searchNasaImages(query, limit, page, licenseFilter, fetchImpl);
+      candidates = candidates.concat(ns);
+    } catch (err) {
+      warnings.push(
+        `NASA Images unavailable (${err instanceof Error ? err.message : "network error"}).`
+      );
+    }
+  }
+
+  if (shouldTryLoc) {
+    providersQueried.push("loc");
+    try {
+      const loc = await searchLibraryOfCongress(query, limit, page, licenseFilter, fetchImpl);
+      candidates = candidates.concat(loc);
+    } catch (err) {
+      warnings.push(
+        `Library of Congress unavailable (${err instanceof Error ? err.message : "network error"}).`
+      );
+    }
+  }
+
+  // Deduplicate by original URL, compute aspect ratio metadata, and sort by relevance.
   const seen = new Set<string>();
   const deduped: ImageSearchCandidate[] = [];
   for (const c of candidates) {
     const key = c.original_url.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    deduped.push(c);
+    deduped.push({
+      ...c,
+      aspect_ratio: c.aspect_ratio ?? computeAspectRatioLabel(c.width, c.height),
+    });
   }
   deduped.sort((a, b) => b.relevance_score - a.relevance_score);
   const topCandidates = deduped.slice(0, 12);
@@ -633,6 +817,8 @@ export async function searchPublicImages(
     query,
     license_filter: licenseFilter,
     source_filter: sourceFilter,
+    page,
+    has_more: topCandidates.length > limit,
     cached: false,
     cache_age_seconds: 0,
     providers_queried: providersQueried,

@@ -1,0 +1,296 @@
+/**
+ * Unified ACI Cognitive Core Ecosystem Registry & Goal Coordinator.
+ *
+ * Brings every specialist engine in ACI under ONE versioned CognitiveEngine
+ * contract coordinated by executeCognitivePlan():
+ * - research.multi_source     (12 zero-cost public sources, ranking, conflict & gap analysis)
+ * - images.public_search      (Openverse, Wikimedia Commons, NASA Images, Library of Congress)
+ * - science.math_vibration    (Safe parser, integration, harmonics, resonance, DFT, stats, units)
+ * - media.studio_plan         (Video storyboard/continuity bible, SRT/VTT, music theory)
+ * - memory.retrieve           (Persistent D1 memory retrieval with injection quarantine)
+ * - self_dev.*                (Existing 7 self-improvement adapters from cognitive-improvement.ts)
+ */
+import type { Env } from "../env.js";
+import { appendAuditEvent } from "../db/improvements.js";
+import { searchPublicImages, type ImageLicenseFilter, type ImageSourceFilter } from "../integrations/image-search.js";
+import {
+  COGNITIVE_PLAN_SCHEMA_VERSION,
+  executeCognitivePlan,
+  type CognitiveEngine,
+  type CognitiveEngineDescriptor,
+  type CognitiveExecutionReport,
+  type CognitivePlan,
+  type CognitivePlanStep,
+} from "./cognitive-core.js";
+import { createImprovementCognitiveEngines } from "./cognitive-improvement.js";
+import { sanitizeSecretText } from "./improvement-safety.js";
+import { createMediaStudioCognitiveEngine } from "./media-studio.js";
+import { retrieveRelevantMemoryContext } from "./memory-retrieval.js";
+import { createResearchCognitiveEngine } from "./research-engine.js";
+import { createScienceMathCognitiveEngine } from "./science-math-engine.js";
+
+export function createEcosystemCognitiveEngines(
+  env: Env,
+  options: { fetchImpl?: typeof fetch } = {}
+): CognitiveEngine[] {
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  const imageSearchEngine: CognitiveEngine = {
+    descriptor: {
+      id: "images.public_search",
+      version: "1.1.0",
+      capabilities: [
+        "image_search",
+        "openverse",
+        "wikimedia",
+        "nasa_images",
+        "library_of_congress",
+        "license_filtering",
+      ],
+      status: "ready",
+    },
+    async execute(input) {
+      const query = String(input.query ?? "").trim();
+      if (!query) throw new Error("Image search query is required.");
+      const rawSource = String(input.source ?? "all").toLowerCase();
+      const source: ImageSourceFilter =
+        rawSource === "openverse" || rawSource === "wikimedia" || rawSource === "nasa" || rawSource === "loc"
+          ? rawSource
+          : "all";
+      const rawLicense = String(input.license ?? "all").toLowerCase();
+      const license: ImageLicenseFilter =
+        rawLicense === "commercial" || rawLicense === "public_domain" ? rawLicense : "all";
+      return searchPublicImages(env.DB, {
+        query,
+        limit: typeof input.limit === "number" ? input.limit : 6,
+        page: typeof input.page === "number" ? input.page : 1,
+        source,
+        license,
+        bypassCache: Boolean(input.bypassCache),
+        fetchImpl,
+      });
+    },
+  };
+
+  const memoryRetrieveEngine: CognitiveEngine = {
+    descriptor: {
+      id: "memory.retrieve",
+      version: "1.0.0",
+      capabilities: ["persistent_memory", "relevance_ranking", "injection_quarantine"],
+      status: "ready",
+    },
+    async execute(input, context) {
+      const query = String(input.query ?? context.goal.objective).trim();
+      if (!query) throw new Error("Memory query is required.");
+      return retrieveRelevantMemoryContext(env.DB, context.ownerId, query, {
+        maxItems: typeof input.maxItems === "number" ? input.maxItems : 5,
+        maxChars: typeof input.maxChars === "number" ? input.maxChars : 2400,
+      });
+    },
+  };
+
+  return [
+    createResearchCognitiveEngine(fetchImpl),
+    imageSearchEngine,
+    createScienceMathCognitiveEngine(),
+    createMediaStudioCognitiveEngine(),
+    memoryRetrieveEngine,
+    ...createImprovementCognitiveEngines(env, { fetchImpl }),
+  ];
+}
+
+export function listEcosystemEngineDescriptors(env: Env): CognitiveEngineDescriptor[] {
+  return createEcosystemCognitiveEngines(env).map((e) => e.descriptor);
+}
+
+/**
+ * Deterministic goal-to-plan decomposer that routes natural-language objectives
+ * across specialist engines inside one unified CognitivePlan.
+ */
+export function decomposeGoalIntoCognitivePlan(params: {
+  ownerId: string;
+  objective: string;
+  goalId?: string;
+  explicitSteps?: CognitivePlanStep[];
+  now?: number;
+}): CognitivePlan {
+  const nowIso = new Date(params.now ?? Date.now()).toISOString();
+  const goalId = params.goalId?.trim() || `cog-eco-${crypto.randomUUID()}`;
+  const objective = params.objective.trim().slice(0, 1000);
+  if (!objective) throw new Error("Goal objective is required.");
+
+  const steps: CognitivePlanStep[] = [];
+  if (params.explicitSteps && params.explicitSteps.length > 0) {
+    steps.push(...params.explicitSteps);
+  } else {
+    // Always retrieve relevant owner memory first for grounding context.
+    steps.push({
+      id: "memory",
+      engineId: "memory.retrieve",
+      input: { query: objective, maxItems: 5 },
+    });
+
+    const lower = objective.toLowerCase();
+
+    if (/\b(?:research|study|paper|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|what is|who is)\b/.test(lower)) {
+      steps.push({
+        id: "research",
+        engineId: "research.multi_source",
+        input: { query: objective, maxItems: 8 },
+      });
+    }
+
+    if (/\b(?:image|photo|picture|visual|nasa|commons|gallery)\b/.test(lower)) {
+      steps.push({
+        id: "images",
+        engineId: "images.public_search",
+        input: { query: objective, limit: 6 },
+      });
+    }
+
+    const hzMatch = objective.match(/(\d+(?:\.\d+)?)\s*hz\b/i);
+    if (hzMatch) {
+      steps.push({
+        id: "science_frequency",
+        engineId: "science.math_vibration",
+        input: {
+          operation: "frequency",
+          frequency_hz: Number.parseFloat(hzMatch[1]!),
+        },
+      });
+    } else if (/\b(?:calculate|compute|equation|integral|resonance|vibration|spectrum|dft|convert)\b/.test(lower)) {
+      const exprMatch = objective.match(/(?:calculate|compute)\s+([0-9+\-*/^().\s]+)$/i);
+      if (exprMatch?.[1]) {
+        steps.push({
+          id: "science_calc",
+          engineId: "science.math_vibration",
+          input: {
+            operation: "evaluate",
+            expression: exprMatch[1].trim(),
+          },
+        });
+      }
+    }
+
+    if (/\b(?:storyboard|video plan|film script|scene breakdown|shot list)\b/.test(lower)) {
+      steps.push({
+        id: "media_video",
+        engineId: "media.studio_plan",
+        input: {
+          mode: "video",
+          title: objective.slice(0, 80),
+          concept: objective,
+          sceneCount: 4,
+        },
+      });
+    } else if (/\b(?:chord progression|music theory|compose|bpm|scale notes)\b/.test(lower)) {
+      steps.push({
+        id: "media_music",
+        engineId: "media.studio_plan",
+        input: {
+          mode: "music",
+          root: "C",
+          scale: /\bmajor\b/.test(lower) ? "major" : "minor",
+          bpm: 110,
+          bars: 4,
+        },
+      });
+    }
+  }
+
+  return {
+    schemaVersion: COGNITIVE_PLAN_SCHEMA_VERSION,
+    goal: {
+      id: goalId,
+      ownerId: params.ownerId,
+      objective,
+      constraints: [
+        "free_first",
+        "no_google_drive_dependency",
+        "honest_evidence_labeling",
+        "owner_approval_for_mutations",
+      ],
+      createdAt: nowIso,
+    },
+    steps,
+    createdAt: nowIso,
+  };
+}
+
+export async function executeEcosystemGoal(
+  env: Env,
+  ownerId: string,
+  params: {
+    objective: string;
+    explicitSteps?: CognitivePlanStep[];
+    approvedStepIds?: ReadonlySet<string>;
+    signal?: AbortSignal;
+    fetchImpl?: typeof fetch;
+    maxSteps?: number;
+    now?: () => number;
+  }
+): Promise<{
+  plan: CognitivePlan;
+  report: CognitiveExecutionReport;
+  checkpointsPersisted: number;
+}> {
+  const plan = decomposeGoalIntoCognitivePlan({
+    ownerId,
+    objective: params.objective,
+    explicitSteps: params.explicitSteps,
+    now: params.now ? params.now() : Date.now(),
+  });
+  const engines = createEcosystemCognitiveEngines(env, {
+    fetchImpl: params.fetchImpl,
+  });
+  const secrets = [
+    env.GEMINI_API_KEY,
+    env.GITHUB_TOKEN,
+    env.ACI_GH_TOKEN,
+    env.TOKEN_ENCRYPTION_KEY,
+    env.GOOGLE_OAUTH_CLIENT_SECRET,
+    env.ACI_BOOTSTRAP_SECRET,
+  ].filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+
+  let checkpointsPersisted = 0;
+  const report = await executeCognitivePlan(plan, engines, {
+    approvedStepIds: params.approvedStepIds,
+    signal: params.signal,
+    maxSteps: params.maxSteps ?? 12,
+    now: params.now,
+    onCheckpoint: async (checkpoint) => {
+      const last = checkpoint.evidence[checkpoint.evidence.length - 1];
+      try {
+        await appendAuditEvent(env.DB, {
+          ownerId,
+          eventType: "cognitive_ecosystem_checkpoint",
+          actor: "engine",
+          entityType: "cognitive_goal",
+          entityId: checkpoint.goalId,
+          severity:
+            checkpoint.status === "failed"
+              ? "error"
+              : checkpoint.status === "blocked" || checkpoint.status === "cancelled"
+                ? "warning"
+                : "info",
+          summary: `Cognitive ecosystem checkpoint: ${checkpoint.status} (${checkpoint.completedStepIds.length}/${plan.steps.length} steps).`,
+          metadata: {
+            goal_id: checkpoint.goalId,
+            status: checkpoint.status,
+            completed_step_ids: checkpoint.completedStepIds,
+            total_steps: plan.steps.length,
+            last_step_id: last?.stepId ?? null,
+            last_engine_id: last?.engineId ?? null,
+            last_step_status: last?.status ?? null,
+            error_summary: last?.error ? sanitizeSecretText(last.error, secrets).slice(0, 220) : null,
+          },
+        });
+        checkpointsPersisted += 1;
+      } catch {
+        // Non-fatal audit logging failure
+      }
+    },
+  });
+
+  return { plan, report, checkpointsPersisted };
+}

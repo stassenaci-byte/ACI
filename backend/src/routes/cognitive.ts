@@ -1,0 +1,63 @@
+import {
+  executeEcosystemGoal,
+  listEcosystemEngineDescriptors,
+} from "../ai/cognitive-ecosystem.js";
+import type { CognitivePlanStep } from "../ai/cognitive-core.js";
+import { jsonError, jsonOk } from "../http/response.js";
+import type { RouteContext } from "../http/router.js";
+import { readJsonBody } from "../http/validation.js";
+import { requireOwnerSession } from "../security/auth.js";
+
+export async function handleListCognitiveEngines(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const engines = listEcosystemEngineDescriptors(ctx.env);
+  return jsonOk({
+    total_engines: engines.length,
+    engines,
+  });
+}
+
+export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{
+    objective?: string;
+    steps?: CognitivePlanStep[];
+    approved_step_ids?: string[];
+  }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const objective = String(parsed.data.objective ?? "").trim();
+  if (objective.length < 2 || objective.length > 1000) {
+    return jsonError(400, "INVALID_OBJECTIVE", "objective must be between 2 and 1000 characters.");
+  }
+
+  const approvedStepIds = Array.isArray(parsed.data.approved_step_ids)
+    ? new Set(parsed.data.approved_step_ids.filter((s): s is string => typeof s === "string"))
+    : undefined;
+
+  try {
+    const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
+      objective,
+      explicitSteps: Array.isArray(parsed.data.steps) ? parsed.data.steps : undefined,
+      approvedStepIds,
+      fetchImpl: ctx.fetchImpl,
+    });
+
+    return jsonOk({
+      goal_id: result.plan.goal.id,
+      plan: result.plan,
+      report: result.report,
+      checkpoints_persisted: result.checkpointsPersisted,
+    });
+  } catch (err) {
+    return jsonError(
+      400,
+      "COGNITIVE_EXECUTION_ERROR",
+      err instanceof Error ? err.message : "Cognitive goal execution failed."
+    );
+  }
+}

@@ -162,6 +162,42 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     host: "hn.algolia.com",
     reliabilityScore: 58,
   },
+  {
+    id: "europe_pmc",
+    name: "Europe PMC Peer-Reviewed Literature",
+    categories: ["research", "science", "medicine", "biology", "academic"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "www.ebi.ac.uk",
+    reliabilityScore: 91,
+  },
+  {
+    id: "pubmed_esearch",
+    name: "NCBI PubMed Index",
+    categories: ["research", "science", "medicine", "health", "academic"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "eutils.ncbi.nlm.nih.gov",
+    reliabilityScore: 93,
+  },
+  {
+    id: "arxiv_preprints",
+    name: "arXiv Scientific Preprints",
+    categories: ["research", "science", "physics", "mathematics", "computer_science", "engineering"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "export.arxiv.org",
+    reliabilityScore: 80,
+  },
+  {
+    id: "world_bank_indicators",
+    name: "World Bank Open Data",
+    categories: ["statistics", "economics", "development", "government", "population", "gdp"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "api.worldbank.org",
+    reliabilityScore: 94,
+  },
 ];
 
 const ALLOWED_HOSTS = new Set(FREE_LIVE_SOURCES.map((s) => s.host));
@@ -388,6 +424,15 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
   if (generalKnowledgeQuery) chosen.push("crossref_works", "openalex_works");
+  if (/\b(?:study|studies|paper|papers|journal|clinical|trial|health|medical|disease|biomedical|protein|gene|pubmed|pmc)\b/i.test(query)) {
+    chosen.push("europe_pmc", "pubmed_esearch");
+  }
+  if (/\b(?:arxiv|preprint|physics|quantum|theorem|algorithm|neural|vibration|harmonic|frequency|acoustics|signal processing|fluid|thermodynamics)\b/i.test(query)) {
+    chosen.push("arxiv_preprints");
+  }
+  if (/\b(?:gdp|population|inflation|world bank|economy|economic|unemployment|poverty|life expectancy|country statistics|development indicator)\b/i.test(query)) {
+    chosen.push("world_bank_indicators");
+  }
   return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
 
@@ -461,6 +506,65 @@ async function fetchJsonWithTimeout(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchTextWithTimeout(
+  urlStr: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number
+): Promise<{ status: number; text: string }> {
+  const url = assertAllowedHost(urlStr);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url.toString(), {
+      method: "GET",
+      headers: {
+        Accept: "application/atom+xml, application/xml, text/xml",
+        "User-Agent": DEFAULT_USER_AGENT,
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { status: res.status, text: "" };
+    }
+    return { status: res.status, text: (await res.text()).slice(0, 120_000) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function decodeBasicXmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;|&apos;/g, "'");
+}
+
+function inferWorldBankIndicator(query: string): { code: string; label: string } {
+  const lower = query.toLowerCase();
+  if (/\bpopulation\b/.test(lower)) return { code: "SP.POP.TOTL", label: "Total Population" };
+  if (/\binflation|cpi\b/.test(lower)) return { code: "FP.CPI.TOTL.ZG", label: "Inflation (consumer prices, annual %)" };
+  if (/\bunemployment\b/.test(lower)) return { code: "SL.UEM.TOTL.ZS", label: "Unemployment (% of labor force)" };
+  if (/\blife expectancy\b/.test(lower)) return { code: "SP.DYN.LE00.IN", label: "Life expectancy at birth (years)" };
+  if (/\binternet\b/.test(lower)) return { code: "IT.NET.USER.ZS", label: "Individuals using the Internet (%)" };
+  return { code: "NY.GDP.MKTP.CD", label: "GDP (current US$)" };
+}
+
+function inferWorldBankCountryCode(query: string): string {
+  const lower = query.toLowerCase();
+  if (/\bnamibia\b/.test(lower)) return "NAM";
+  if (/\bsouth africa\b/.test(lower)) return "ZAF";
+  if (/\bunited states|\busa\b|\bu\.s\.\b/.test(lower)) return "USA";
+  if (/\bkenya\b/.test(lower)) return "KEN";
+  if (/\bnigeria\b/.test(lower)) return "NGA";
+  if (/\bbotswana\b/.test(lower)) return "BWA";
+  if (/\bgermany\b/.test(lower)) return "DEU";
+  if (/\bchina\b/.test(lower)) return "CHN";
+  if (/\bindia\b/.test(lower)) return "IND";
+  return "WLD";
 }
 
 export async function retrieveLiveKnowledge(
@@ -1047,6 +1151,235 @@ export async function retrieveLiveKnowledge(
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
+      } else if (sourceId === "europe_pmc") {
+        const searchUrl = new URL("https://www.ebi.ac.uk/europepmc/webservices/rest/search");
+        searchUrl.searchParams.set("query", trimmedQuery.slice(0, 160));
+        searchUrl.searchParams.set("format", "json");
+        searchUrl.searchParams.set("pageSize", "3");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const body = data as {
+          resultList?: {
+            result?: Array<{
+              id?: string;
+              source?: string;
+              title?: string;
+              authorString?: string;
+              journalTitle?: string;
+              pubYear?: string;
+              doi?: string;
+              pmid?: string;
+            }>;
+          };
+        } | null;
+        const records = Array.isArray(body?.resultList?.result) ? body!.resultList!.result! : [];
+        let added = 0;
+        for (const rec of records) {
+          if (!rec.title) continue;
+          const titleCheck = extractSafeText(rec.title, 180, extraSecrets);
+          const metaText = [rec.authorString, rec.journalTitle, rec.pubYear].filter(Boolean).join(" — ");
+          const detailCheck = extractSafeText(metaText, 240, extraSecrets);
+          if (titleCheck.blocked || detailCheck.blocked) {
+            quarantinedCount += 1;
+            continue;
+          }
+          const targetUrl =
+            rec.doi && /^10\.\d{4,9}\//.test(rec.doi)
+              ? `https://doi.org/${encodeURIComponent(rec.doi)}`
+              : rec.id && rec.source
+                ? `https://europepmc.org/article/${encodeURIComponent(rec.source)}/${encodeURIComponent(rec.id)}`
+                : url;
+          const year = rec.pubYear ? Number.parseInt(rec.pubYear, 10) : NaN;
+          items.push({
+            sourceId,
+            sourceName: "Europe PMC Peer-Reviewed Literature",
+            sourceTier: "official_registry",
+            reliabilityScore: 91,
+            title: titleCheck.safe,
+            summary: `Peer-reviewed literature index${Number.isFinite(year) ? ` (${year})` : ""}${detailCheck.safe ? `: ${detailCheck.safe}` : ""}`.slice(0, 360),
+            sourceUrl: safeHttpsSourceUrl(targetUrl, url),
+            publishedAt: Number.isFinite(year) ? Date.UTC(year, 0, 1) : null,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: clock.epochMs,
+            expiresAt: clock.epochMs + 90 * DAY_MS,
+            confidence: 88,
+            freshnessStatus: "current_verified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching Europe PMC records." : `HTTP ${status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
+      } else if (sourceId === "pubmed_esearch") {
+        const searchUrl = new URL("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi");
+        searchUrl.searchParams.set("db", "pubmed");
+        searchUrl.searchParams.set("term", trimmedQuery.slice(0, 160));
+        searchUrl.searchParams.set("retmax", "3");
+        searchUrl.searchParams.set("retmode", "json");
+        url = searchUrl.toString();
+        const searchRes = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const searchBody = searchRes.data as { esearchresult?: { idlist?: string[] } } | null;
+        const pmids = (searchBody?.esearchresult?.idlist ?? []).filter((id) => /^\d+$/.test(id)).slice(0, 3);
+        let added = 0;
+        if (pmids.length > 0) {
+          const sumUrl = new URL("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi");
+          sumUrl.searchParams.set("db", "pubmed");
+          sumUrl.searchParams.set("id", pmids.join(","));
+          sumUrl.searchParams.set("retmode", "json");
+          const sumRes = await fetchJsonWithTimeout(sumUrl.toString(), fetchImpl, timeoutMs);
+          const sumBody = sumRes.data as {
+            result?: Record<string, { uid?: string; title?: string; pubdate?: string; fulljournalname?: string }>;
+          } | null;
+          for (const pmid of pmids) {
+            const entry = sumBody?.result?.[pmid];
+            if (!entry?.title) continue;
+            const titleCheck = extractSafeText(entry.title, 180, extraSecrets);
+            const detailCheck = extractSafeText([entry.fulljournalname, entry.pubdate].filter(Boolean).join(" — "), 220, extraSecrets);
+            if (titleCheck.blocked || detailCheck.blocked) {
+              quarantinedCount += 1;
+              continue;
+            }
+            const yearMatch = entry.pubdate?.match(/\b(19|20)\d{2}\b/);
+            const pubMs = yearMatch ? Date.UTC(Number.parseInt(yearMatch[0], 10), 0, 1) : null;
+            items.push({
+              sourceId,
+              sourceName: "NCBI PubMed Index",
+              sourceTier: "official_registry",
+              reliabilityScore: 93,
+              title: titleCheck.safe,
+              summary: `PubMed PMID:${pmid}${detailCheck.safe ? ` — ${detailCheck.safe}` : ""}`.slice(0, 360),
+              sourceUrl: `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(pmid)}/`,
+              publishedAt: pubMs,
+              retrievedAt: clock.epochMs,
+              lastVerifiedAt: clock.epochMs,
+              expiresAt: clock.epochMs + 90 * DAY_MS,
+              confidence: 90,
+              freshnessStatus: "current_verified",
+              quarantined: false,
+            });
+            added += 1;
+          }
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : searchRes.status >= 200 && searchRes.status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: searchRes.status,
+          errorMessage: added > 0 ? null : searchRes.status >= 200 && searchRes.status < 300 ? "No matching PubMed articles." : `HTTP ${searchRes.status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
+      } else if (sourceId === "arxiv_preprints") {
+        const searchUrl = new URL("https://export.arxiv.org/api/query");
+        searchUrl.searchParams.set("search_query", `all:${trimmedQuery.slice(0, 120)}`);
+        searchUrl.searchParams.set("start", "0");
+        searchUrl.searchParams.set("max_results", "3");
+        url = searchUrl.toString();
+        const { status, text } = await fetchTextWithTimeout(url, fetchImpl, timeoutMs);
+        const entryMatches = text.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
+        let added = 0;
+        for (const entryXml of entryMatches.slice(0, 3)) {
+          const rawTitle = entryXml.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1] ?? "";
+          const rawSummary = entryXml.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1] ?? "";
+          const rawId = entryXml.match(/<id[^>]*>([\s\S]*?)<\/id>/)?.[1]?.trim() ?? "";
+          const rawPublished = entryXml.match(/<published[^>]*>([\s\S]*?)<\/published>/)?.[1]?.trim() ?? "";
+          if (!rawTitle.trim()) continue;
+          const titleCheck = extractSafeText(decodeBasicXmlEntities(rawTitle), 180, extraSecrets);
+          const sumCheck = extractSafeText(decodeBasicXmlEntities(rawSummary), 280, extraSecrets);
+          if (titleCheck.blocked || sumCheck.blocked) {
+            quarantinedCount += 1;
+            continue;
+          }
+          const httpsId = rawId.replace(/^http:\/\/arxiv\.org\//i, "https://arxiv.org/");
+          const pubMs = rawPublished ? Date.parse(rawPublished) : null;
+          items.push({
+            sourceId,
+            sourceName: "arXiv Scientific Preprints",
+            sourceTier: "encyclopedia",
+            reliabilityScore: 80,
+            title: titleCheck.safe,
+            summary: `Preprint (not peer-reviewed)${rawPublished ? ` [${rawPublished.slice(0, 10)}]` : ""}: ${sumCheck.safe}`.slice(0, 360),
+            sourceUrl: safeHttpsSourceUrl(httpsId, "https://arxiv.org/", "arxiv.org"),
+            publishedAt: pubMs && Number.isFinite(pubMs) ? pubMs : null,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: clock.epochMs,
+            expiresAt: clock.epochMs + 30 * DAY_MS,
+            confidence: 72,
+            freshnessStatus: "unverified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching arXiv preprints." : `HTTP ${status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
+      } else if (sourceId === "world_bank_indicators") {
+        const indicator = inferWorldBankIndicator(trimmedQuery);
+        const countryCode = inferWorldBankCountryCode(trimmedQuery);
+        url = `https://api.worldbank.org/v2/country/${encodeURIComponent(countryCode)}/indicator/${encodeURIComponent(indicator.code)}?format=json&per_page=5&mrv=3`;
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const rows = Array.isArray(data) && Array.isArray(data[1])
+          ? (data[1] as Array<{ country?: { value?: string }; date?: string; value?: number | null; indicator?: { value?: string } }>)
+          : [];
+        const latest = rows.find((r) => typeof r.value === "number" && Number.isFinite(r.value));
+        if (latest && typeof latest.value === "number") {
+          const year = latest.date ? Number.parseInt(latest.date, 10) : NaN;
+          const countryName = latest.country?.value ?? countryCode;
+          const indLabel = latest.indicator?.value ?? indicator.label;
+          items.push({
+            sourceId,
+            sourceName: "World Bank Open Data",
+            sourceTier: "official_registry",
+            reliabilityScore: 94,
+            title: `${countryName}: ${indLabel}${Number.isFinite(year) ? ` (${year})` : ""}`.slice(0, 180),
+            summary: `Official World Bank indicator ${indicator.code} for ${countryName}: ${latest.value.toLocaleString("en-US", { maximumFractionDigits: 4 })} (reference year: ${latest.date ?? "unknown"}).`,
+            sourceUrl: `https://data.worldbank.org/indicator/${encodeURIComponent(indicator.code)}?locations=${encodeURIComponent(countryCode)}`,
+            publishedAt: Number.isFinite(year) ? Date.UTC(year, 0, 1) : null,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: clock.epochMs,
+            expiresAt: clock.epochMs + 30 * DAY_MS,
+            confidence: 94,
+            freshnessStatus: "current_verified",
+            quarantined: false,
+          });
+          attempts.push({
+            sourceId,
+            sourceUrl: url,
+            status: "succeeded",
+            resultCount: 1,
+            httpStatus: status,
+            errorMessage: null,
+            latencyMs: Date.now() - start,
+            retrievedAt: clock.epochMs,
+          });
+        } else {
+          attempts.push({
+            sourceId,
+            sourceUrl: url,
+            status: status >= 200 && status < 300 ? "empty" : "failed",
+            resultCount: 0,
+            httpStatus: status,
+            errorMessage: status >= 200 && status < 300 ? "No non-null World Bank indicator value returned." : `HTTP ${status}`,
+            latencyMs: Date.now() - start,
+            retrievedAt: clock.epochMs,
+          });
+        }
       }
     } catch (err) {
       const message = sanitizeSecretText(err instanceof Error ? err.message : String(err), extraSecrets).slice(0, 240);

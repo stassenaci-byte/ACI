@@ -291,7 +291,7 @@ export async function buildDynamicCapabilitySnapshot(
     configured: true,
     connected: true,
     summary:
-      "Retrieves real, licensed existing images and thumbnails from Openverse and Wikimedia Commons with attribution, license filtering, SSRF checks, and optional D1 caching. Zero API key required.",
+      "Retrieves real, licensed existing images and thumbnails from Openverse, Wikimedia Commons, NASA Images, and Library of Congress with attribution, license filtering, aspect-ratio metadata, pagination, SSRF checks, and optional D1 caching. Zero API key required.",
     limitations: [
       "Returns existing licensed web images with attribution URLs rather than generating new photorealistic pixels.",
       imgCacheRes.ok
@@ -523,19 +523,70 @@ export async function buildDynamicCapabilitySnapshot(
 
   capabilities.push({
     id: "live_knowledge_retrieval",
-    name: "Zero-Cost Live Knowledge Retrieval & Freshness",
+    name: "Multi-Source Research & Live Knowledge Retrieval",
     category: "workspace_memory",
     status: "connected",
     implemented: true,
     configured: true,
     connected: true,
     summary:
-      "Automatically checks current UTC time and queries allowlisted zero-cost public sources for time-sensitive questions with source dates and reliability scoring.",
+      "Queries 12 allowlisted zero-cost public sources (GitHub Releases, npm, Frankfurter FX, Wikipedia, Wikidata, Crossref, OpenAlex, Hacker News, Europe PMC, NCBI PubMed, arXiv preprints, World Bank Open Data) with deduplication, credibility ranking, conflict detection, knowledge-gap reporting, and prompt-injection quarantine.",
     limitations: ["Bounded to allowlisted HTTPS sources; discloses honestly when live retrieval returns empty."],
     missing_requirements: [],
-    available_tools: ["knowledge.live_retrieve"],
-    endpoint: "/v1/memory/freshness/retrieve",
+    available_tools: ["knowledge.live_retrieve", "research.multi_source"],
+    endpoint: "/v1/research/query",
     requires_approval: false,
+  });
+
+  capabilities.push({
+    id: "science_math_vibration",
+    name: "Mathematics, Science, Frequency & Vibration Engine",
+    category: "creation",
+    status: "connected",
+    implemented: true,
+    configured: true,
+    connected: true,
+    summary:
+      "Deterministic zero-cost engine with safe expression parser (no eval), Simpson numerical integration, harmonic/wavelength/beat/dB analysis, SDOF mechanical resonance & damping, DFT waveform spectrum analysis, statistics, linear regression, and SI unit conversion.",
+    limitations: ["Pure numerical/symbolic computation; does not invent scientific discoveries or run full FEM/CFD simulations."],
+    missing_requirements: [],
+    available_tools: ["science.math_vibration"],
+    endpoint: "/v1/science/analyze",
+    requires_approval: false,
+  });
+
+  capabilities.push({
+    id: "media_studio_planning",
+    name: "Video, Film, Subtitle & Music Theory Studio",
+    category: "visual_media",
+    status: "connected",
+    implemented: true,
+    configured: true,
+    connected: true,
+    summary:
+      "Generates structured video storyboards, shotlists, character continuity bibles, validated SRT/WebVTT subtitles (overlap & CPS checks), and music theory plans (scales, chord progressions, BPM timing, A4=440 Hz frequencies).",
+    limitations: ["Produces pre-production plans, subtitles, and symbolic music data — NOT rendered MP4 video or neural music audio."],
+    missing_requirements: [],
+    available_tools: ["media.studio_plan"],
+    endpoint: "/v1/media/plan",
+    requires_approval: false,
+  });
+
+  capabilities.push({
+    id: "cognitive_core_ecosystem",
+    name: "Unified Central Cognitive Core",
+    category: "automation",
+    status: "connected",
+    implemented: true,
+    configured: true,
+    connected: true,
+    summary:
+      "Single DAG-based coordinator uniting research, image search, science/math/vibration, media planning, persistent memory, and self-development adapters with approval gates, AbortSignal cancellation, and non-secret audit checkpoints.",
+    limitations: ["Mutating external actions always require explicit owner approval."],
+    missing_requirements: [],
+    available_tools: ["cognitive.engines", "cognitive.execute"],
+    endpoint: "/v1/cognitive/execute",
+    requires_approval: true,
   });
 
   const anyR2 = r2Original || r2Derived || r2Creations;

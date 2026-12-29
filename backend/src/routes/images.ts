@@ -43,13 +43,19 @@ export async function handleSearchImages(ctx: RouteContext): Promise<Response> {
 
   const rawSource = (ctx.url.searchParams.get("source") ?? "all").trim().toLowerCase();
   const source: ImageSourceFilter =
-    rawSource === "openverse" || rawSource === "wikimedia" ? rawSource : "all";
+    rawSource === "openverse" || rawSource === "wikimedia" || rawSource === "nasa" || rawSource === "loc"
+      ? rawSource
+      : "all";
+
+  const rawPage = Number.parseInt(ctx.url.searchParams.get("page") ?? "1", 10);
+  const page = Number.isInteger(rawPage) ? Math.min(10, Math.max(1, rawPage)) : 1;
 
   const bypassCache = ctx.url.searchParams.get("no_cache") === "true";
 
   const result = await searchPublicImages(ctx.env.DB, {
     query: q,
     limit,
+    page,
     license,
     source,
     bypassCache,
