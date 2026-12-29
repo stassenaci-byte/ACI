@@ -1741,7 +1741,7 @@ export async function submitProposalPullRequest(
         }
       : await client.commitFilesToIsolatedBranch({
           branchName: finalBranch,
-          commitMessage: `${params.commitMessage ?? `aci(improve): ${proposal.title}`}\\n\\n${commitMarker}`,
+          commitMessage: `${params.commitMessage ?? `aci(improve): ${proposal.title}`}\n\n${commitMarker}`,
           changes: resolvedChanges,
           expectedParentSha,
           extraSecrets: extraSecretsFromEnv(env),
