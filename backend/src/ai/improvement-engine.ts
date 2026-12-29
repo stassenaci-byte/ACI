@@ -318,7 +318,7 @@ export function buildCapabilityInventoryFromPaths(
       notes = options.hasLiveRuntimeProbe
         ? "Verified operational by an explicit live runtime probe."
         : hasCommitBoundPassingTests
-          ? "Passing test evidence " + testEvidence.runId + " is bound to source commit " + testEvidence.commitSha + "; deployed runtime is not thereby proven operational."
+          ? "Passing test evidence " + testEvidence!.runId + " is bound to source commit " + testEvidence!.commitSha + "; deployed runtime is not thereby proven operational."
           : "Source and test files exist, but no passing test-run evidence bound to this exact source commit was supplied; file presence alone is not a test result.";
     } else if (matchedFiles.length > 0) {
       status = "implemented";
