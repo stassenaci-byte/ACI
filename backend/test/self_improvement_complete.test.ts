@@ -472,6 +472,19 @@ test("learning records adjust initial priority scores while ignoring low-confide
   assert.equal(noisyAdj.proposal.priority_score, 60, "Low-confidence unverified guess must not skew priority");
 });
 
+test("retired model strings in test fixtures do not create runtime migration proposals", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const result = await analyzeRepositoryAndDiscover(env, ownerId, {
+    files: [{
+      path: "backend/test/model-compatibility.test.ts",
+      content: 'const rejectedLegacyModel = "gemini-2.5-flash";\\n',
+    }],
+    useAi: false,
+  });
+  assert.equal(result.proposalsCreated, 0);
+});
+
 test("continuous autonomous assessment cycle enforces cooldown and auto-schedules planning mission safely", async () => {
   const { env } = createTestEnv();
   const { ownerId, token } = await bootstrapOwner(env);
