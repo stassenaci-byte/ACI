@@ -2080,6 +2080,11 @@ export async function recordVerificationAndMaybeRepair(
   };
 }
 
+export function getExternalCiWaitDelayMs(waitCount: number): number {
+  const boundedCount = Math.min(7, Math.max(0, Math.floor(Number.isFinite(waitCount) ? waitCount : 0)));
+  return Math.min(6 * 60 * 60_000, 5 * 60_000 * 2 ** boundedCount);
+}
+
 export async function runMissionSchedulerStep(
   env: Env,
   ownerId: string,
@@ -2239,62 +2244,53 @@ export async function runMissionSchedulerStep(
         fetchImpl: options?.fetchImpl,
       });
       if (ci.overallStatus === "pending" || ci.overallStatus === "missing") {
-        const exhausted = task.attempt_count >= task.max_attempts;
-        if (exhausted) {
-          await env.DB
-            .prepare(
-              `UPDATE improvement_tasks
-               SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
-                   last_error = ?, checkpoint_json = ?, updated_at = ?
-               WHERE id = ? AND owner_id = ?`
-            )
-            .bind(
-              `CI remained "${ci.overallStatus}" after ${task.attempt_count} attempt(s): ${ci.failingStepSummary}`,
-              JSON.stringify({ stage: "verify", ci_status: ci.overallStatus, exhausted: true }),
-              now,
-              task.id,
-              ownerId
-            )
-            .run();
-          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
-          await setMissionStatus(
-            env.DB,
-            ownerId,
-            missionId,
-            "awaiting_approval",
-            `CI stayed ${ci.overallStatus}; owner review required.`,
-            now
-          );
-          return {
-            status: "failed_exhausted",
-            taskId: task.id,
-            proposalId: task.proposal_id,
-            conflictFiles: [],
-            message: `CI remained ${ci.overallStatus} after max attempts; paused for owner review.`,
-          };
-        }
+        // External CI availability is not a code failure. Do not consume the
+        // proposal's bounded repair attempts while GitHub has not produced a result.
+        const previousWaitCount = Number(task.checkpoint?.ci_wait_count ?? 0);
+        const ciWaitCount = Math.min(1000, Math.max(0, previousWaitCount) + 1);
+        const waitMs = getExternalCiWaitDelayMs(ciWaitCount - 1);
+        const lastError = `CI verification is ${ci.overallStatus}; waiting for an external check result.`;
         await env.DB
           .prepare(
             `UPDATE improvement_tasks
-             SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
-                 next_retry_at = ?, checkpoint_json = ?, updated_at = ?
+             SET status = 'retry_scheduled', attempt_count = MAX(0, attempt_count - 1),
+                 lease_owner = NULL, locked_until = NULL, next_retry_at = ?,
+                 last_error = ?, checkpoint_json = ?, updated_at = ?
              WHERE id = ? AND owner_id = ?`
           )
           .bind(
-            now + 60_000,
-            JSON.stringify({ stage: "verify", ci_status: ci.overallStatus }),
+            now + waitMs,
+            lastError,
+            JSON.stringify({
+              stage: "verify",
+              ci_status: ci.overallStatus,
+              ci_wait_count: ciWaitCount,
+              ci_wait_ms: waitMs,
+              external_blocker: true,
+              last_ci_detail: String(ci.failingStepSummary ?? "").slice(0, 500),
+            }),
             now,
             task.id,
             ownerId
           )
           .run();
         await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        await appendAuditEvent(env.DB, {
+          ownerId,
+          eventType: "ci_verification_deferred_external",
+          actor: "scheduler",
+          entityType: "improvement_task",
+          entityId: task.id,
+          severity: "warning",
+          summary: `CI verification is ${ci.overallStatus}; deferred without consuming a code-repair attempt.`,
+          metadata: { proposal_id: task.proposal_id, ci_status: ci.overallStatus, wait_count: ciWaitCount, retry_in_ms: waitMs },
+        });
         return {
           status: "retry_scheduled",
           taskId: task.id,
           proposalId: task.proposal_id,
           conflictFiles: [],
-          message: `CI checks ${ci.overallStatus}; re-check scheduled.`,
+          message: `CI checks are ${ci.overallStatus}; waiting ${Math.round(waitMs / 60_000)} minute(s) for external verification without exhausting repair attempts.`,
         };
       }
       if (ci.overallStatus === "passed") {
