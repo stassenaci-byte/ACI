@@ -149,30 +149,35 @@ function computeRelevanceScore(
   height: number | null,
   license: string
 ): number {
-  const qTokens = query
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 2);
-  const titleLower = title.toLowerCase();
-  const tagText = tags.join(" ").toLowerCase();
+  const normalize = (value: string) => value.toLowerCase().normalize("NFKD")
+    .replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const qPhrase = normalize(query);
+  const titlePhrase = normalize(title);
+  const qTokens = Array.from(new Set(qPhrase.split(" ").filter((token) => token.length >= 2)));
+  const titleTokens = new Set(titlePhrase.split(" ").filter(Boolean));
+  const tagTokens = new Set(tags.flatMap((tag) => normalize(tag).split(" ")).filter(Boolean));
+  const titleMatches = qTokens.filter((token) => titleTokens.has(token)).length;
+  const tagMatches = qTokens.filter((token) => tagTokens.has(token)).length;
+  const coverage = qTokens.length ? titleMatches / qTokens.length : 0;
   let score = 10;
+  if (qPhrase && titlePhrase === qPhrase) score += 45;
+  else if (qPhrase && titlePhrase.includes(qPhrase)) score += 30;
+  score += Math.round(coverage * 35);
+  score += titleMatches * 9;
+  score += tagMatches * 4;
 
-  for (const token of qTokens) {
-    if (titleLower.includes(token)) score += 20;
-    if (tagText.includes(token)) score += 8;
-  }
-
-  if (width && height) {
+  if (width && height && width > 0 && height > 0) {
     const area = width * height;
-    if (area >= 800 * 600) score += 12;
-    else if (area >= 400 * 300) score += 6;
-    const ratio = width / Math.max(1, height);
+    if (area >= 1920 * 1080) score += 16;
+    else if (area >= 1280 * 720) score += 12;
+    else if (area >= 800 * 600) score += 8;
+    else if (area >= 400 * 300) score += 4;
+    const ratio = width / height;
     if (ratio >= 0.5 && ratio <= 2.4) score += 4;
   }
 
-  if (isPublicDomainLicense(license)) score += 10;
-  else if (isCommercialLicense(license)) score += 6;
-
+  if (isPublicDomainLicense(license)) score += 5;
+  else if (isCommercialLicense(license)) score += 3;
   return score;
 }
 
