@@ -585,6 +585,7 @@ export async function searchPublicImages(
     bypassCache?: boolean;
     nowMs?: number;
     fetchImpl?: typeof fetch;
+    onProviderResult?: (event: { provider: string; candidates: ImageSearchCandidate[]; error?: string }) => void;
   }
 ): Promise<ImageSearchResult> {
   const query = options.query.trim().slice(0, 160);
@@ -630,6 +631,14 @@ export async function searchPublicImages(
             })
             .filter((c): c is ImageSearchCandidate => c !== null);
           if (safeCached.length > 0 || parsed.length === 0) {
+            if (options.onProviderResult) {
+              for (const provider of cachedRow.source_id.split(",").filter(Boolean)) {
+                options.onProviderResult({
+                  provider,
+                  candidates: safeCached.filter((candidate) => candidate.provider === provider).slice(0, limit),
+                });
+              }
+            }
             return {
               query,
               license_filter: licenseFilter,
@@ -665,29 +674,47 @@ export async function searchPublicImages(
   if (shouldTryNasa) providersQueried.push("nasa");
   if (shouldTryLoc) providersQueried.push("loc");
 
+  const reportProvider = (
+    provider: string,
+    value: ImageSearchCandidate[],
+    error: unknown
+  ): { value: ImageSearchCandidate[]; error: unknown } => {
+    if (options.onProviderResult) {
+      try {
+        options.onProviderResult({
+          provider,
+          candidates: value,
+          ...(error ? { error: error instanceof Error ? error.message : "Provider request failed" } : {}),
+        });
+      } catch {
+        // Streaming observers must not break the underlying retrieval operation.
+      }
+    }
+    return { value, error };
+  };
   const [openverseResult, wikimediaResult, nasaResult, locResult] = await Promise.all([
     shouldTryOpenverse
       ? searchOpenverse(query, limit, licenseFilter, fetchImpl).then(
-          (value) => ({ value, error: null as unknown }),
-          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+          (value) => reportProvider("openverse", value, null),
+          (error: unknown) => reportProvider("openverse", [], error)
         )
       : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
     shouldTryWikimedia
       ? searchWikimediaCommons(query, limit, licenseFilter, fetchImpl).then(
-          (value) => ({ value, error: null as unknown }),
-          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+          (value) => reportProvider("wikimedia", value, null),
+          (error: unknown) => reportProvider("wikimedia", [], error)
         )
       : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
     shouldTryNasa
       ? searchNasaImages(query, limit, fetchImpl).then(
-          (value) => ({ value, error: null as unknown }),
-          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+          (value) => reportProvider("nasa", value, null),
+          (error: unknown) => reportProvider("nasa", [], error)
         )
       : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
     shouldTryLoc
       ? searchLibraryOfCongress(query, limit, licenseFilter, fetchImpl).then(
-          (value) => ({ value, error: null as unknown }),
-          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+          (value) => reportProvider("loc", value, null),
+          (error: unknown) => reportProvider("loc", [], error)
         )
       : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
   ]);
