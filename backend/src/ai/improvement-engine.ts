@@ -266,6 +266,29 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
   },
 ];
 
+export async function markGitHubPullRequestReadyForReview(
+  env: Env,
+  prNumber: number,
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  if (!Number.isInteger(prNumber) || prNumber <= 0) throw new Error("Invalid pull request number.");
+  const config = inspectGitHubConfig(env);
+  const token = getGitHubToken(env);
+  if (!config.configured || !config.repo || !token) throw new Error("GitHub integration is not configured.");
+  const response = await fetchImpl(
+    `https://api.github.com/repos/${config.repo}/pulls/${prNumber}/ready_for_review`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    }
+  );
+  if (!response.ok) throw new Error(`GitHub could not mark PR #${prNumber} ready for review (HTTP ${response.status}).`);
+}
+
 function extraSecretsFromEnv(env: Env): string[] {
   return [
     env.GEMINI_API_KEY ?? "",
@@ -2105,7 +2128,7 @@ export async function runMissionSchedulerStep(
         const github = new GitHubClient(env, options?.fetchImpl ?? fetch);
         const livePr = await github.getPullRequest(prNumber);
         if (livePr.draft) {
-          await github.markPullRequestReadyForReview(prNumber);
+          await markGitHubPullRequestReadyForReview(env, prNumber, options?.fetchImpl ?? fetch);
         }
         if (!livePr.headSha) {
           return pauseForGate("CI passed, but GitHub did not provide the exact PR head SHA required for safe merge.");
