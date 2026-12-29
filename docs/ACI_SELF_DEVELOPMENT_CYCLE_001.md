@@ -23,14 +23,14 @@ Begin a repeatable, evidence-based self-development cycle. ACI must inspect the 
 1. **Scope drift found:** the self-improvement foundation and canonical capability specification still described Google Drive as preferred infrastructure, despite the owner's current direction excluding Drive from required ACI completion. This cycle corrects that contradiction. Drive must not be implemented, debugged, scheduled, or treated as a blocker.
 2. **Live readiness remains unverified:** repository presence does not prove that the deployed Worker has the required D1 migrations, owner-authenticated endpoints, GitHub permissions, or functioning Android integration. Verify these through the isolated test environment before claiming operational autonomy.
 3. **Autonomy boundary:** the current CI workflow is read-only. Code changes must remain on isolated branches and be tested; production deployment, production migrations, and merges remain owner-controlled.
-4. **Evidence discipline:** capability states must be supported by current test results or live checks. Do not count a provider's presence, mock result, or historical green run as current end-to-end proof.
+4. **Evidence discipline:** capability states must be supported by current test results or live checks. Do not count a provider's presence, mock result, or historical green run as current end-to-end proof. A global test result must not promote unrelated capabilities to verified-operational.
 
 ## Execution sequence
 
 1. Run the backend typecheck and complete backend test suite on this branch.
 2. Run Android unit tests, including self-improvement and networking tests.
 3. Verify the self-improvement schema and endpoints only in the isolated test environment.
-4. Exercise repository analysis and capability inventory using a read-only repository snapshot first.
+4. Exercise repository analysis and capability inventory using a read-only repository snapshot first. The first code-level audit also found that a single repository-wide green test and GitHub check could mark every capability as verified; cycle 001 changes this to require capability-specific live evidence.
 5. Review generated proposals for relevance, duplicate detection, security, and test quality.
 6. Permit code generation only behind the existing deterministic safety gates; require owner approval for any higher-risk action.
 7. Verify each candidate with CI and record the evidence, limitations, and outcome.
