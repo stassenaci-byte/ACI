@@ -739,7 +739,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
     }),
     env
   );
-  assert.equal(approveRes.status, 200);
+  assert.equal(approveRes.status, 200, `Approval failed for ${proposalId}: ${await approveRes.clone().text()}`);
 
   // Step 7c: Generate & persist validated code patch (grounded in fetched GitHub file)
   const genRes = await handleWorkerRequest(
