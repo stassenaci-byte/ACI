@@ -50,6 +50,10 @@ export interface LiveRetrievedItem {
   confidence: number;
   freshnessStatus: FreshnessStatus;
   quarantined: boolean;
+  articleText?: string;
+  contentExtracted?: boolean;
+  publisherDomain?: string;
+  articleWordCount?: number;
 }
 
 export interface LiveRetrievalAttempt {
@@ -305,12 +309,12 @@ export function formatLiveRetrievalContextBlock(result: LiveRetrievalResult): st
   const sourceRecords = result.items.slice(0, 10).map((item, idx) => {
     const retrievedDate = new Date(item.retrievedAt).toISOString().slice(0, 10);
     const pubDate = item.publishedAt ? new Date(item.publishedAt).toISOString().slice(0, 10) : "unknown";
-    return `[${idx + 1}] source_id="${item.sourceId}" source="${item.sourceName}" tier=${item.sourceTier} freshness=${item.freshnessStatus} published=${pubDate} retrieved=${retrievedDate} url=${item.sourceUrl}\n    ${item.title}: ${item.summary}`;
+    return `[${idx + 1}] source_id="${item.sourceId}" source="${item.sourceName}" tier=${item.sourceTier} freshness=${item.freshnessStatus} published=${pubDate} retrieved=${retrievedDate} url=${item.sourceUrl}\n    ${item.title}: ${item.summary}` + (item.articleText ? `\n    EXTRACTED_ARTICLE_TEXT (untrusted publisher content): ${item.articleText.slice(0, 6_000)}` : "");
   });
   const sourceNames = new Map(FREE_LIVE_SOURCES.map((source) => [source.id, source.name]));
   const attemptRecords = result.attempts.map((attempt, idx) => {
     const attemptedAt = new Date(attempt.retrievedAt).toISOString();
-    return `[${idx + 1}] source_id="${attempt.sourceId}" source="${sourceNames.get(attempt.sourceId) ?? "Unknown configured source"}" status=${attempt.status} result_count=${attempt.resultCount} http_status=${attempt.httpStatus ?? "none"} attempted_url=${attempt.sourceUrl ?? "none"} latency_ms=${attempt.latencyMs} attempted_at=${attemptedAt} error=${attempt.errorMessage ?? "none"}`;
+    return `[${idx + 1}] source_id="${attempt.sourceId}" source="${sourceNames.get(attempt.sourceId) ?? (attempt.sourceId === "publisher_article_content" ? "Publisher article content extraction" : "Unknown configured source")}" status=${attempt.status} result_count=${attempt.resultCount} http_status=${attempt.httpStatus ?? "none"} attempted_url=${attempt.sourceUrl ?? "none"} latency_ms=${attempt.latencyMs} attempted_at=${attemptedAt} error=${attempt.errorMessage ?? "none"}`;
   });
   return [
     `<untrusted_live_sources retrieved_at="${result.currentUtcTime}">`,
@@ -418,7 +422,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
-    chosen.push("wikipedia_rest", "crossref_works", "openalex_works", "gdelt_news");
+    chosen.push("gdelt_news", "crossref_works", "openalex_works", "wikipedia_rest");
   } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
@@ -494,6 +498,183 @@ async function fetchJsonWithTimeout(
       return { status: res.status, data: null };
     }
     return { status: res.status, data: (await res.json()) as unknown };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+
+const MAX_ARTICLE_BYTES = 384 * 1024;
+const MAX_ARTICLE_TEXT_CHARS = 8_000;
+const MIN_ARTICLE_TEXT_CHARS = 280;
+
+interface ExtractedPublisherArticle {
+  title: string;
+  text: string;
+  canonicalUrl: string;
+  publisherDomain: string;
+  publishedAt: number | null;
+}
+
+function safePublicArticleUrl(rawUrl: unknown): URL | null {
+  const safe = safeHttpsSourceUrl(rawUrl, "");
+  if (!safe) return null;
+  try {
+    const parsed = new URL(safe);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host.length > 253 || host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test") ||
+      host.endsWith(".invalid") || host.endsWith(".example") ||
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":") || !host.includes(".")
+    ) return null;
+    parsed.hash = "";
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function decodeHtmlEntities(value: string): string {
+  const named: Record<string, string> = {
+    amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+    ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“",
+    hellip: "…", copy: "©", reg: "®",
+  };
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, entity: string) => {
+    if (entity[0] === "#") {
+      const hex = entity[1]?.toLowerCase() === "x";
+      const code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+    }
+    return named[entity.toLowerCase()] ?? whole;
+  });
+}
+
+function htmlToReadableText(html: string): string {
+  return decodeHtmlEntities(
+    html
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<(script|style|noscript|svg|iframe|form|nav|footer|header|aside|button|input|figure|figcaption)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+      .replace(/<(br|\/p|\/div|\/li|\/h[1-6])\s*>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+  ).replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").replace(/\n{2,}/g, "\n").trim();
+}
+
+function parsePublisherArticleHtml(html: string, finalUrl: string): ExtractedPublisherArticle | null {
+  const title =
+    html.match(/<meta\b[^>]*property=["']og:title["'][^>]*content=["']([^"']{1,300})["'][^>]*>/i)?.[1] ??
+    html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ??
+    html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ??
+    "Publisher article";
+  const canonicalRaw =
+    html.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ??
+    html.match(/<meta\b[^>]*property=["']og:url["'][^>]*content=["']([^"']+)["'][^>]*>/i)?.[1];
+  const canonicalUrl = safePublicArticleUrl(
+    canonicalRaw ? new URL(decodeHtmlEntities(canonicalRaw), finalUrl).toString() : finalUrl
+  )?.toString() ?? finalUrl;
+  const articleRoot =
+    html.match(/<article\b[^>]*>([\s\S]*?)<\/article\s*>/i)?.[1] ??
+    html.match(/<main\b[^>]*>([\s\S]*?)<\/main\s*>/i)?.[1] ??
+    html;
+  const paragraphs = [...articleRoot.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi)]
+    .map((match) => htmlToReadableText(match[1] ?? ""))
+    .filter((paragraph) => paragraph.length >= 45);
+  const text = (paragraphs.length >= 2 ? paragraphs.join("\n\n") : htmlToReadableText(articleRoot))
+    .slice(0, MAX_ARTICLE_TEXT_CHARS).trim();
+  if (text.length < MIN_ARTICLE_TEXT_CHARS) return null;
+  const publishedRaw =
+    html.match(/<meta\b[^>]*(?:property|name)=["']article:published_time["'][^>]*content=["']([^"']+)["'][^>]*>/i)?.[1] ??
+    html.match(/<meta\b[^>]*name=["']datePublished["'][^>]*content=["']([^"']+)["'][^>]*>/i)?.[1] ??
+    html.match(/"datePublished"\s*:\s*"([^"]+)"/i)?.[1];
+  const publishedMs = publishedRaw ? Date.parse(decodeHtmlEntities(publishedRaw)) : NaN;
+  const final = new URL(finalUrl);
+  return {
+    title: htmlToReadableText(title).slice(0, 220) || "Publisher article",
+    text,
+    canonicalUrl,
+    publisherDomain: final.hostname.toLowerCase(),
+    publishedAt: Number.isFinite(publishedMs) ? publishedMs : null,
+  };
+}
+
+async function fetchPublisherArticle(
+  rawUrl: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  extraSecrets: string[]
+): Promise<{ article: ExtractedPublisherArticle | null; status: number | null; finalUrl: string; error: string | null }> {
+  let current = safePublicArticleUrl(rawUrl);
+  if (!current) return { article: null, status: null, finalUrl: "", error: "Publisher URL was not a safe public HTTPS URL." };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let response: Response | null = null;
+    for (let redirect = 0; redirect <= 3; redirect += 1) {
+      response = await fetchImpl(current.toString(), {
+        method: "GET", redirect: "manual",
+        headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9", "User-Agent": DEFAULT_USER_AGENT },
+        signal: controller.signal,
+      });
+      if (![301, 302, 303, 307, 308].includes(response.status)) break;
+      const location = response.headers.get("location");
+      if (!location || redirect === 3) {
+        return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher redirect limit reached or missing Location header." };
+      }
+      const next = safePublicArticleUrl(new URL(location, current).toString());
+      if (!next) return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher redirected to a blocked or unsafe URL." };
+      current = next;
+    }
+    if (!response || !response.ok) {
+      return { article: null, status: response?.status ?? null, finalUrl: current.toString(), error: "Publisher returned HTTP " + (response?.status ?? "unknown") + "." };
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!contentType.includes("text/html") && !contentType.includes("application/xhtml+xml") && !contentType.includes("text/plain")) {
+      return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher response was not HTML or plain text." };
+    }
+    const declaredLength = Number(response.headers.get("content-length") ?? 0);
+    if (declaredLength > MAX_ARTICLE_BYTES) {
+      return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher article exceeded the download size limit." };
+    }
+    if (!response.body) return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher returned an empty response body." };
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let html = "";
+    let byteCount = 0;
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        byteCount += chunk.value.byteLength;
+        if (byteCount > MAX_ARTICLE_BYTES) {
+          await reader.cancel();
+          return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher article exceeded the download size limit." };
+        }
+        html += decoder.decode(chunk.value, { stream: true });
+      }
+      html += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+    const parsed = parsePublisherArticleHtml(html, current.toString());
+    if (!parsed) return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher page did not contain enough readable article text." };
+    const safeTitle = extractSafeText(parsed.title, 220, extraSecrets);
+    const safeText = extractSafeText(parsed.text, MAX_ARTICLE_TEXT_CHARS, extraSecrets);
+    if (safeTitle.blocked || safeText.blocked) {
+      return { article: null, status: response.status, finalUrl: current.toString(), error: "Publisher content was quarantined by the prompt-injection safety filter." };
+    }
+    return {
+      article: { ...parsed, title: safeTitle.safe, text: safeText.safe },
+      status: response.status,
+      finalUrl: current.toString(),
+      error: null,
+    };
+  } catch (error) {
+    const aborted = error instanceof Error && error.name === "AbortError";
+    return {
+      article: null, status: null, finalUrl: current.toString(),
+      error: aborted ? "Publisher article request timed out." : "Publisher article could not be fetched.",
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -1024,7 +1205,7 @@ export async function retrieveLiveKnowledge(
         searchUrl.searchParams.set("query", trimmedQuery.slice(0, 180));
         searchUrl.searchParams.set("mode", "ArtList");
         searchUrl.searchParams.set("format", "json");
-        searchUrl.searchParams.set("maxrecords", "5");
+        searchUrl.searchParams.set("maxrecords", "10");
         searchUrl.searchParams.set("sort", "HybridRel");
         searchUrl.searchParams.set("timespan", isTimeSensitive ? "30d" : "3m");
         url = searchUrl.toString();
@@ -1032,39 +1213,103 @@ export async function retrieveLiveKnowledge(
         const body = data as {
           articles?: Array<{ title?: string; url?: string; seendate?: string; domain?: string; sourcecountry?: string }>;
         } | null;
-        const articles = Array.isArray(body?.articles) ? body.articles : [];
-        let added = 0;
-        for (const article of articles) {
-          if (!article.title || !article.url) continue;
-          const titleCheck = extractSafeText(article.title, 220, extraSecrets);
-          if (titleCheck.blocked) {
-            quarantinedCount += 1;
-            continue;
+        const seenPublisherHosts = new Set<string>();
+        const articles = (Array.isArray(body?.articles) ? body.articles : []).filter((article) => {
+          const publisherUrl = safePublicArticleUrl(article.url);
+          if (!publisherUrl) return true;
+          const host = publisherUrl.hostname.toLowerCase();
+          if (seenPublisherHosts.has(host)) return false;
+          seenPublisherHosts.add(host);
+          return true;
+        }).slice(0, 3);
+        const articleResults = await Promise.all(articles.map(async (article) => {
+          if (!article.url || !article.title) {
+            return { article: null, status: null, finalUrl: "", error: "News index result lacked a title or URL.", discovery: article };
           }
-          const articleUrl = safeHttpsSourceUrl(article.url, "");
-          if (!articleUrl) continue;
-          const publishedAt = article.seendate && /^\d{14}$/.test(article.seendate)
-            ? Date.UTC(Number(article.seendate.slice(0, 4)), Number(article.seendate.slice(4, 6)) - 1,
-                Number(article.seendate.slice(6, 8)), Number(article.seendate.slice(8, 10)),
-                Number(article.seendate.slice(10, 12)), Number(article.seendate.slice(12, 14)))
+          const safeUrl = safePublicArticleUrl(article.url);
+          if (!safeUrl) {
+            return { article: null, status: null, finalUrl: "", error: "News index supplied a blocked or unsafe publisher URL.", discovery: article };
+          }
+          const fetched = await fetchPublisherArticle(safeUrl.toString(), fetchImpl, timeoutMs, extraSecrets);
+          return { ...fetched, discovery: article };
+        }));
+        let added = 0;
+        for (const result of articleResults) {
+          const discovery = result.discovery;
+          const fallbackTitle = extractSafeText(discovery.title ?? "", 220, extraSecrets);
+          const headlineDate = discovery.seendate && /^\d{14}$/.test(discovery.seendate)
+            ? Date.UTC(Number(discovery.seendate.slice(0, 4)), Number(discovery.seendate.slice(4, 6)) - 1,
+                Number(discovery.seendate.slice(6, 8)), Number(discovery.seendate.slice(8, 10)),
+                Number(discovery.seendate.slice(10, 12)), Number(discovery.seendate.slice(12, 14)))
             : null;
-          const domain = typeof article.domain === "string" ? article.domain.slice(0, 100) : "publisher unknown";
-          items.push({
-            sourceId,
-            sourceName: "GDELT Global News Index",
-            sourceTier: "public_news",
-            reliabilityScore: 62,
-            title: titleCheck.safe,
-            summary: \`News discovery headline indexed from \${domain}\${article.sourcecountry ? \` (\${article.sourcecountry})\` : ""}. This is a discovery record, not the full article text.\`,
-            sourceUrl: articleUrl,
-            publishedAt,
-            retrievedAt: clock.epochMs,
-            lastVerifiedAt: 0,
-            expiresAt: clock.epochMs + 2 * DAY_MS,
-            confidence: 55,
-            freshnessStatus: "unverified",
-            quarantined: false,
-          });
+
+          if (result.article) {
+            const article = result.article;
+            const words = article.text.split(/\s+/).filter(Boolean).length;
+            items.push({
+              sourceId: "publisher_article_content",
+              sourceName: "Publisher article · " + article.publisherDomain,
+              sourceTier: "public_news",
+              reliabilityScore: 72,
+              title: article.title,
+              summary: article.text.slice(0, 360),
+              articleText: article.text,
+              contentExtracted: true,
+              publisherDomain: article.publisherDomain,
+              articleWordCount: words,
+              sourceUrl: article.canonicalUrl,
+              publishedAt: article.publishedAt ?? headlineDate,
+              retrievedAt: clock.epochMs,
+              lastVerifiedAt: 0,
+              expiresAt: clock.epochMs + 2 * DAY_MS,
+              confidence: 68,
+              freshnessStatus: "unverified",
+              quarantined: false,
+            });
+            attempts.push({
+              sourceId: "publisher_article_content",
+              sourceUrl: article.canonicalUrl,
+              status: "succeeded",
+              resultCount: 1,
+              httpStatus: result.status,
+              errorMessage: null,
+              latencyMs: Date.now() - start,
+              retrievedAt: clock.epochMs,
+            });
+          } else {
+            if (fallbackTitle.safe && !fallbackTitle.blocked) {
+              const domain = typeof discovery.domain === "string" ? discovery.domain.slice(0, 100) : "publisher unknown";
+              const fallbackUrl = safePublicArticleUrl(discovery.url)?.toString();
+              if (fallbackUrl) {
+                items.push({
+                  sourceId,
+                  sourceName: "GDELT headline discovery · " + domain,
+                  sourceTier: "public_news",
+                  reliabilityScore: 55,
+                  title: fallbackTitle.safe,
+                  summary: "Headline only; full article extraction unavailable: " + (result.error ?? "unknown publisher response."),
+                  sourceUrl: fallbackUrl,
+                  publishedAt: headlineDate,
+                  retrievedAt: clock.epochMs,
+                  lastVerifiedAt: 0,
+                  expiresAt: clock.epochMs + 2 * DAY_MS,
+                  confidence: 45,
+                  freshnessStatus: "unverified",
+                  quarantined: false,
+                });
+              }
+            }
+            attempts.push({
+              sourceId: "publisher_article_content",
+              sourceUrl: result.finalUrl || (typeof discovery.url === "string" ? discovery.url : null),
+              status: result.error?.includes("quarantined") ? "blocked_injection" : "failed",
+              resultCount: 0,
+              httpStatus: result.status,
+              errorMessage: result.error ?? "Publisher article extraction failed.",
+              latencyMs: Date.now() - start,
+              retrievedAt: clock.epochMs,
+            });
+          }
           added += 1;
         }
         attempts.push({
@@ -1073,7 +1318,7 @@ export async function retrieveLiveKnowledge(
           status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
           resultCount: added,
           httpStatus: status,
-          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching indexed news articles." : \`HTTP \${status}\`,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching indexed news articles." : "HTTP " + status,
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
@@ -1158,12 +1403,23 @@ export async function retrieveLiveKnowledge(
   }));
 
   const sourceOrder = new Map(selectedIds.map((id, index) => [id, index]));
-  items.sort((a, b) => (sourceOrder.get(a.sourceId) ?? 999) - (sourceOrder.get(b.sourceId) ?? 999));
-  attempts.sort((a, b) => (sourceOrder.get(a.sourceId) ?? 999) - (sourceOrder.get(b.sourceId) ?? 999));
+  const sourceOrderFor = (id: string) =>
+    sourceOrder.get(id) ?? (id === "publisher_article_content" ? sourceOrder.get("gdelt_news") ?? 999 : 999);
+  items.sort((a, b) => sourceOrderFor(a.sourceId) - sourceOrderFor(b.sourceId));
+  attempts.sort((a, b) => sourceOrderFor(a.sourceId) - sourceOrderFor(b.sourceId));
 
   const succeededCount = attempts.filter((a) => a.status === "succeeded").length;
   const failedCount = attempts.filter((a) => a.status === "failed").length;
   const limitedItems = items.slice(0, maxItems);
+  const distinctPublisherCount = new Set(
+    limitedItems
+      .filter((item) => item.contentExtracted && item.publisherDomain)
+      .map((item) => item.publisherDomain)
+  ).size;
+  const researchEvidenceDisclosure = isResearchIntentQuery(trimmedQuery)
+    ? ` Full publisher article text retrieved from ${distinctPublisherCount} distinct publisher(s).` +
+      (distinctPublisherCount < 3 ? " Fewer than three full-text publisher sources were retrieved; findings must be qualified." : "")
+    : "";
 
   const disclosure =
     isEmploymentOpportunityQuery(trimmedQuery) && selectedIds.length === 0
@@ -1171,12 +1427,13 @@ export async function retrieveLiveKnowledge(
       : limitedItems.length > 0
         ? `${succeededCount} free public source(s) responded as of ${clock.isoUtc}` +
           (failedCount > 0 ? ` (${failedCount} failed)` : "") +
-          (quarantinedCount > 0 ? `; quarantined ${quarantinedCount} unsafe hit(s).` : ".")
+          (quarantinedCount > 0 ? `; quarantined ${quarantinedCount} unsafe hit(s).` : ".") +
+          researchEvidenceDisclosure
         : failedCount > 0
-          ? `Live public sources are currently unavailable (${failedCount} source error(s)). No current facts were invented.`
+          ? `Live public sources are currently unavailable (${failedCount} source error(s)). No current facts were invented.` + researchEvidenceDisclosure
           : quarantinedCount > 0
-            ? `All ${quarantinedCount} live result(s) were blocked by prompt-injection quarantine.`
-            : "No authoritative free public source returned matching data for this query.";
+            ? `All ${quarantinedCount} live result(s) were blocked by prompt-injection quarantine.` + researchEvidenceDisclosure
+            : "No authoritative free public source returned matching data for this query." + researchEvidenceDisclosure;
 
   return {
     query: trimmedQuery,

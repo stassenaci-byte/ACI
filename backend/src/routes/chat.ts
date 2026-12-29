@@ -27,6 +27,7 @@ import { retrieveRelevantMemoryContext } from "../ai/memory-retrieval.js";
 import {
   buildKnowledgeAwareSystemInstruction,
   detectTimeSensitiveQuery,
+  isResearchIntentQuery,
   FREE_LIVE_SOURCES,
   formatLiveRetrievalContextBlock,
   getTrustedSystemTime,
@@ -674,16 +675,17 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
         })
       : { items: [], quarantinedCount: 0, contextBlock: "", charCount: 0 };
 
-    // 3b. Dynamic UTC clock & bounded zero-cost live retrieval for time-sensitive queries
+    // 3b. Dynamic UTC clock & bounded zero-cost live retrieval for time-sensitive and explicit research queries
     const clock = getTrustedSystemTime(now);
     const queryIsTimeSensitive = detectTimeSensitiveQuery(prompt);
-    const shouldRetrieveLive = body.auto_live_retrieval !== false && queryIsTimeSensitive;
+    const queryRequestsResearch = isResearchIntentQuery(prompt);
+    const shouldRetrieveLive = body.auto_live_retrieval !== false && (queryIsTimeSensitive || queryRequestsResearch);
     let liveRetrieval: LiveRetrievalResult | null = null;
     if (shouldRetrieveLive) {
       liveRetrieval = await retrieveLiveKnowledge(prompt, {
         fetchImpl: ctx.fetchImpl,
         nowMs: clock.epochMs,
-        maxItems: 4,
+        maxItems: queryRequestsResearch ? 8 : 4,
         extraSecrets: extraSecretList,
       });
       await logKnowledgeRetrievalAttempts(
