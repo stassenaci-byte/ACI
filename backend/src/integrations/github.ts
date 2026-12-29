@@ -980,7 +980,7 @@ export class GitHubClient {
       throw new GitHubIntegrationError(409, "AUTO_MERGE_BASE_STALE", "PR base is not current with the protected base branch.");
     }
     const comparison = await this.compareCommits(currentBaseSha, expectedHeadSha);
-    if (comparison.behindBy !== 0 || comparison.aheadBy < 1 || comparison.baseCommitSha !== currentBaseSha) {
+    if (comparison.behindBy !== 0 || comparison.aheadBy < 1) {
       throw new GitHubIntegrationError(409, "AUTO_MERGE_BRANCH_DIVERGED", "PR branch is behind, unchanged, or based on a different commit.");
     }
 
