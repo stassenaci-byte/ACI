@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyAnchoredTextEdits } from "../src/ai/improvement-patch-edits.js";
+import { buildBoundedSourceContext } from "../src/ai/improvement-analyzer.js";
 
 test("anchored edits preserve all source outside the exact replacement", () => {
   const original = "before\nfunction target() { return 1; }\nafter\n";
@@ -58,4 +59,11 @@ test("anchored edits reject empty and excessive edit sets", () => {
     }))),
     /PATCH_EDITS_INVALID/
   );
+});
+
+test("source context preserves exact multi-line anchors from original files", () => {
+  const original = "function update() {\n  const value = 1;\n  return value;\n}\n";
+  const context = buildBoundedSourceContext([{ path: "backend/src/example.ts", content: original }]);
+  assert.ok(context.includes("function update() {\n  const value = 1;\n  return value;\n}"));
+  assert.ok(!context.includes("1: function update"));
 });
