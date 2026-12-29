@@ -194,7 +194,8 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
       // Commits
       if (path === "/git/commits" && method === "POST") {
         const body = JSON.parse(rawBody ?? "{}") as { message: string };
-        const sha = `commit-fixture-${commitCounter++}`;
+        const sha = commitCounter.toString(16).padStart(40, "0");
+        commitCounter += 1;
         state.commits.push({ sha, branch: "", message: body.message, files: [] });
         return new Response(JSON.stringify({ sha }), { status: 201 });
       }
@@ -239,7 +240,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         if (!pr) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
         return new Response(JSON.stringify({
           ...pr,
-          head: { ref: pr.head, sha: "a".repeat(40) },
+          head: { ref: pr.head, sha: state.branches.get(pr.head) ?? null },
           base: { ref: pr.base, sha: state.baseSha },
         }), { status: 200 });
       }
@@ -323,7 +324,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
                 name: "CI",
                 status: state.ciConclusion === "pending" ? "in_progress" : "completed",
                 conclusion: state.ciConclusion === "pending" ? null : state.ciConclusion,
-                head_sha: "a".repeat(40),
+                head_sha: Array.from(state.branches.values()).at(-1) ?? state.baseSha,
                 html_url: "https://github.com/stassenaci-byte/ACI-fixture/actions/runs/501",
               },
             ],
@@ -552,7 +553,7 @@ test("GitHubClient enforces stale-base conflict detection, supports rename commi
       },
     ],
   });
-  assert.ok(renameRes.commitSha.startsWith("commit-fixture-"));
+  assert.match(renameRes.commitSha, /^[a-f0-9]{40}$/i);
 
   // PR create, get, update
   const createdPr = await client.openPullRequest({
