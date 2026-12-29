@@ -834,6 +834,16 @@ test("stale-base protection rejects moved base branch, moved reused isolated bra
     if (path.startsWith("/git/ref/heads/aci-improve/")) {
       return new Response(JSON.stringify({ object: { sha: liveIsoSha } }), { status: 200 });
     }
+    if (path === "/pulls" && method === "GET") {
+      return new Response(JSON.stringify([{
+        number: 77,
+        html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/77",
+        state: "open",
+        title: "Draft",
+        head: { ref: prHeadBranch, sha: liveIsoSha },
+        base: { ref: "main", sha: liveMainSha },
+      }]), { status: 200 });
+    }
     if (path === "/pulls/77" && method === "GET") {
       return new Response(
         JSON.stringify({
