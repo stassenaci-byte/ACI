@@ -1213,39 +1213,95 @@ export async function retrieveLiveKnowledge(
         const body = data as {
           articles?: Array<{ title?: string; url?: string; seendate?: string; domain?: string; sourcecountry?: string }>;
         } | null;
-        const articles = Array.isArray(body?.articles) ? body.articles : [];
-        let added = 0;
-        for (const article of articles) {
-          if (!article.title || !article.url) continue;
-          const titleCheck = extractSafeText(article.title, 220, extraSecrets);
-          if (titleCheck.blocked) {
-            quarantinedCount += 1;
-            continue;
+        const articles = (Array.isArray(body?.articles) ? body.articles : []).slice(0, 3);
+        const articleResults = await Promise.all(articles.map(async (article) => {
+          if (!article.url || !article.title) {
+            return { article: null, status: null, finalUrl: "", error: "News index result lacked a title or URL.", discovery: article };
           }
-          const articleUrl = safeHttpsSourceUrl(article.url, "");
-          if (!articleUrl) continue;
-          const publishedAt = article.seendate && /^\d{14}$/.test(article.seendate)
-            ? Date.UTC(Number(article.seendate.slice(0, 4)), Number(article.seendate.slice(4, 6)) - 1,
-                Number(article.seendate.slice(6, 8)), Number(article.seendate.slice(8, 10)),
-                Number(article.seendate.slice(10, 12)), Number(article.seendate.slice(12, 14)))
+          const safeUrl = safePublicArticleUrl(article.url);
+          if (!safeUrl) {
+            return { article: null, status: null, finalUrl: "", error: "News index supplied a blocked or unsafe publisher URL.", discovery: article };
+          }
+          const fetched = await fetchPublisherArticle(safeUrl.toString(), fetchImpl, timeoutMs, extraSecrets);
+          return { ...fetched, discovery: article };
+        }));
+        let added = 0;
+        for (const result of articleResults) {
+          const discovery = result.discovery;
+          const fallbackTitle = extractSafeText(discovery.title ?? "", 220, extraSecrets);
+          const headlineDate = discovery.seendate && /^\d{14}$/.test(discovery.seendate)
+            ? Date.UTC(Number(discovery.seendate.slice(0, 4)), Number(discovery.seendate.slice(4, 6)) - 1,
+                Number(discovery.seendate.slice(6, 8)), Number(discovery.seendate.slice(8, 10)),
+                Number(discovery.seendate.slice(10, 12)), Number(discovery.seendate.slice(12, 14)))
             : null;
-          const domain = typeof article.domain === "string" ? article.domain.slice(0, 100) : "publisher unknown";
-          items.push({
-            sourceId,
-            sourceName: "GDELT Global News Index",
-            sourceTier: "public_news",
-            reliabilityScore: 62,
-            title: titleCheck.safe,
-            summary: `News discovery headline indexed from ${domain}${article.sourcecountry ? ` (${article.sourcecountry})` : ""}. This is a discovery record, not the full article text.`,
-            sourceUrl: articleUrl,
-            publishedAt,
-            retrievedAt: clock.epochMs,
-            lastVerifiedAt: 0,
-            expiresAt: clock.epochMs + 2 * DAY_MS,
-            confidence: 55,
-            freshnessStatus: "unverified",
-            quarantined: false,
-          });
+
+          if (result.article) {
+            const article = result.article;
+            const words = article.text.split(/\s+/).filter(Boolean).length;
+            items.push({
+              sourceId: "publisher_article_content",
+              sourceName: "Publisher article · " + article.publisherDomain,
+              sourceTier: "public_news",
+              reliabilityScore: 72,
+              title: article.title,
+              summary: article.text.slice(0, 1_400),
+              articleText: article.text,
+              contentExtracted: true,
+              publisherDomain: article.publisherDomain,
+              articleWordCount: words,
+              sourceUrl: article.canonicalUrl,
+              publishedAt: article.publishedAt ?? headlineDate,
+              retrievedAt: clock.epochMs,
+              lastVerifiedAt: 0,
+              expiresAt: clock.epochMs + 2 * DAY_MS,
+              confidence: 68,
+              freshnessStatus: "unverified",
+              quarantined: false,
+            });
+            attempts.push({
+              sourceId: "publisher_article_content",
+              sourceUrl: article.canonicalUrl,
+              status: "succeeded",
+              resultCount: 1,
+              httpStatus: result.status,
+              errorMessage: null,
+              latencyMs: Date.now() - start,
+              retrievedAt: clock.epochMs,
+            });
+          } else {
+            if (fallbackTitle.safe && !fallbackTitle.blocked) {
+              const domain = typeof discovery.domain === "string" ? discovery.domain.slice(0, 100) : "publisher unknown";
+              const fallbackUrl = safePublicArticleUrl(discovery.url)?.toString();
+              if (fallbackUrl) {
+                items.push({
+                  sourceId,
+                  sourceName: "GDELT headline discovery · " + domain,
+                  sourceTier: "public_news",
+                  reliabilityScore: 55,
+                  title: fallbackTitle.safe,
+                  summary: "Headline only; full article extraction unavailable: " + (result.error ?? "unknown publisher response."),
+                  sourceUrl: fallbackUrl,
+                  publishedAt: headlineDate,
+                  retrievedAt: clock.epochMs,
+                  lastVerifiedAt: 0,
+                  expiresAt: clock.epochMs + 2 * DAY_MS,
+                  confidence: 45,
+                  freshnessStatus: "unverified",
+                  quarantined: false,
+                });
+              }
+            }
+            attempts.push({
+              sourceId: "publisher_article_content",
+              sourceUrl: result.finalUrl || (typeof discovery.url === "string" ? discovery.url : null),
+              status: result.error?.includes("quarantined") ? "blocked_injection" : "failed",
+              resultCount: 0,
+              httpStatus: result.status,
+              errorMessage: result.error ?? "Publisher article extraction failed.",
+              latencyMs: Date.now() - start,
+              retrievedAt: clock.epochMs,
+            });
+          }
           added += 1;
         }
         attempts.push({
@@ -1254,7 +1310,7 @@ export async function retrieveLiveKnowledge(
           status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
           resultCount: added,
           httpStatus: status,
-          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching indexed news articles." : `HTTP ${status}`,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching indexed news articles." : "HTTP " + status,
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
