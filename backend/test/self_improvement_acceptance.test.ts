@@ -575,7 +575,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
           {
             path: "backend/src/helper.ts",
             action: "update",
-            content: "export function computeTimeout(ms: number): number { return Math.max(0, ms); }\n",
+            edits: [{ anchor: "return Math.max(0, ms);", replacement: "return ms < 0 ? 0 : ms;" }],
           },
         ],
       };
@@ -587,7 +587,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
           {
             path: "backend/src/helper.ts",
             action: "update",
-            content: "export function computeTimeout(ms: number): number { return ms < 0 ? 0 : ms; }\n",
+            edits: [{ anchor: "return ms;", replacement: "return Math.max(0, ms);" }],
           },
         ],
       };
@@ -739,7 +739,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
     }),
     env
   );
-  assert.equal(approveRes.status, 200);
+  assert.equal(approveRes.status, 200, `Approval failed for ${proposalId}: ${await approveRes.clone().text()}`);
 
   // Step 7c: Generate & persist validated code patch (grounded in fetched GitHub file)
   const genRes = await handleWorkerRequest(

@@ -463,11 +463,9 @@ export function buildBoundedSourceContext(
     const sanitized = sanitizeSecretText(file.content, options?.extraSecrets ?? []);
     const budget = Math.min(maxCharsPerFile, maxTotalChars - used);
     const snippet = sanitized.slice(0, budget);
-    const numbered = snippet
-      .split("\n")
-      .map((line, idx) => `${idx + 1}: ${line}`)
-      .join("\n");
-    const block = `### FILE: ${file.path}\n${numbered}`;
+    // Keep source text byte-for-byte recognizable so code generation can quote
+    // exact unique anchors that the patch applier can resolve against the original.
+    const block = `### FILE: ${file.path}\n${snippet}`;
     chunks.push(block);
     used += block.length;
   }

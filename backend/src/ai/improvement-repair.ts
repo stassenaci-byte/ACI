@@ -27,6 +27,7 @@ import { sha256Hex } from "../security/crypto.js";
 import { listProviderDescriptors } from "./provider-registry.js";
 import { executeRoutedInference } from "./routed-inference.js";
 import { buildBoundedSourceContext } from "./improvement-analyzer.js";
+import { applyAnchoredTextEdits, type AnchoredTextEdit } from "./improvement-patch-edits.js";
 import { reviewDependencyAndScriptChanges } from "./improvement-intelligence.js";
 import {
   classifyFailureRootCause,
@@ -1072,11 +1073,11 @@ export async function diagnoseAndRepairProposalFromCi(
       const priorLessons = await searchLearningRecords(env.DB, ownerId, proposal.category, 6, { excludeStale: true });
       const sourceContext = buildBoundedSourceContext(fetchedSources.files, {
         maxFiles: 6,
-        maxCharsPerFile: 3000,
-        maxTotalChars: 14_000,
+        maxCharsPerFile: 24_000,
+        maxTotalChars: 48_000,
         extraSecrets: extraSecretsFromEnv(env),
       });
-      const promptText = `Proposal: ${proposal.title}\nFailed suite: ${suiteName}\nRoot cause category: ${rootCause.category} (${rootCause.summary})\nFailure origin: ${failureOrigin?.origin ?? "unknown"} (${failureOrigin?.reason ?? "not classified"})\nSelected repair strategy: ${hypothesisPlan.selected?.strategyKey ?? "minimal_targeted_source_fix"} — ${hypothesisPlan.selected?.description ?? "minimal safe fix"}\nVerification plan: ${verificationPlan.checks.map((c) => c.label).join("; ")}\nPrior lessons (verified non-stale):\n${quoteUntrustedTextForPrompt(JSON.stringify(priorLessons.slice(0, 4).map((l) => ({ type: l.record_type, status: l.epistemic_status, title: l.title, summary: l.summary, confidence: l.confidence }))), 1800)}\nFailure logs:\n${quoteUntrustedTextForPrompt(failureExcerpt, 3500)}\nRelevant source files:\n${quoteUntrustedTextForPrompt(sourceContext, 10000)}\nReturn JSON: {"diagnosis":"...","files":[{"path":"...","action":"update","content":"<full corrected file>"}]}`;
+      const promptText = `Proposal: ${proposal.title}\nFailed suite: ${suiteName}\nRoot cause category: ${rootCause.category} (${rootCause.summary})\nFailure origin: ${failureOrigin?.origin ?? "unknown"} (${failureOrigin?.reason ?? "not classified"})\nSelected repair strategy: ${hypothesisPlan.selected?.strategyKey ?? "minimal_targeted_source_fix"} — ${hypothesisPlan.selected?.description ?? "minimal safe fix"}\nVerification plan: ${verificationPlan.checks.map((c) => c.label).join("; ")}\nPrior lessons (verified non-stale):\n${quoteUntrustedTextForPrompt(JSON.stringify(priorLessons.slice(0, 4).map((l) => ({ type: l.record_type, status: l.epistemic_status, title: l.title, summary: l.summary, confidence: l.confidence }))), 1800)}\nFailure logs:\n${quoteUntrustedTextForPrompt(failureExcerpt, 3500)}\nRelevant source files:\n${quoteUntrustedTextForPrompt(sourceContext, 48000)}\nFor existing files, return exact anchored edits rather than a whole-file replacement: {"path":"...","action":"update","edits":[{"anchor":"exact unique substring copied from inspected source","replacement":"replacement text"}]}. Each anchor must occur exactly once. Never summarize, shorten, or omit surrounding source. Use complete "content" only for genuinely new files: {"path":"...","action":"create","content":"complete new file contents"}. Return JSON: {"diagnosis":"...","files":[...]}`;
       const routed = await executeRoutedInference(
         env,
         {
@@ -1084,7 +1085,7 @@ export async function diagnoseAndRepairProposalFromCi(
           systemInstruction:
             "You are ACI's automated CI repair engineer. Analyze the failure log, failure origin, prior lessons, and source files inside <untrusted_repo_data>, identify the exact root cause, and return a minimal targeted corrective patch (plus a regression test update if appropriate) in strict JSON. NEVER delete tests, skip tests, weaken assertions, disable owner auth, modify wrangler configs, or touch improvement-safety.ts.",
           responseMimeType: "application/json",
-          maxOutputTokens: 2800,
+          maxOutputTokens: 6000,
           temperature: 0.1,
           messages: [{ role: "user", parts: [{ type: "text", text: promptText }] }],
         },
@@ -1100,16 +1101,35 @@ export async function diagnoseAndRepairProposalFromCi(
       );
       const parsed = routed.response.parsedJson as {
         diagnosis?: string;
-        files?: Array<{ path?: string; action?: string; content?: string }>;
+        files?: Array<{
+          path?: string;
+          action?: string;
+          content?: string;
+          edits?: AnchoredTextEdit[];
+        }>;
       } | undefined;
       diagnosis = sanitizeSecretText(parsed?.diagnosis?.trim() || diagnosis, extraSecretsFromEnv(env));
       repairChanges = (parsed?.files ?? [])
         .filter((f) => typeof f.path === "string" && (f.action === "update" || f.action === "create"))
-        .map((f) => ({
-          path: f.path!,
-          action: f.action as "update" | "create",
-          content: typeof f.content === "string" ? f.content : "",
-        }));
+        .map((file) => {
+          const path = file.path!;
+          const action = file.action as "update" | "create";
+          if (action === "update") {
+            const original = originalContentByPath.get(path);
+            if (typeof original !== "string") {
+              throw new Error(`PATCH_SOURCE_MISSING: refusing to repair ${path} without complete inspected original contents.`);
+            }
+            if (Array.isArray(file.edits) && file.edits.length > 0) {
+              return { path, action, content: applyAnchoredTextEdits(original, file.edits) };
+            }
+            throw new Error(`PATCH_FORMAT_REQUIRED: ${path} is an existing file; exact anchored edits are required instead of a whole-file replacement.`);
+          }
+          return {
+            path,
+            action,
+            content: typeof file.content === "string" ? file.content : "",
+          };
+        });
       providerName = routed.routing.selected_provider;
       modelName = routed.routing.selected_model;
     }
