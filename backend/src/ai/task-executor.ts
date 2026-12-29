@@ -65,22 +65,29 @@ export async function recoverExpiredTaskLeases(
   ownerId: string,
   now = Date.now()
 ): Promise<number> {
-  const expired = await db
+  // Read the owner's leases and compare timestamps numerically in application code.
+  // D1/SQLite may return legacy lease timestamps as TEXT; comparing TEXT to a
+  // bound INTEGER can otherwise miss genuinely expired leases.
+  const leases = await db
     .prepare(
-      `SELECT task_id FROM aci_task_leases
-       WHERE owner_id = ? AND leased_until <= ?`
+      `SELECT task_id, leased_until FROM aci_task_leases
+       WHERE owner_id = ?`
     )
-    .bind(ownerId, now)
-    .all<{ task_id: string }>();
+    .bind(ownerId)
+    .all<{ task_id: string; leased_until: number | string }>();
+
+  const expiredTaskIds = leases.results
+    .filter((row) => Number(row.leased_until) <= now)
+    .map((row) => row.task_id);
 
   let recovered = 0;
-  for (const row of expired.results) {
+  for (const taskId of expiredTaskIds) {
     await db
       .prepare("DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ?")
-      .bind(row.task_id, ownerId)
+      .bind(taskId, ownerId)
       .run();
 
-    const task = await getTaskById(db, ownerId, row.task_id);
+    const task = await getTaskById(db, ownerId, taskId);
     if (task && task.status === "running") {
       await db
         .prepare(
