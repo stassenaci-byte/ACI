@@ -1111,3 +1111,12 @@ test("POST /v1/chat/turns automatically retrieves publisher article text for a n
   assert.equal(body.knowledge_attribution?.live_retrieval_attempted, true);
   assert.equal(body.knowledge_attribution?.used_live_sources, true);
 });
+
+
+test("Europe PMC is selected as an independent biomedical research provider", () => {
+  const selected = selectSourcesForQuery("Research public health evidence in Namibia");
+  assert.ok(selected.includes("europe_pmc"));
+  assert.ok(selected.includes("crossref_works"));
+  assert.ok(selected.includes("openalex_works"));
+  assert.ok(selected.includes("gdelt_news"));
+});
