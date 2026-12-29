@@ -247,6 +247,7 @@ export class GitHubClient {
       const fetchRequest = this.fetchImpl;
       const res = await fetchRequest(url.toString(), {
         method: init?.method ?? "GET",
+        redirect: "manual",
         headers: {
           Accept: init?.accept ?? "application/vnd.github+json",
           Authorization: `Bearer ${this.token}`,
@@ -256,9 +257,34 @@ export class GitHubClient {
         signal: controller.signal,
       });
 
-      const text = await res.text();
-      if (!res.ok) {
-        throw mapGitHubError(res.status, text, this.token);
+      // GitHub Actions log downloads redirect to short-lived object-storage URLs.
+      // Never forward the GitHub bearer token to that second host.
+      let response = res;
+      if ([301, 302, 303, 307, 308].includes(res.status)) {
+        const location = res.headers.get("location");
+        if (!location) {
+          throw new GitHubIntegrationError(502, "GITHUB_LOG_REDIRECT_MISSING", "GitHub log download redirect did not include a location.");
+        }
+        let redirectUrl: URL;
+        try {
+          redirectUrl = new URL(location, url);
+        } catch {
+          throw new GitHubIntegrationError(502, "GITHUB_LOG_REDIRECT_INVALID", "GitHub log download redirect URL was invalid.");
+        }
+        if (redirectUrl.protocol !== "https:" || redirectUrl.username || redirectUrl.password) {
+          throw new GitHubIntegrationError(502, "GITHUB_LOG_REDIRECT_BLOCKED", "GitHub log download redirect did not use a safe HTTPS URL.");
+        }
+        response = await fetchRequest(redirectUrl.toString(), {
+          method: "GET",
+          redirect: "follow",
+          headers: { Accept: init?.accept ?? "application/vnd.github+json" },
+          signal: controller.signal,
+        });
+      }
+
+      const text = await response.text();
+      if (!response.ok) {
+        throw mapGitHubError(response.status, text, this.token);
       }
       const cap = init?.maxBytes ?? 64_000;
       return sanitizeSecretText(text.slice(0, cap), [this.token]);
