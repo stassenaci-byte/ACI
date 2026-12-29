@@ -7,6 +7,7 @@
 
 import { upsertProposalDeduplicated } from "../db/improvements.js";
 import { sanitizeSecretText } from "./improvement-safety.js";
+import { shouldRetrieveLiveKnowledgeForChat } from "./knowledge-freshness.js";
 
 export type EvalVerdict = "strong" | "acceptable" | "needs_review" | "weak";
 
@@ -84,6 +85,19 @@ export function evaluateResponseQuality(input: {
     riskScore += 20;
     flags.push("unresolved_placeholder");
     issues.push("Response contains unresolved placeholder markers (TODO/TBD/placeholder).");
+  }
+
+  if (
+    shouldRetrieveLiveKnowledgeForChat(prompt) &&
+    input.sourceCount === 0 &&
+    input.retrievedMemoryCount === 0
+  ) {
+    evidenceScore -= 30;
+    riskScore += 20;
+    flags.push("missing_factual_grounding");
+    issues.push(
+      "Factual or research-style prompt received no retrieved source or relevant memory; the answer must be framed as general model knowledge, not source-backed research."
+    );
   }
 
   if (SOURCE_ASKED_RE.test(prompt) && input.sourceCount === 0 && input.retrievedMemoryCount === 0) {
