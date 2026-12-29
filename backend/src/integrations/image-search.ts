@@ -150,7 +150,7 @@ function computeRelevanceScore(
   license: string
 ): number {
   const normalize = (value: string) => value.toLowerCase().normalize("NFKD")
-    .replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   const qPhrase = normalize(query);
   const titlePhrase = normalize(title);
   const qTokens = Array.from(new Set(qPhrase.split(" ").filter((token) => token.length >= 2)));
