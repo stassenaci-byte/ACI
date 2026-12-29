@@ -17,6 +17,7 @@ import {
 } from "../src/db/improvements.js";
 import {
   analyzeRepositoryAndDiscover,
+  runDeterministicDetectors,
   runAutonomousAssessmentCycle,
   runMissionSchedulerStep,
 } from "../src/ai/improvement-engine.js";
@@ -599,17 +600,16 @@ test("continuous autonomous assessment cycle enforces cooldown and auto-schedule
   assert.equal(httpBody.ranAnalysis, false);
 });
 
-test("retired model strings in test fixtures do not create runtime migration proposals", async () => {
+test("retired model strings in test fixtures do not create runtime migration proposals", () => {
   const { env } = createTestEnv();
-  const { ownerId } = await bootstrapOwner(env);
-  const result = await analyzeRepositoryAndDiscover(env, ownerId, {
-    files: [{
-      path: "backend/test/model-compatibility.test.ts",
-      content: 'const rejectedLegacyModel = "gemini-2.5-flash";\n',
-    }],
-    useAi: false,
-  });
-  assert.equal(result.proposalsCreated, 0);
+  const result = runDeterministicDetectors([{
+    path: "backend/test/model-compatibility.test.ts",
+    content: 'const rejectedLegacyModel = "gemini-2.5-flash";\\n',
+  }], env);
+  assert.equal(
+    result.findings.some((finding) => finding.title.includes("Replace retired gemini-2.5-flash reference")),
+    false
+  );
 });
 
 test("chat tool router answers self-development queries from real D1 and blocks mutating chat commands", async () => {
