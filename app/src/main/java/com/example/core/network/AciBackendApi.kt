@@ -1246,6 +1246,16 @@ interface AciBackendApi {
         @Query("no_cache") noCache: Boolean? = null
     ): Response<ImageSearchResponseDto>
 
+    @Streaming
+    @GET("v1/images/search/stream")
+    suspend fun streamSearchImages(
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 8,
+        @Query("license") license: String = "all",
+        @Query("source") source: String = "all",
+        @Query("no_cache") noCache: Boolean? = null
+    ): Response<ResponseBody>
+
     @POST("v1/images/assess-requirement")
     suspend fun assessImageRequirement(
         @Body request: AssessImageRequirementRequestDto
