@@ -3,7 +3,7 @@
 **Started:** 2026-12-29  
 **Repository baseline:** `main` at `b87ad2b564528077e23bc9e47470633ea97cbf2a`  
 **Cycle branch:** `aci/self-development-cycle-001-20261229`  
-**Status:** Baseline inspection started; live execution not yet verified.
+**Status:** Isolated test Worker deployed; five-minute scheduler heartbeat and all five scheduled phases verified. Code-generation reliability improvement committed and awaiting CI.
 
 ## Purpose
 
@@ -45,6 +45,21 @@ Begin a repeatable, evidence-based self-development cycle. ACI must inspect the 
 - No production Worker, production database, or protected branch is changed.
 - Every capability claim is labelled with its actual evidence state.
 
-## Current limitations
+## Verified execution update — 2026-12-29
 
-This file records a repository-level baseline, not a successful live self-improvement run. The authenticated Worker session and isolated test-environment state have not been exercised as part of this cycle. The first CI result on this branch is still required.
+- Test deployment workflow run 52497847259 completed successfully on commit 0cb7ffafb1e1f0075b4ee39d411bca92de18b36a.
+- Test Worker aci-test is deployed with D1 database aci-test-db; all 14 migrations and live endpoint checks passed.
+- Cloudflare reports the active cron schedule as */5 * * * *.
+- Read-only D1 inspection found 49 scheduler audit events. The latest observed tick recorded scheduler_tick_started, all five phase-completion events, and scheduler_tick_completed with failed_phase_count: 0. Its outcomes were mission=idle, assessment=completed, tasks=completed, knowledge_compaction=completed, opportunities=completed.
+- Backend verification and self-improvement verification workflows both passed on the deployment commit.
+- Follow-up reliability change: structured JSON schema is now supplied for code-generation responses and the output ceiling increased from 3,200 to 8,192 tokens. This is intended to reduce malformed/truncated full-file patches; it is not considered verified until the new CI run passes and a real generated patch is safely validated.
+- Test database snapshot: 19 completed improvement tasks; 4 exhausted; 4 awaiting approval; 1 queued. Proposal states include 7 awaiting approval and 4 blocked. These are test-environment records, not proof that all product capabilities are complete.
+
+## Remaining verification and implementation work
+
+- Run and inspect the new CI results for the code-generation change.
+- Improve task retry classification and diagnostics so invalid model output, provider quota, GitHub permission errors, and stale-base conflicts receive distinct recovery paths.
+- Verify Android unit tests and release build independently; backend green checks do not certify the Android app.
+- Perform capability-specific end-to-end checks for memory, model routing, integrations, creation workflows, mobile companion permissions, and income/opportunity execution.
+- Keep owner approval gates for code changes and keep production deployment, production migrations, and merge decisions owner-controlled.
+- Do not treat this cycle audit as completion of the full ACI vision.
