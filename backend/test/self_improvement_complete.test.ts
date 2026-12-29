@@ -599,6 +599,19 @@ test("continuous autonomous assessment cycle enforces cooldown and auto-schedule
   assert.equal(httpBody.ranAnalysis, false);
 });
 
+test("retired model strings in test fixtures do not create runtime migration proposals", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const result = await analyzeRepositoryAndDiscover(env, ownerId, {
+    files: [{
+      path: "backend/test/model-compatibility.test.ts",
+      content: 'const rejectedLegacyModel = "gemini-2.5-flash";\\n',
+    }],
+    useAi: false,
+  });
+  assert.equal(result.proposalsCreated, 0);
+});
+
 test("chat tool router answers self-development queries from real D1 and blocks mutating chat commands", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwner(env);
