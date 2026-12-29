@@ -263,6 +263,7 @@ test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-refere
     }
     if (url.includes("api.crossref.org/works")) return new Response(JSON.stringify({ message: { items: [] } }), { status: 200 });
     if (url.includes("api.openalex.org/works")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    if (url.includes("api.semanticscholar.org/graph/v1/paper/search")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
     return new Response("unexpected URL", { status: 500 });
   };
 
@@ -311,6 +312,9 @@ test("general research fans out concurrently to scholarly indexes and keeps meta
     if (url.includes("wikidata.org/w/api.php")) {
       return new Response(JSON.stringify({ search: [{ id: "Q1030", label: "Namibia", description: "country in southern Africa" }] }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
+    if (url.includes("api.semanticscholar.org/graph/v1/paper/search")) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     if (url.includes("en.wikipedia.org")) {
       return new Response(JSON.stringify({
         title: "History of Namibia",
@@ -358,10 +362,11 @@ test("Wikidata query normalization, identifier validation, and secret-safe outpu
 
   const requested = new URL(requestedUrl);
   assert.equal(requested.searchParams.get("search"), "Namibia");
-  assert.equal(result.items.length, 1);
-  assert.equal(result.items[0]?.title.includes("PRIVATE_SECRET"), false);
-  assert.equal(result.items[0]?.sourceUrl, "https://www.wikidata.org/entity/Q1030");
-  assert.equal(result.items[0]?.sourceUrl.includes("attacker.example"), false);
+  const wikidataItems = result.items.filter((item) => item.sourceId === "wikidata_entities");
+  assert.equal(wikidataItems.length, 1);
+  assert.equal(wikidataItems[0]?.title.includes("PRIVATE_SECRET"), false);
+  assert.equal(wikidataItems[0]?.sourceUrl, "https://www.wikidata.org/entity/Q1030");
+  assert.equal(wikidataItems[0]?.sourceUrl.includes("attacker.example"), false);
 });
 
 test("AI context includes exact retrieval provenance and every failed attempt without inventing sources", () => {
@@ -1143,9 +1148,9 @@ test("economic statistics questions select World Bank Open Data", () => {
 
 
 test("Semantic Scholar adds independent scholarly records with abstract, authors and publication provenance", async () => {
-  let requestedUrl = "";
+  const requestedUrls = new Set<string>();
   const mockFetch: typeof fetch = async (input) => {
-    requestedUrl = String(input);
+    requestedUrls.add(String(input));
     return new Response(JSON.stringify({
       data: [{
         title: "Renewable energy integration in emerging power systems",
@@ -1161,7 +1166,7 @@ test("Semantic Scholar adds independent scholarly records with abstract, authors
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   const result = await retrieveLiveKnowledge("Research renewable energy integration in Namibia", { fetchImpl: mockFetch });
-  assert.ok(requestedUrl.includes("api.semanticscholar.org/graph/v1/paper/search"));
+  assert.ok([...requestedUrls].some((url) => url.includes("api.semanticscholar.org/graph/v1/paper/search")));
   const item = result.items.find((entry) => entry.sourceId === "semantic_scholar");
   assert.ok(item);
   assert.equal(item?.sourceName, "Semantic Scholar Research Graph");
