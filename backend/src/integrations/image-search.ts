@@ -1,5 +1,5 @@
 export type ImageLicenseFilter = "all" | "commercial" | "public_domain";
-export type ImageSourceFilter = "all" | "openverse" | "wikimedia" | "nasa";
+export type ImageSourceFilter = "all" | "openverse" | "wikimedia" | "nasa" | "loc";
 
 export interface ImageSearchCandidate {
   id: string;
@@ -8,7 +8,7 @@ export interface ImageSearchCandidate {
   original_url: string;
   source_page_url: string;
   source_name: string;
-  provider: "openverse" | "wikimedia" | "nasa";
+  provider: "openverse" | "wikimedia" | "nasa" | "loc";
   creator: string | null;
   license: string;
   license_url: string | null;
@@ -501,9 +501,78 @@ async function searchNasaImages(query: string, limit: number, fetchImpl: typeof 
   return out;
 }
 
+interface LocSearchItem {
+  id?: string;
+  title?: string;
+  date?: string;
+  description?: string[];
+  image_url?: string[];
+  rights?: string;
+  rights_advisory?: number;
+  contributor?: string[];
+}
+
+async function searchLibraryOfCongress(
+  query: string,
+  limit: number,
+  licenseFilter: ImageLicenseFilter,
+  fetchImpl: typeof fetch
+): Promise<ImageSearchCandidate[]> {
+  const url = new URL("https://www.loc.gov/photos/");
+  url.searchParams.set("q", query.slice(0, 120));
+  url.searchParams.set("fo", "json");
+  url.searchParams.set("at", "results");
+  url.searchParams.set("c", String(Math.min(20, Math.max(6, limit * 2))));
+  const json = await fetchJsonWithTimeout(url.toString(), fetchImpl) as { results?: LocSearchItem[] };
+  const out: ImageSearchCandidate[] = [];
+  for (const item of json.results ?? []) {
+    const urls = Array.isArray(item.image_url)
+      ? item.image_url.map((value) => value.startsWith("//") ? "https:" + value : value)
+      : [];
+    const valid = urls.filter((value) => {
+      const safe = isSafeHttpsUrl(value);
+      return Boolean(safe && isRenderableRasterImageUrl(safe));
+    });
+    if (valid.length === 0) continue;
+    const thumbnail = isSafeHttpsUrl(valid[0]);
+    const original = isSafeHttpsUrl(valid[valid.length - 1]);
+    const sourcePage = isSafeHttpsUrl(item.id);
+    if (!thumbnail || !original || !sourcePage) continue;
+    const rights = (item.rights ?? "").trim().slice(0, 160) || "Rights status not stated; check item record";
+    const normalizedRights = rights.toLowerCase();
+    const publicDomain = /public domain|no known restrictions|no known copyright restrictions|cc0/i.test(normalizedRights);
+    const commercialFriendly = publicDomain || /creative commons.*(?:by|zero)|cc-by/i.test(normalizedRights);
+    const license = publicDomain ? "Public domain (verify item record)" : rights;
+    if (!matchesLicenseFilter(license, licenseFilter)) continue;
+    const title = (item.title?.trim() || query).slice(0, 140);
+    const creator = item.contributor?.filter(Boolean).join("; ").slice(0, 100) || null;
+    const tags = (item.description ?? []).flatMap((entry) => entry.split(/[^a-z0-9]+/i))
+      .filter((word) => word.length > 3).slice(0, 12);
+    out.push({
+      id: "loc_" + sourcePage.pathname.split("/").filter(Boolean).pop(),
+      title,
+      thumbnail_url: thumbnail,
+      original_url: original,
+      source_page_url: sourcePage,
+      source_name: "Library of Congress",
+      provider: "loc",
+      creator,
+      license,
+      license_url: "https://www.loc.gov/rr/print/ is the rights and access guidance",
+      attribution: title + (creator ? " · " + creator : "") + " · Library of Congress; check item rights statement",
+      width: null,
+      height: null,
+      tags,
+      commercial_friendly: commercialFriendly,
+      relevance_score: computeRelevanceScore(query, title, tags, null, null, license),
+    });
+  }
+  return out;
+}
+
 function buildCacheKey(query: string, license: ImageLicenseFilter, source: ImageSourceFilter): string {
   const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
-  return `multi-provider-v3:${source}:${license}:${normalized}`;
+  return `multi-provider-v4:${source}:${license}:${normalized}`;
 }
 
 export async function searchPublicImages(
@@ -587,14 +656,16 @@ export async function searchPublicImages(
   const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "openverse";
   const shouldTryWikimedia = sourceFilter === "all" || sourceFilter === "wikimedia";
   const shouldTryNasa = sourceFilter === "all" || sourceFilter === "nasa";
+  const shouldTryLoc = sourceFilter === "all" || sourceFilter === "loc";
 
   // "all" means a genuine multi-provider search, not a sequential fallback that
   // stops once the first provider fills the requested count.
   if (shouldTryOpenverse) providersQueried.push("openverse");
   if (shouldTryWikimedia) providersQueried.push("wikimedia");
   if (shouldTryNasa) providersQueried.push("nasa");
+  if (shouldTryLoc) providersQueried.push("loc");
 
-  const [openverseResult, wikimediaResult, nasaResult] = await Promise.all([
+  const [openverseResult, wikimediaResult, nasaResult, locResult] = await Promise.all([
     shouldTryOpenverse
       ? searchOpenverse(query, limit, licenseFilter, fetchImpl).then(
           (value) => ({ value, error: null as unknown }),
@@ -613,9 +684,15 @@ export async function searchPublicImages(
           (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
         )
       : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
+    shouldTryLoc
+      ? searchLibraryOfCongress(query, limit, licenseFilter, fetchImpl).then(
+          (value) => ({ value, error: null as unknown }),
+          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+        )
+      : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
   ]);
 
-  candidates = candidates.concat(openverseResult.value, wikimediaResult.value, nasaResult.value);
+  candidates = candidates.concat(openverseResult.value, wikimediaResult.value, nasaResult.value, locResult.value);
   if (openverseResult.error) {
     const err = openverseResult.error;
     warnings.push(
@@ -632,6 +709,11 @@ export async function searchPublicImages(
   if (nasaResult.error) {
     const err = nasaResult.error;
     warnings.push(`NASA image search unavailable (${err instanceof Error ? err.message : "network error"}).`);
+  }
+
+  if (locResult.error) {
+    const err = locResult.error;
+    warnings.push(`Library of Congress image search unavailable (${err instanceof Error ? err.message : "network error"}).`);
   }
 
   // Deduplicate by original URL and sort by relevance.
@@ -651,7 +733,7 @@ export async function searchPublicImages(
     queue.push(candidate);
     providerQueues.set(candidate.provider, queue);
   }
-  const providerOrder = ["openverse", "wikimedia", "nasa"].filter((provider) => providerQueues.has(provider));
+  const providerOrder = ["openverse", "wikimedia", "nasa", "loc"].filter((provider) => providerQueues.has(provider));
   const balanced: ImageSearchCandidate[] = [];
   let remaining = true;
   while (remaining) {
