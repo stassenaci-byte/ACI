@@ -1,5 +1,5 @@
 export type ImageLicenseFilter = "all" | "commercial" | "public_domain";
-export type ImageSourceFilter = "all" | "openverse" | "wikimedia";
+export type ImageSourceFilter = "all" | "openverse" | "wikimedia" | "nasa";
 
 export interface ImageSearchCandidate {
   id: string;
@@ -8,7 +8,7 @@ export interface ImageSearchCandidate {
   original_url: string;
   source_page_url: string;
   source_name: string;
-  provider: "openverse" | "wikimedia";
+  provider: "openverse" | "wikimedia" | "nasa";
   creator: string | null;
   license: string;
   license_url: string | null;
@@ -476,9 +476,36 @@ async function searchWikimediaCommons(
   return out;
 }
 
+async function searchNasaImages(query: string, limit: number, fetchImpl: typeof fetch): Promise<ImageSearchCandidate[]> {
+  const url = new URL("https://images-api.nasa.gov/search");
+  url.searchParams.set("q", query.slice(0, 120));
+  url.searchParams.set("media_type", "image");
+  url.searchParams.set("page_size", String(Math.min(20, limit * 2)));
+  const response = await fetchWithTimeout(url.toString(), fetchImpl, FETCH_TIMEOUT_MS);
+  if (!response.ok) throw new Error(`NASA Images HTTP ${response.status}`);
+  const json = await response.json() as { collection?: { items?: Array<{ data?: Array<{ nasa_id?: string; title?: string; description?: string; date_created?: string }>; links?: Array<{ href?: string; rel?: string }> }> } };
+  const out: ImageSearchCandidate[] = [];
+  for (const item of json.collection?.items ?? []) {
+    const meta = item.data?.[0];
+    const original = isSafeHttpsUrl(item.links?.find((link) => link.rel === "preview")?.href);
+    if (!meta?.nasa_id || !original || !isRenderableRasterImageUrl(original)) continue;
+    const title = (meta.title ?? query).slice(0, 140);
+    const tags = (meta.description ?? "").split(/[^a-z0-9]+/i).filter((word) => word.length > 3).slice(0, 12);
+    out.push({
+      id: `nasa_${meta.nasa_id}`, title, thumbnail_url: original, original_url: original,
+      source_page_url: `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id)}`,
+      source_name: "NASA Image and Video Library", provider: "nasa", creator: null,
+      license: "NASA media usage terms", license_url: "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+      attribution: `${title} — NASA`, width: null, height: null, tags,
+      commercial_friendly: false, relevance_score: computeRelevanceScore(query, title, tags, null, null, "NASA"),
+    });
+  }
+  return out;
+}
+
 function buildCacheKey(query: string, license: ImageLicenseFilter, source: ImageSourceFilter): string {
   const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
-  return `multi-provider-v2:${source}:${license}:${normalized}`;
+  return `multi-provider-v3:${source}:${license}:${normalized}`;
 }
 
 export async function searchPublicImages(
@@ -561,13 +588,15 @@ export async function searchPublicImages(
 
   const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "openverse";
   const shouldTryWikimedia = sourceFilter === "all" || sourceFilter === "wikimedia";
+  const shouldTryNasa = sourceFilter === "all" || sourceFilter === "nasa";
 
   // "all" means a genuine multi-provider search, not a sequential fallback that
   // stops once the first provider fills the requested count.
   if (shouldTryOpenverse) providersQueried.push("openverse");
   if (shouldTryWikimedia) providersQueried.push("wikimedia");
+  if (shouldTryNasa) providersQueried.push("nasa");
 
-  const [openverseResult, wikimediaResult] = await Promise.all([
+  const [openverseResult, wikimediaResult, nasaResult] = await Promise.all([
     shouldTryOpenverse
       ? searchOpenverse(query, limit, licenseFilter, fetchImpl).then(
           (value) => ({ value, error: null as unknown }),
@@ -580,9 +609,15 @@ export async function searchPublicImages(
           (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
         )
       : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
+    shouldTryNasa
+      ? searchNasaImages(query, limit, fetchImpl).then(
+          (value) => ({ value, error: null as unknown }),
+          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+        )
+      : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
   ]);
 
-  candidates = candidates.concat(openverseResult.value, wikimediaResult.value);
+  candidates = candidates.concat(openverseResult.value, wikimediaResult.value, nasaResult.value);
   if (openverseResult.error) {
     const err = openverseResult.error;
     warnings.push(
@@ -594,6 +629,11 @@ export async function searchPublicImages(
     warnings.push(
       `Wikimedia Commons search unavailable (${err instanceof Error ? err.message : "network error"}).`
     );
+  }
+
+  if (nasaResult.error) {
+    const err = nasaResult.error;
+    warnings.push(`NASA image search unavailable (${err instanceof Error ? err.message : "network error"}).`);
   }
 
   // Deduplicate by original URL and sort by relevance.
@@ -613,7 +653,7 @@ export async function searchPublicImages(
     queue.push(candidate);
     providerQueues.set(candidate.provider, queue);
   }
-  const providerOrder = ["openverse", "wikimedia"].filter((provider) => providerQueues.has(provider));
+  const providerOrder = ["openverse", "wikimedia", "nasa"].filter((provider) => providerQueues.has(provider));
   const balanced: ImageSearchCandidate[] = [];
   let remaining = true;
   while (remaining) {
