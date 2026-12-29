@@ -555,3 +555,21 @@ test("commercial image filter accepts explicit CC BY and rejects vague attributi
   });
   assert.deepEqual(result.candidates.map((candidate) => candidate.id), ["ov_ccby"]);
 });
+
+
+test("NASA media is not represented as commercially cleared without item-level license evidence", async () => {
+  const { env } = createTestEnv();
+  let called = false;
+  const result = await searchPublicImages(env.DB, {
+    query: "Apollo mission",
+    source: "nasa",
+    license: "commercial",
+    bypassCache: true,
+    fetchImpl: async () => {
+      called = true;
+      return new Response(JSON.stringify({ collection: { items: [] } }), { status: 200 });
+    }
+  });
+  assert.equal(called, false);
+  assert.equal(result.candidates.length, 0);
+});
