@@ -66,9 +66,14 @@ jobs:
       - run: npx wrangler deploy --config wrangler.storage.toml --dry-run
 
   deploy-and-verify-cloudflare:
-    name: Manual Deploy & Post-Deploy Verification (with Safe Rollback)
+    name: CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)
     needs: backend-ci-checks
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    # Routine main-branch pushes deploy only after the full backend CI job passes.
+    # Push-triggered runs use the safe defaults: no D1 migrations, no R2, strict health verification.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    concurrency:
+      group: aci-production-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     defaults:
       run:
