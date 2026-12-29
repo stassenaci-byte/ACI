@@ -1461,6 +1461,8 @@ export async function submitProposalPullRequest(
     prBody?: string;
     expectedBaseSha?: string;
     expectedBranchHeadSha?: string;
+    taskId?: string;
+    taskLeaseOwner?: string | null;
     fetchImpl?: typeof fetch;
   }
 ): Promise<{
@@ -1521,6 +1523,32 @@ export async function submitProposalPullRequest(
     })),
   }));
   const commitMarker = `ACI-Operation: ${operationDigest}`;
+  const persistTaskCheckpoint = async (checkpoint: Record<string, unknown>) => {
+    if (!params.taskId) return;
+    if (!params.taskLeaseOwner) {
+      throw new GitHubIntegrationError(409, "TASK_LEASE_LOST", "Cannot checkpoint a GitHub operation without its task lease owner.");
+    }
+    const checkpointNow = Date.now();
+    const update = await env.DB
+      .prepare(
+        `UPDATE improvement_tasks
+         SET checkpoint_json = ?, updated_at = ?
+         WHERE id = ? AND owner_id = ? AND status = 'running'
+           AND lease_owner = ? AND locked_until > ?`
+      )
+      .bind(
+        JSON.stringify({ stage: "submit_pr", operation_digest: operationDigest, branch_name: branchName, ...checkpoint }),
+        checkpointNow,
+        params.taskId,
+        ownerId,
+        params.taskLeaseOwner,
+        checkpointNow
+      )
+      .run();
+    if (Number(update.meta?.changes ?? 0) !== 1) {
+      throw new GitHubIntegrationError(409, "TASK_LEASE_LOST", "Task lease changed before the GitHub operation checkpoint could be saved.");
+    }
+  };
   let recoveredCommitSha: string | null = null;
   let branchWasAbsentAtValidation = false;
 
@@ -1669,6 +1697,12 @@ export async function submitProposalPullRequest(
 
   const lockHeartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, leaseOwner, 90_000);
   try {
+    await persistTaskCheckpoint({
+      phase: "prepared",
+      commit_marker: commitMarker,
+      expected_base_sha: expectedBaseSha ?? null,
+      expected_branch_head_sha: expectedBranchHeadSha ?? null,
+    });
     const client = new GitHubClient(env, params.fetchImpl ?? fetch);
     await client.verifyRepositoryIdentity();
 
@@ -1747,6 +1781,12 @@ export async function submitProposalPullRequest(
           extraSecrets: extraSecretsFromEnv(env),
         });
 
+    await persistTaskCheckpoint({
+      phase: "commit_created",
+      commit_sha: commit.commitSha,
+      commit_recovered: Boolean(recoveredCommitSha),
+    });
+
     const prBody =
       params.prBody ??
       `## Automated Improvement Proposal\n\n- **Category:** ${proposal.category}\n- **Risk:** ${proposal.risk_level}\n- **Base SHA:** \`${liveBaseSha.slice(0, 7)}\`\n- **Commit:** \`${commit.commitSha.slice(0, 7)}\`\n- **Acceptance criteria:** ${proposal.acceptance_criteria}\n- **Verification:** ${proposal.verification_method}\n\n> Draft PR created on an isolated \`aci-improve/\` branch. Requires owner review before merging.`;
@@ -1768,6 +1808,14 @@ export async function submitProposalPullRequest(
           body: prBody,
           draft: true,
         });
+
+    await persistTaskCheckpoint({
+      phase: "pull_request_created",
+      commit_sha: commit.commitSha,
+      pr_number: pr.number,
+      pr_url: pr.url,
+      pr_updated: prUpdated,
+    });
 
     const codeChangeId = await recordCodeChange(env.DB, {
       ownerId,
@@ -2137,6 +2185,8 @@ export async function runMissionSchedulerStep(
         return pauseForGate(`Owner approval required before submitting PR for "${proposal.title}".`);
       }
       const pr = await submitProposalPullRequest(env, ownerId, task.proposal_id, {
+        taskId: task.id,
+        taskLeaseOwner: task.lease_owner,
         fetchImpl: options?.fetchImpl,
       });
       await enqueueNext("verify", proposal.target_files);
