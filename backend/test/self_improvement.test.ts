@@ -702,3 +702,57 @@ test("repository inventory requires explicit live runtime evidence before markin
   });
   assert.equal(withProbe.find((item) => item.key === "chat_tool_router")?.status, "verified_operational");
 });
+
+test("capability inventory requires commit-bound passing test evidence", () => {
+  const paths = new Set([
+    "backend/src/ai/improvement-engine.ts",
+    "backend/src/ai/improvement-safety.ts",
+    "backend/src/routes/improvements.ts",
+    "backend/migrations/0004_self_improvement_proposals.sql",
+    "app/src/main/java/com/example/ui/screens/SelfImprovementScreen.kt",
+    "backend/test/self_improvement.test.ts",
+    "app/src/test/java/com/example/SelfImprovementAndroidTest.kt",
+  ]);
+  const baseline = buildCapabilityInventoryFromPaths(paths, {
+    githubConfigured: true,
+    geminiConfigured: true,
+    hasLiveRuntimeProbe: false,
+    expectedCommitSha: "commit-a",
+  }).find((item) => item.key === "self_improvement_engine");
+  assert.equal(baseline?.status, "implemented");
+  assert.match(String(baseline?.notes), /no passing test-run evidence/i);
+
+  const passing = buildCapabilityInventoryFromPaths(paths, {
+    githubConfigured: true,
+    geminiConfigured: true,
+    hasLiveRuntimeProbe: false,
+    expectedCommitSha: "commit-a",
+    testEvidence: {
+      commitSha: "commit-a",
+      runId: "run-123",
+      conclusion: "success",
+      testedPaths: [
+        "backend/test/self_improvement.test.ts",
+        "app/src/test/java/com/example/SelfImprovementAndroidTest.kt",
+      ],
+    },
+  }).find((item) => item.key === "self_improvement_engine");
+  assert.equal(passing?.status, "tested");
+
+  const stale = buildCapabilityInventoryFromPaths(paths, {
+    githubConfigured: true,
+    geminiConfigured: true,
+    hasLiveRuntimeProbe: false,
+    expectedCommitSha: "commit-b",
+    testEvidence: {
+      commitSha: "commit-a",
+      runId: "run-123",
+      conclusion: "success",
+      testedPaths: [
+        "backend/test/self_improvement.test.ts",
+        "app/src/test/java/com/example/SelfImprovementAndroidTest.kt",
+      ],
+    },
+  }).find((item) => item.key === "self_improvement_engine");
+  assert.equal(stale?.status, "implemented");
+});
