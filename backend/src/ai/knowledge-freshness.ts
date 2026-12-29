@@ -154,6 +154,15 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     reliabilityScore: 88,
   },
   {
+    id: "gdelt_news",
+    name: "GDELT Global News Index",
+    categories: ["research", "news", "current_events", "global"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "api.gdeltproject.org",
+    reliabilityScore: 62,
+  },
+  {
     id: "hacker_news_algolia",
     name: "Hacker News Algolia",
     categories: ["news", "tech", "current_events", "releases"],
@@ -268,6 +277,7 @@ export function buildKnowledgeAwareSystemInstruction(params: {
     "CRITICAL PROVENANCE RULE: Never invent, infer, substitute, or add a source name, URL, title, publication, reliability score, retrieval, or failure that is not explicitly present in the supplied live retrieval records. Cite a publisher only when that exact source appears as a retrieved item in this turn.",
     "Report three separate counts: retrieved item records, distinct source IDs represented among those items, and retrieval attempts. Never conflate them. Do not count sources mentioned in the user's question or known only from model training. Do not claim a source was attempted or failed unless a matching attempt record is supplied.",
     "A successful HTTP retrieval proves only that content was fetched. It does NOT independently verify factual accuracy. Treat encyclopedia summaries and public discussions as unverified unless independent source records support the same specific claim.",
+    "For explicit research, investigation, comparison, or report requests, use multiple relevant providers and seek at least three independent publisher sources when available. Wikipedia is background context only and must never be the sole evidence base. Crossref/OpenAlex records are scholarly discovery metadata, not proof of a claim; Wikidata is entity metadata, not independent narrative evidence. GDELT headlines are discovery leads, not full article evidence. If fewer than three independent publisher sources are actually retrieved, state that limitation clearly and do not pad the source count.",
     "Do not present internal reliability heuristics or confidence values as externally validated percentages or ratings. Do not manufacture numerical reliability scores.",
     "Compare supplied source text claim by claim. Call a claim corroborated only when at least two distinct retrieved sources explicitly support that same claim. Entity metadata, including Wikidata, is not narrative corroboration.",
     "Report failed, empty, and quarantined attempts only from explicit retrieval audit records. Distinguish failed requests from successful requests that returned no matching item.",
@@ -372,45 +382,54 @@ export function isEmploymentOpportunityQuery(query: string): boolean {
   return EMPLOYMENT_OPPORTUNITY_QUERY_RE.test(query.trim());
 }
 
+const RESEARCH_INTENT_RE = /\\b(?:research|investigat(?:e|ion)|compare|comparison|analy[sz]e|analysis|report|survey|literature review|evidence|sources|deep dive|pros and cons|pros\\s*&\\s*cons)\\b/i;
+
+export function isResearchIntentQuery(query: string): boolean {
+  return RESEARCH_INTENT_RE.test(query.trim());
+}
+
 function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
   if (sourceId === "npm_registry") return KNOWN_NPM_PACKAGES.some(([re]) => re.test(query));
-  if (sourceId === "github_releases") return KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\brelease\b/i.test(query);
+  if (sourceId === "github_releases") return KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\\brelease\\b/i.test(query);
   if (sourceId === "frankfurter_fx") return parseCurrencyPair(query) !== null;
-  if (sourceId === "hacker_news_algolia") return /\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query);
+  if (sourceId === "hacker_news_algolia") return /\\b(?:news|today|latest|recent|update|announcement|launch)\\b/i.test(query);
+  if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\\b(?:news|today|latest|recent|current events)\\b/i.test(query);
   return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"].includes(sourceId);
 }
 
 export function selectSourcesForQuery(query: string, requestedSources?: string[]): string[] {
-  // The current allowlist has no employment/job-board provider. Never route these
-  // requests into unrelated registries or scholarly metadata, even if a caller
-  // supplies an incompatible source ID.
+  // Do not route employment requests into unrelated registries; no job-board adapter is configured.
   if (isEmploymentOpportunityQuery(query)) return [];
 
   const validIds = new Set(FREE_LIVE_SOURCES.map((s) => s.id));
-  if (requestedSources && requestedSources.length > 0) {
-    const filtered = requestedSources.filter((id) => validIds.has(id) && isSourceRelevantToQuery(id, query));
-    if (filtered.length > 0) return filtered.slice(0, FREE_LIVE_SOURCES.length);
-  }
-
+  const relevantRequested = (requestedSources ?? []).filter(
+    (id) => validIds.has(id) && isSourceRelevantToQuery(id, query)
+  );
   const chosen: string[] = [];
   if (parseCurrencyPair(query)) chosen.push("frankfurter_fx");
   if (KNOWN_NPM_PACKAGES.some(([re]) => re.test(query))) chosen.push("npm_registry");
-  if (KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\brelease\b/i.test(query)) {
+  if (KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\\brelease\\b/i.test(query)) {
     chosen.push("github_releases");
   }
-  if (/\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query)) {
+  if (/\\b(?:news|today|latest|recent|update|announcement|launch)\\b/i.test(query)) {
     chosen.push("hacker_news_algolia");
   }
+
+  const researchIntent = isResearchIntentQuery(query);
   const generalKnowledgeQuery =
-    /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
-  if (chosen.length === 0 || generalKnowledgeQuery) {
+    /\\b(?:who|what|explain|history|define|overview|tell me about|background)\\b/i.test(query);
+  if (researchIntent) {
+    chosen.push("wikipedia_rest", "crossref_works", "openalex_works", "gdelt_news");
+  } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
-  if (generalKnowledgeQuery) chosen.push("crossref_works", "openalex_works");
+  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");
+
+  // Explicitly requested providers may add coverage but cannot suppress research defaults.
+  chosen.push(...relevantRequested);
   return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
-
 function extractSafeText(text: string, maxLen: number, extraSecrets: string[]): { safe: string; blocked: boolean } {
   const cleaned = sanitizeSecretText(text.replace(/[\r\n\t]+/g, " ").trim(), extraSecrets).slice(0, maxLen);
   if (!cleaned) return { safe: "", blocked: false };
