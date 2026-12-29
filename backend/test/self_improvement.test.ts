@@ -18,7 +18,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
+import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, markGitHubPullRequestReadyForReview, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { buildBoundedSourceContext } from "../src/ai/improvement-analyzer.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
@@ -330,33 +330,22 @@ test("verified routine merge fails closed for draft PRs before any merge request
   assert.equal(calls, 1, "must stop before comparing branches or attempting a merge");
 });
 
-test("GitHubClient promotes a verified draft PR to ready-for-review", async () => {
+test("scheduler promotes a verified draft PR to ready-for-review", async () => {
   const { env } = createTestEnv({
     GITHUB_TOKEN: "test-gh-token-placeholder",
     GITHUB_REPO: "stassenaci-byte/ACI",
     GITHUB_BASE_BRANCH: "main",
   });
-  const calls: Array<{ url: string; method: string }> = [];
+  let calledUrl = "";
+  let calledMethod = "";
   const fetchImpl: typeof fetch = async (input, init) => {
-    const url = String(input);
-    const method = String(init?.method ?? "GET");
-    calls.push({ url, method });
-    return new Response(JSON.stringify({
-      number: 7,
-      html_url: "https://github.com/stassenaci-byte/ACI/pull/7",
-      state: "open",
-      title: "Draft improvement",
-      draft: true,
-      head: { ref: "aci-improve/safe-change-abc123", sha: "a".repeat(40) },
-      base: { ref: "main", sha: "b".repeat(40) },
-    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    calledUrl = String(input);
+    calledMethod = String(init?.method ?? "GET");
+    return new Response("", { status: 204 });
   };
-  const client = new GitHubClient(env, fetchImpl);
-  await client.markPullRequestReadyForReview(7);
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0]?.method, "GET");
-  assert.equal(calls[1]?.method, "POST");
-  assert.ok(calls[1]?.url.endsWith("/pulls/7/ready_for_review"));
+  await markGitHubPullRequestReadyForReview(env, 7, fetchImpl);
+  assert.equal(calledMethod, "POST");
+  assert.ok(calledUrl.endsWith("/repos/stassenaci-byte/ACI/pulls/7/ready_for_review"));
 });
 
 test("GitHubClient refuses automated merges into protected branches", async () => {
