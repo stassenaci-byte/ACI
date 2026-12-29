@@ -1529,13 +1529,6 @@ export async function submitProposalPullRequest(
   // the same source-integrity checks as freshly generated patches.
   const sourceClient = new GitHubClient(env, params.fetchImpl ?? fetch);
   const liveBaseShaForValidation = await sourceClient.getBranchHeadSha(sourceClient.baseBranch);
-  if (expectedBaseSha && liveBaseShaForValidation !== expectedBaseSha) {
-    throw new GitHubIntegrationError(
-      409,
-      "GITHUB_STALE_BASE_CONFLICT",
-      `Base branch moved from ${expectedBaseSha.slice(0, 7)} to ${liveBaseShaForValidation.slice(0, 7)} before final patch validation. Re-generate against the latest source.`
-    );
-  }
   expectedBaseSha = expectedBaseSha ?? liveBaseShaForValidation;
   let submitSourceRef = sourceClient.baseBranch;
   if (branchName) {
@@ -1584,6 +1577,13 @@ export async function submitProposalPullRequest(
         );
       }
     }
+  }
+  if (expectedBaseSha && liveBaseShaForValidation !== expectedBaseSha && !recoveredCommitSha) {
+    throw new GitHubIntegrationError(
+      409,
+      "GITHUB_STALE_BASE_CONFLICT",
+      `Base branch moved from ${expectedBaseSha.slice(0, 7)} to ${liveBaseShaForValidation.slice(0, 7)} before final patch validation. Re-generate against the latest source.`
+    );
   }
   const submitTree = recoveredCommitSha
     ? await sourceClient.getRepoTreeAtCommit(submitSourceRef, branchName)
@@ -1676,7 +1676,7 @@ export async function submitProposalPullRequest(
     const liveBaseSha = await client.getBranchHeadSha(client.baseBranch);
 
     // ALWAYS verify base branch SHA when expectedBaseSha is known (even when reusing an existing isolated branch!)
-    if (expectedBaseSha && liveBaseSha !== expectedBaseSha) {
+    if (expectedBaseSha && liveBaseSha !== expectedBaseSha && !recoveredCommitSha) {
       throw new GitHubIntegrationError(
         409,
         "GITHUB_STALE_BASE_CONFLICT",
