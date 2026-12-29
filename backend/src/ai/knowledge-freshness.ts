@@ -455,7 +455,10 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
-    chosen.push("gdelt_news", "crossref_works", "openalex_works", "semantic_scholar", "arxiv_papers", "wikipedia_rest");
+    chosen.push("gdelt_news", "crossref_works", "openalex_works", "semantic_scholar", "wikipedia_rest");
+    if (/\b(?:machine learning|artificial intelligence|computer science|computer vision|neural network|robotics|algorithm|physics|quantum|mathematics|astrophysics|astronomy|climate modelling)\b/i.test(query)) {
+      chosen.push("arxiv_papers");
+    }
   } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
