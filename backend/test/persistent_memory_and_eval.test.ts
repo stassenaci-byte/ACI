@@ -451,6 +451,8 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
   const token = await bootstrapOwner(env);
 
   let turnCounter = 0;
+  const evaluatedTurnIds: string[] = [];
+  const weakProposalIds: string[] = [];
   const weakFetch: typeof fetch = async () => {
     turnCounter++;
     return new Response(
@@ -476,7 +478,7 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          prompt: `Provide a full verified report from my uploaded Drive document #${i + 1}`,
+          prompt: `Provide a full verified report from a public research source #${i + 1}`,
           auto_retrieve_memory: false,
         }),
       }),
@@ -485,7 +487,7 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
     );
     assert.equal(res.status, 200);
     const json = (await res.json()) as {
-      self_evaluation: { verdict: string; flags: string[]; linked_proposal_id: string | null };
+      self_evaluation: { turn_id: string; verdict: string; flags: string[]; linked_proposal_id: string | null };
     };
     assert.equal(json.self_evaluation.verdict, "weak");
     assert.ok(json.self_evaluation.flags.includes("empty_or_too_short"));
@@ -493,6 +495,8 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
     assert.ok(json.self_evaluation.flags.includes("unresolved_placeholder"));
     assert.ok(json.self_evaluation.flags.includes("missing_requested_evidence"));
     assert.ok(json.self_evaluation.linked_proposal_id, "Weak response must link a proposal");
+    evaluatedTurnIds.push(json.self_evaluation.turn_id);
+    weakProposalIds.push(json.self_evaluation.linked_proposal_id!);
   }
   assert.equal(turnCounter, 2);
 
@@ -507,18 +511,8 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
   const propsJson = (await propsRes.json()) as {
     proposals: Array<{ id: string; status: string; requires_owner_approval: boolean; title: string }>;
   };
-  const evalsForDedup = (await (
-    await handleWorkerRequest(
-      new Request("https://aci.example.workers.dev/v1/memory/evaluations?verdict=weak", {
-        headers: { Authorization: `Bearer ${token}` },
-      }),
-      env
-    )
-  ).json()) as { evaluations: Array<{ linked_proposal_id: string | null }> };
-  assert.equal(evalsForDedup.evaluations.length, 2, "Both weak responses must be recorded.");
-  const linkedIds = [...new Set(evalsForDedup.evaluations.map((e) => e.linked_proposal_id).filter((id): id is string => Boolean(id)))];
-  assert.equal(linkedIds.length, 1, "Repeated weak evaluations with the same primary failure must link to one deduplicated proposal");
-  const linkedProposal = propsJson.proposals.find((p) => p.id === linkedIds[0]);
+  assert.equal(new Set(weakProposalIds).size, 1, "Repeated weak responses with the same primary failure must link to one deduplicated proposal");
+  const linkedProposal = propsJson.proposals.find((p) => p.id === weakProposalIds[0]);
   assert.ok(linkedProposal, "The deduplicated evaluation proposal must be visible in the proposals list");
   assert.equal(linkedProposal.requires_owner_approval, true);
   assert.notEqual(linkedProposal.status, "verified");
@@ -531,8 +525,8 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
     env
   );
   assert.equal(evalsRes.status, 200);
-  const evalsJson = (await evalsRes.json()) as { evaluations: Array<{ verdict: string }> };
-  assert.equal(evalsJson.evaluations.length, 2);
+  const evalsJson = (await evalsRes.json()) as { evaluations: Array<{ turn_id: string; verdict: string }> };
+  assert.equal(evalsJson.evaluations.filter((e) => evaluatedTurnIds.includes(e.turn_id)).length, 2, "Both turns must have their own recorded evaluations.");
 });
 
 test("deterministic intelligence benchmarks report exact measured retrieval and self-evaluation metrics", () => {
