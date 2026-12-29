@@ -275,7 +275,18 @@ function extraSecretsFromEnv(env: Env): string[] {
 
 export function buildCapabilityInventoryFromPaths(
   filePaths: Set<string>,
-  options: { githubConfigured: boolean; geminiConfigured: boolean; hasLiveRuntimeProbe: boolean }
+  options: {
+    githubConfigured: boolean;
+    geminiConfigured: boolean;
+    hasLiveRuntimeProbe: boolean;
+    expectedCommitSha?: string | null;
+    testEvidence?: {
+      commitSha: string;
+      runId: string;
+      conclusion: "success" | "failure" | "cancelled";
+      testedPaths: string[];
+    } | null;
+  }
 ): DiscoveredCapability[] {
   return DEFAULT_ACI_CAPABILITY_MANIFEST.map((cap) => {
     const matchedFiles = cap.matchPaths.filter((p) => filePaths.has(p));
@@ -290,10 +301,25 @@ export function buildCapabilityInventoryFromPaths(
       status = "blocked";
       notes = "Implemented in code, but GEMINI_API_KEY Worker secret is not configured in this environment.";
     } else if (matchedFiles.length === cap.matchPaths.length && matchedTests.length > 0) {
-      status = options.hasLiveRuntimeProbe ? "verified_operational" : "tested";
+      const testEvidence = options.testEvidence;
+      const hasCommitBoundPassingTests = Boolean(
+        testEvidence &&
+        options.expectedCommitSha &&
+        testEvidence.commitSha === options.expectedCommitSha &&
+        testEvidence.runId.trim() &&
+        testEvidence.conclusion === "success" &&
+        cap.testPaths.every((path) => testEvidence.testedPaths.includes(path))
+      );
+      status = options.hasLiveRuntimeProbe
+        ? "verified_operational"
+        : hasCommitBoundPassingTests
+          ? "tested"
+          : "implemented";
       notes = options.hasLiveRuntimeProbe
         ? "Verified operational by an explicit live runtime probe."
-        : "Source and automated test files present; repository scan does not prove the deployed runtime is operational.";
+        : hasCommitBoundPassingTests
+          ? "Passing test evidence " + testEvidence.runId + " is bound to source commit " + testEvidence.commitSha + "; deployed runtime is not thereby proven operational."
+          : "Source and test files exist, but no passing test-run evidence bound to this exact source commit was supplied; file presence alone is not a test result.";
     } else if (matchedFiles.length > 0) {
       status = "implemented";
       notes = "Source files detected, but automated tests or companion modules are incomplete.";
@@ -766,6 +792,8 @@ export async function analyzeRepositoryAndDiscover(
     githubConfigured: ghConfig.configured,
     geminiConfigured: secrets.geminiConfigured || configuredFreeAiProviders.length > 0,
     hasLiveRuntimeProbe,
+    expectedCommitSha: commitSha,
+    testEvidence: null,
   });
 
   const inventory = buildCrossLayerInventory(filePaths);
