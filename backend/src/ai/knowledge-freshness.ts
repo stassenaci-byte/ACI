@@ -361,7 +361,7 @@ const KNOWN_NPM_PACKAGES: ReadonlyArray<[RegExp, string]> = [
   [/\btypescript\b/i, "typescript"],
   [/\bwrangler\b/i, "wrangler"],
   [/\breact\b/i, "react"],
-  [/\bnext(?:\.?js)?\b/i, "next"],
+  [/\bnext(?:\.js|js)\b/i, "next"],
   [/\bvite\b/i, "vite"],
 ];
 
