@@ -520,6 +520,7 @@ test("Wikipedia retrieval falls back to search when an exact page-summary title 
     }
     if (url.includes("api.crossref.org/works")) return new Response(JSON.stringify({ message: { items: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("api.openalex.org/works")) return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.includes("api.semanticscholar.org/graph/v1/paper/search")) return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("www.wikidata.org/w/api.php")) return new Response(JSON.stringify({ search: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("hn.algolia.com")) return new Response(JSON.stringify({ hits: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("/w/api.php") && url.includes("generator=search")) {
