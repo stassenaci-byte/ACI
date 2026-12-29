@@ -123,6 +123,16 @@ test("expired improvement-task recovery finalizes exhausted missions and preserv
     targetFiles: proposal.proposal.target_files,
     maxAttempts: 1,
   });
+  const dependentTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: exhaustedMission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "generate_code",
+    priority: 40,
+    targetFiles: proposal.proposal.target_files,
+    dependsOn: [exhaustedTask.id],
+    maxAttempts: 3,
+  });
   const now = Date.now();
   await db.raw.prepare(
     `UPDATE improvement_tasks
@@ -168,6 +178,12 @@ test("expired improvement-task recovery finalizes exhausted missions and preserv
   assert.equal(exhausted.next_retry_at, null, "exhausted work must not advertise a retry time");
   assert.equal(exhausted.lease_owner, null);
   assert.equal(exhausted.locked_until, null);
+  const dependent = db.raw.prepare(
+    "SELECT status, next_retry_at, last_error FROM improvement_tasks WHERE id = ?"
+  ).get(dependentTask.id) as { status: string; next_retry_at: number | null; last_error: string | null };
+  assert.equal(dependent.status, "failed_exhausted", "queued descendants of an exhausted prerequisite must not remain stuck");
+  assert.equal(dependent.next_retry_at, null);
+  assert.match(dependent.last_error ?? "", /dependency task exhausted/i);
   const failedMission = db.raw.prepare(
     "SELECT status, active_task_count FROM improvement_missions WHERE id = ?"
   ).get(exhaustedMission.id) as { status: string; active_task_count: number };
