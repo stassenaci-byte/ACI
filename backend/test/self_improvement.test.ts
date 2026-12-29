@@ -17,7 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { buildCapabilityInventoryFromPaths, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
+import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -45,6 +45,25 @@ async function bootstrapOwnerToken(env: ReturnType<typeof createTestEnv>["env"])
   const body = (await res.json()) as { session_token: string; owner: { id: string } };
   return { token: body.session_token, ownerId: body.owner.id };
 }
+
+test("self-improvement code generation uses the bounded structured JSON contract", () => {
+  const request = buildCodeGenerationInferenceRequest("test-model", "make a safe change");
+  assert.equal(request.model, "test-model");
+  assert.equal(request.responseMimeType, "application/json");
+  assert.equal(request.maxOutputTokens, 8192);
+  assert.equal(request.temperature, 0.15);
+  assert.deepEqual(request.responseSchema.required, ["diff_summary", "files"]);
+  assert.deepEqual(request.responseSchema.properties.files.items.required, [
+    "path",
+    "action",
+    "content",
+  ]);
+  assert.deepEqual(request.responseSchema.properties.files.items.properties.action.enum, [
+    "create",
+    "update",
+  ]);
+  assert.equal(request.messages[0]?.parts[0]?.text, "make a safe change");
+});
 
 test("retired Gemini model detector ignores test fixtures that intentionally mention legacy IDs", () => {
   const { env } = createTestEnv();
