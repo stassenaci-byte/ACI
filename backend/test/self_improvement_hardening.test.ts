@@ -22,6 +22,7 @@ import {
   acquireProposalLock,
   createMission,
   enqueueImprovementTask,
+  recoverExpiredTaskLeases,
   recordCodeChange,
   releaseProposalLock,
   startProposalLockHeartbeat,
@@ -85,6 +86,106 @@ test("proposal lock heartbeat renews only its live owner and stops promptly", as
   ).get(ownerId, proposalId) as { lease_owner: string };
   assert.equal(reclaimed.lease_owner, "worker-two", "stale heartbeat must not renew or replace a reclaimed lock");
   await releaseProposalLock(env.DB, ownerId, proposalId, "worker-two");
+});
+
+test("expired improvement-task recovery finalizes exhausted missions and preserves retryable missions", async () => {
+  const { env, db } = makeGitHubBaseEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const proposal = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Stale task recovery lifecycle",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Exercise expired improvement task recovery.",
+    proposedSolution: "Recover from durable task checkpoints.",
+    expectedBenefits: "No mission remains active after all work is exhausted.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Retryable work is rescheduled; exhausted missions terminate.",
+    verificationMethod: "Database state assertions",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/example.ts"],
+  });
+
+  const exhaustedMission = await createMission(env.DB, {
+    ownerId,
+    title: "Exhausted stale mission",
+    objective: "Must transition to failed after final lease expires.",
+  });
+  const exhaustedTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: exhaustedMission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: proposal.proposal.target_files,
+    maxAttempts: 1,
+  });
+  const now = Date.now();
+  await db.raw.prepare(
+    `UPDATE improvement_tasks
+     SET status = 'running', attempt_count = 1, lease_owner = 'dead-worker',
+         locked_until = ?, updated_at = ?
+     WHERE id = ? AND owner_id = ?`
+  ).run(now - 1, now - 10_000, exhaustedTask.id, ownerId);
+  await db.raw.prepare(
+    "UPDATE improvement_missions SET active_task_count = 1 WHERE id = ? AND owner_id = ?"
+  ).run(exhaustedMission.id, ownerId);
+
+  const retryMission = await createMission(env.DB, {
+    ownerId,
+    title: "Retryable stale mission",
+    objective: "Must stay active while a bounded retry is pending.",
+  });
+  const retryTask = await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: retryMission.id,
+    proposalId: proposal.proposal.id,
+    taskType: "analyze",
+    priority: 40,
+    targetFiles: proposal.proposal.target_files,
+    maxAttempts: 3,
+  });
+  await db.raw.prepare(
+    `UPDATE improvement_tasks
+     SET status = 'running', attempt_count = 1, lease_owner = 'retry-worker',
+         locked_until = ?, updated_at = ?
+     WHERE id = ? AND owner_id = ?`
+  ).run(now - 1, now - 10_000, retryTask.id, ownerId);
+  await db.raw.prepare(
+    "UPDATE improvement_missions SET active_task_count = 1 WHERE id = ? AND owner_id = ?"
+  ).run(retryMission.id, ownerId);
+
+  const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, now);
+  assert.equal(recovered, 2);
+
+  const exhausted = db.raw.prepare(
+    "SELECT status, next_retry_at, lease_owner, locked_until FROM improvement_tasks WHERE id = ?"
+  ).get(exhaustedTask.id) as { status: string; next_retry_at: number | null; lease_owner: string | null; locked_until: number | null };
+  assert.equal(exhausted.status, "failed_exhausted");
+  assert.equal(exhausted.next_retry_at, null, "exhausted work must not advertise a retry time");
+  assert.equal(exhausted.lease_owner, null);
+  assert.equal(exhausted.locked_until, null);
+  const failedMission = db.raw.prepare(
+    "SELECT status, active_task_count FROM improvement_missions WHERE id = ?"
+  ).get(exhaustedMission.id) as { status: string; active_task_count: number };
+  assert.equal(failedMission.status, "failed", "mission must not remain active after all tasks exhaust");
+  assert.equal(failedMission.active_task_count, 0);
+
+  const retryable = db.raw.prepare(
+    "SELECT status, next_retry_at, lease_owner, locked_until FROM improvement_tasks WHERE id = ?"
+  ).get(retryTask.id) as { status: string; next_retry_at: number | null; lease_owner: string | null; locked_until: number | null };
+  assert.equal(retryable.status, "retry_scheduled");
+  assert.equal(retryable.next_retry_at, now);
+  assert.equal(retryable.lease_owner, null);
+  assert.equal(retryable.locked_until, null);
+  const activeMission = db.raw.prepare(
+    "SELECT status, active_task_count FROM improvement_missions WHERE id = ?"
+  ).get(retryMission.id) as { status: string; active_task_count: number };
+  assert.equal(activeMission.status, "active");
+  assert.equal(activeMission.active_task_count, 0);
 });
 
 test("scheduler reports retry, recovery, approval, and exhausted work without false success", () => {
