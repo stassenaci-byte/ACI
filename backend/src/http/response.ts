@@ -41,6 +41,13 @@ export function jsonError(
   );
 }
 
+/**
+ * Returns a standard 501 Not Implemented response.
+ * 
+ * Intentional boundary: This helper is kept as a standard way to signal
+ * features that are intentionally out-of-scope or not yet implemented
+ * in specific worker endpoints, avoiding complex mock logic.
+ */
 export function jsonNotImplemented(feature: string, detail: string): Response {
   return jsonResponse(
     {
