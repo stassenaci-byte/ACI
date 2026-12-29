@@ -78,12 +78,6 @@ export async function recoverExpiredTaskLeases(
     .bind(ownerId, now)
     .all<{ task_id: string; leased_until_ms: number | string }>();
 
-  console.log("[ACI lease recovery diagnostic]", {
-    ownerId,
-    now,
-    leases: leases.results,
-  });
-
   const expiredTaskIds = leases.results
     .filter((row) => Number.isFinite(Number(row.leased_until_ms)) && Number(row.leased_until_ms) <= now)
     .map((row) => row.task_id);
@@ -96,7 +90,6 @@ export async function recoverExpiredTaskLeases(
       .run();
 
     const task = await getTaskById(db, ownerId, taskId);
-    console.log("[ACI lease task diagnostic]", { taskId, ownerId, status: task?.status ?? null });
     if (task && task.status === "running") {
       await db
         .prepare(
@@ -120,10 +113,8 @@ export async function recoverExpiredTaskLeases(
         now,
       });
       recovered++;
-      console.log("[ACI lease recovery incremented]", { taskId, recovered });
     }
   }
-  console.log("[ACI lease recovery result]", { ownerId, recovered, expiredTaskIds });
   return recovered;
 }
 
@@ -419,7 +410,7 @@ export async function executeTaskById(
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : "Task execution failed.";
     const failAt = Math.max(Date.now(), now + 1);
-    const transientProviderFailure = err instanceof ProviderError && ["AI_RATE_LIMITED", "AI_QUOTA_EXHAUSTED", "AI_TIMEOUT", "AI_UPSTREAM_ERROR"].includes(err.code);
+    const transientProviderFailure = err instanceof ProviderError && ["AI_RATE_LIMITED", "AI_QUOTA_EXHAUSTED", "AI_TIMEOUT"].includes(err.code);
     const canRetry = transientProviderFailure || task.retry_count < task.max_retries;
     await releaseTaskLease(env.DB, ownerId, task.id);
 
@@ -517,8 +508,6 @@ export async function runDueTasksBatch(
   const maxConcurrency = Math.min(5, Math.max(1, options?.maxConcurrency ?? 3));
 
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, now);
-  console.log("[ACI batch recovered value]", { ownerId, recovered, now });
-
   const dueRows = await env.DB
     .prepare(
       `SELECT id FROM aci_tasks
@@ -564,7 +553,6 @@ export async function runDueTasksBatch(
     }
   }
 
-  console.log("[ACI batch report]", { ownerId, recovered, selected: taskIds.length });
   return {
     recovered_stale_leases: recovered,
     selected_count: taskIds.length,
