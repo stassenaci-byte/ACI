@@ -176,6 +176,19 @@ function makeMockGitHubFetch(state: {
       return json({ path: filePath, sha: `file-${filePath.length}`, size: content.length, encoding: "base64", content: encoded });
     }
 
+    // Pull-request lookup used to recover an existing PR for an isolated branch.
+    if (path === "/repos/example/aci/pulls" && method === "GET") {
+      return json(state.prs.map((pr) => ({
+        number: pr.number,
+        html_url: pr.url,
+        state: "open",
+        title: pr.title,
+        draft: pr.draft,
+        head: { ref: pr.head },
+        base: { ref: pr.base },
+      })));
+    }
+
     // Pull Requests
     if (path === "/repos/example/aci/pulls" && method === "POST") {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
