@@ -307,7 +307,7 @@ function extraSecretsFromEnv(env: Env): string[] {
 
 export function isDriveOutOfScopeImprovement(...parts: Array<string | string[]>): boolean {
   const text = parts.flatMap((part) => Array.isArray(part) ? part : [part]).join(" ").toLowerCase();
-  return /google\s*drive|\bdrive\s+(?:oauth|sync|download|upload|storage|account|token|folder)|\bdrive[\\w-]*\\.(?:kt|ts|tsx|js)\b|\bgoogleconnectorcontroller\\.kt\b|\bdrivehub\b/.test(text);
+  return /google\s*drive|\bdrive\s+(?:oauth|sync|download|upload|storage|account|token|folder)|\bdrive[\w-]*\.(?:kt|ts|tsx|js)\b|\bgoogleconnectorcontroller\.kt\b|\bdrivehub\b/.test(text);
 }
 
 export function buildCapabilityInventoryFromPaths(
