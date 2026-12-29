@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
@@ -186,6 +187,14 @@ class ClipboardAndImagesRepairTest {
         assertEquals(replyText, manager.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString())
         assertTrue(feedbackMessages.any { it.contains("Copied", ignoreCase = true) })
         composeRule.onNodeWithText("Copied").assertIsDisplayed()
+
+        // Long-pressing the assistant text itself must also copy the full response.
+        manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
+        composeRule.onNodeWithTag("response_text")
+            .performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(replyText, manager.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString())
+        assertTrue(feedbackMessages.any { it.contains("Response copied", ignoreCase = true) })
 
         // Unsafe HTTP/loopback image must render explicit blocked tile
         composeRule.onNodeWithTag("chat_message_list")
