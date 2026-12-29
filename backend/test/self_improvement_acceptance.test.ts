@@ -262,7 +262,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
           ahead_by: 1,
           behind_by: 0,
           total_commits: 1,
-          base_commit: { sha: comparedBaseSha },
+          base_commit: { sha: state.branches.get("main") ?? comparedBaseSha },
         }), { status: 200 });
       }
 
