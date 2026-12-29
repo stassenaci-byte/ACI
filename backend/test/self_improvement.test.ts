@@ -341,7 +341,7 @@ test("scheduler promotes a verified draft PR to ready-for-review", async () => {
   const fetchImpl: typeof fetch = async (input, init) => {
     calledUrl = String(input);
     calledMethod = String(init?.method ?? "GET");
-    return new Response("", { status: 204 });
+    return new Response(null, { status: 204 });
   };
   await markGitHubPullRequestReadyForReview(env, 7, fetchImpl);
   assert.equal(calledMethod, "POST");
