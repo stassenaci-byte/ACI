@@ -523,6 +523,40 @@ test("Autonomous task executor enforces approval gates, recovers stale leases, b
   resetProviderHealthRegistry();
 });
 
+test("Transient provider throttling preserves the task retry budget and honors Retry-After", async () => {
+  resetProviderHealthRegistry();
+  const { env } = createTestEnv({
+    GEMINI_API_KEY: "AIzaSyTestFakeKeyForRouter00001",
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+  });
+  const { ownerId } = await bootstrapOwner(env);
+  const now = Date.now();
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Retry after provider throttle",
+    description: "Keep this task resumable.",
+    taskType: "research",
+    maxRetries: 1,
+    now,
+  });
+  const report = await runDueTasksBatch(env, {
+    maxTasks: 1,
+    maxConcurrency: 1,
+    now,
+    fetchImpl: async () => new Response(
+      JSON.stringify({ error: { message: "Rate limited" } }),
+      { status: 429, headers: { "Retry-After": "45" } }
+    ),
+  });
+  assert.equal(report.retry_scheduled_count, 1);
+  const after = await getTaskById(env.DB, ownerId, task.id);
+  assert.equal(after?.status, "pending");
+  assert.equal(after?.retry_count, 0);
+  assert.ok((after?.next_run_at ?? 0) >= now + 45_000);
+  assert.match(after?.last_error ?? "", /Rate limited/);
+  resetProviderHealthRegistry();
+});
+
 test("verifyExtendedSchemaRows confirms migration 0010 tables and indexes exist", async () => {
   const { env } = createTestEnv();
   const masterRows = (
