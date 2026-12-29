@@ -206,6 +206,44 @@ class ClipboardAndImagesRepairTest {
     }
 
     @Test
+    fun homeScreenAutomaticallyScrollsToLatestConversationTurn() {
+        val turns = (1..12).map { index ->
+            ConversationTurn(
+                id = "auto-scroll-$index",
+                role = if (index % 2 == 0) TurnRole.Assistant else TurnRole.User,
+                content = if (index == 12) "LATEST ACI RESPONSE" else "Earlier conversation turn $index",
+                timestampMillis = 1_700_000_000_000L + index,
+                status = TurnStatus.Delivered,
+                model = "test-model"
+            )
+        }
+
+        composeRule.setContent {
+            AciTheme {
+                HomeScreen(
+                    connectionState = BackendConnectionState.SavedUnverified("https://aci.example.workers.dev"),
+                    networkStatus = DeviceNetworkStatus.Online("Wi-Fi"),
+                    turns = turns,
+                    promptDraft = "",
+                    stagedFiles = emptyList(),
+                    attachedFileIds = emptySet(),
+                    isSendingTurn = false,
+                    onPromptChange = {},
+                    onSendPrompt = {},
+                    onStageUris = {},
+                    onToggleAttachFile = {},
+                    onClearConversation = {},
+                    onNavigateToSettings = {},
+                    onNavigateToFiles = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("LATEST ACI RESPONSE").assertIsDisplayed()
+    }
+
+    @Test
     fun imageUrlSafetyAndAciImageLoaderEnforceHttpsUserAgentAndRedirectChecks() {
         assertTrue(ImageUrlSafety.isSafeHttpsUrl("https://upload.wikimedia.org/wikipedia/commons/a/a.jpg"))
         assertFalse(ImageUrlSafety.isSafeHttpsUrl("http://upload.wikimedia.org/a.jpg"))
