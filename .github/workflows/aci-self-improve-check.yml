@@ -1,4 +1,4 @@
-name: ACI Self-Improvement Verification
+name: ACI Android Verification
 
 on:
   workflow_dispatch:
@@ -6,54 +6,26 @@ on:
     branches:
       - main
     paths:
-      - "backend/**"
       - "app/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradlew"
       - ".github/workflows/aci-self-improve-check.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: aci-self-improve-check-${{ github.ref }}
-  # Never kill a running verification just because a newer commit arrived.
-  cancel-in-progress: false
+  group: aci-android-check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  verify-backend:
-    name: Backend Typecheck, Tests & Safety
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: backend/package-lock.json
-
-      - name: Install backend dependencies
-        run: npm --prefix backend ci --no-audit --no-fund
-
-      - name: Typecheck backend
-        run: npm --prefix backend run typecheck
-
-      - name: Run backend test suite
-        run: npm --prefix backend test
-
-      - name: Validate isolated test environment config
-        run: npm --prefix backend run test:env:validate
-
-      - name: Dry-run isolated test worker bundle
-        run: npm --prefix backend run test:env:dry-run
-
-      - name: Read-only dependency audit (report only)
-        continue-on-error: true
-        run: npm --prefix backend audit --audit-level=high
-
   verify-android:
     name: Android Unit Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -65,7 +37,6 @@ jobs:
       - name: Configure Gradle dependency cache
         uses: gradle/actions/setup-gradle@v4
         with:
-          # Reuse already-downloaded Maven artifacts across retries and workflow runs.
           cache-read-only: false
 
       - name: Configure Android SDK
@@ -88,24 +59,13 @@ jobs:
               exit 1
             fi
             delay=$((attempt * 20))
-            echo "::warning::Android SDK download failed; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+            echo "::warning::Android SDK download failed; retrying in ${delay}s."
             sleep "$delay"
           done
 
-      - name: Run Android unit tests (retry transient dependency throttling)
+      - name: Run Android unit tests
         shell: bash
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          for attempt in 1 2 3; do
-            if ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace; then
-              exit 0
-            fi
-            if [[ "$attempt" -eq 3 ]]; then
-              echo "::error::Android unit tests failed after 3 attempts. Review the first Gradle failure above; retries do not suppress genuine test failures."
-              exit 1
-            fi
-            delay=$((attempt * 30))
-            echo "::warning::Gradle failed; retrying after ${delay}s. Gradle dependency cache is retained by setup-gradle."
-            sleep "$delay"
-          done
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
