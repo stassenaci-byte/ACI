@@ -234,7 +234,7 @@ test("employment and income queries never fall back to unrelated retrieval provi
 });
 
 test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-reference", async () => {
-  assert.deepEqual(selectSourcesForQuery("history of Namibia"), ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"]);
+  assert.deepEqual(selectSourcesForQuery("history of Namibia"), ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works", "semantic_scholar"]);
 
   const mockFetch: typeof fetch = async (input) => {
     const url = String(input);
