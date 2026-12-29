@@ -140,7 +140,7 @@ test("code generation endpoint refuses a proposal while owner approval is pendin
     proposedSolution: "Keep high-risk code generation blocked until approval is recorded.",
     expectedBenefits: "Prevents a high-risk unapproved proposal from creating repository changes.",
     riskLevel: "high",
-    riskAssessment: "Requires owner review.";
+    riskAssessment: "Requires owner review.",
     effortEstimate: "S",
     acceptanceCriteria: "The endpoint returns OWNER_APPROVAL_REQUIRED.",
     verificationMethod: "Authenticated route regression test.",
