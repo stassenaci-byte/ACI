@@ -293,7 +293,7 @@ test("GitHub recovery lookups find an exact ACI commit marker and reuse the matc
     sha: "recovered-commit",
     message: "aci(improve): recovery\n\nACI-Operation: digest-123",
   });
-  const pr = await client.findOpenPullRequestForBranch("aci-improve/recovery");
+  const pr = await client.findPullRequestForBranch("aci-improve/recovery");
   assert.equal(pr?.number, 27);
   assert.equal(pr?.headBranch, "aci-improve/recovery");
   assert.equal(pr?.baseBranch, "main");
@@ -302,7 +302,21 @@ test("GitHub recovery lookups find an exact ACI commit marker and reuse the matc
   assert.equal(tree.entries[0]?.path, "backend/src/example.ts");
   assert.equal(tree.truncated, false);
   assert.ok(requests.some((request) => request.includes("/commits?sha=aci-improve%2Frecovery")));
-  assert.ok(requests.some((request) => request.includes("/pulls?state=open")));
+  assert.ok(requests.some((request) => request.includes("/pulls?state=all")));
+
+  const closedClient = new GitHubClient(env, async () => new Response(JSON.stringify([
+    {
+      number: 28,
+      html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/28",
+      state: "closed",
+      title: "Previously closed PR",
+      draft: false,
+      head: { ref: "aci-improve/recovery" },
+      base: { ref: "main" },
+    },
+  ]), { status: 200, headers: { "Content-Type": "application/json" } }));
+  const closedPr = await closedClient.findPullRequestForBranch("aci-improve/recovery");
+  assert.equal(closedPr?.state, "closed", "recovery must detect intentionally closed PRs rather than opening duplicates");
 });
 
 // ---------------------------------------------------------------------------
