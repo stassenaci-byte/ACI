@@ -408,7 +408,7 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
       if (url.includes("/git/refs/heads/aci-improve/") && init?.method === "PATCH") {
         return new Response(JSON.stringify({ object: { sha: "commit-new-001" } }), { status: 200 });
       }
-      if (url.endsWith("/pulls") && (!init?.method || init.method === "GET")) {
+      if (url.includes("/pulls?") && (!init?.method || init.method === "GET")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
       if (url.endsWith("/pulls") && init?.method === "POST") {
