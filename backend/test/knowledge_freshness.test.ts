@@ -592,6 +592,10 @@ test("conflict protection blocks weaker source from overwriting verified record 
     { nowMs: now }
   );
   assert.equal(initial.action, "created");
+  const initialVerification = await env.DB.prepare(
+    "SELECT verification_status FROM memory_items WHERE owner_id = ? AND id = ?"
+  ).bind(ownerId, initial.memoryItemId).first<{ verification_status: string }>();
+  assert.equal(initialVerification?.verification_status, "verified");
 
   // Weaker source tries to overwrite with different summary -> must flag conflict, keep original content
   const weaker = await upsertFreshKnowledgeRecord(
@@ -1016,7 +1020,8 @@ test("persisting a publisher article stores the extracted text, not only its sho
     quarantined: false,
   });
   const stored = await env.DB.prepare(
-    "SELECT content FROM memory_items WHERE owner_id = ? AND id = ?"
-  ).bind(ownerId, saved.memoryItemId).first<{ content: string }>();
+    "SELECT content, verification_status FROM memory_items WHERE owner_id = ? AND id = ?"
+  ).bind(ownerId, saved.memoryItemId).first<{ content: string; verification_status: string }>();
   assert.equal(stored?.content, articleText);
+  assert.equal(stored?.verification_status, "unverified");
 });
