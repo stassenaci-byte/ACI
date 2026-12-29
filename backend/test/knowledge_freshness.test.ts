@@ -204,6 +204,12 @@ test("zero-cost live retrieval uses only free keyless HTTPS sources and quaranti
   );
 });
 
+test("ordinary next-steps wording does not select the Next.js npm package", () => {
+  const selected = selectSourcesForQuery("Please prepare the exact next steps for my income plan.");
+  assert.equal(selected.includes("npm_registry"), false);
+  assert.equal(selected.includes("github_releases"), false);
+});
+
 test("employment and income queries never fall back to unrelated retrieval providers", async () => {
   const query = "Find zero-cost online income opportunities and freelance jobs in Namibia.";
   assert.deepEqual(selectSourcesForQuery(query), []);
