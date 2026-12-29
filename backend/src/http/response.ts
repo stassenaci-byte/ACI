@@ -41,6 +41,10 @@ export function jsonError(
   );
 }
 
+/**
+ * Intentional boundary: returns a standard 501 Not Implemented JSON response
+ * for features that are deliberately stubbed or out-of-scope.
+ */
 export function jsonNotImplemented(feature: string, detail: string): Response {
   return jsonResponse(
     {
