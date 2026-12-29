@@ -547,7 +547,7 @@ function decodeXmlEntities(value: string): string {
 
 function xmlTag(block: string, tag: string): string {
   const match = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
-  return match ? decodeXmlEntities(match[1]!.replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ").trim()) : "";
+  return match ? decodeXmlEntities(match[1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()) : "";
 }
 
 async function fetchJsonWithTimeout(
