@@ -332,7 +332,8 @@ test("general research fans out concurrently to scholarly indexes and keeps meta
 test("Wikidata query normalization, identifier validation, and secret-safe output are enforced", async () => {
   let requestedUrl = "";
   const mockFetch: typeof fetch = async (input) => {
-    requestedUrl = String(input);
+    const candidateUrl = String(input);
+    if (candidateUrl.includes("www.wikidata.org/w/api.php")) requestedUrl = candidateUrl;
     return new Response(
       JSON.stringify({
         search: [
@@ -512,6 +513,10 @@ test("Wikipedia retrieval falls back to search when an exact page-summary title 
         headers: { "Content-Type": "application/json" },
       });
     }
+    if (url.includes("api.crossref.org/works")) return new Response(JSON.stringify({ message: { items: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.includes("api.openalex.org/works")) return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.includes("www.wikidata.org/w/api.php")) return new Response(JSON.stringify({ search: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.includes("hn.algolia.com")) return new Response(JSON.stringify({ hits: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("/w/api.php") && url.includes("generator=search")) {
       return new Response(
         JSON.stringify({
