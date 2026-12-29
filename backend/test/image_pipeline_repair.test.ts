@@ -383,14 +383,14 @@ test("all image searches include Library of Congress as a fourth independent pro
     if (url.includes("www.loc.gov/photos/")) {
       called.add("loc");
       return new Response(JSON.stringify({ results: [{
-        id: "https://www.loc.gov/item/2017871234/",
+        id: "http://www.loc.gov/item/2017871234/",
         title: "Namibia landscape archival photograph",
         image_url: [
           "//cdn.loc.gov/service/pnp/example_thumb.jpg",
-          "//cdn.loc.gov/service/pnp/example_large.jpg"
+          "//cdn.loc.gov/service/pnp/example_large.jpg#h=1024&w=1600"
         ],
-        rights: "No known restrictions on publication",
-        contributor: ["Library of Congress"],
+        rights_information: ["No known restrictions on publication"],
+        contributor_names: ["Library of Congress"],
         description: ["Namibia landscape photograph"]
       }] }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
@@ -408,7 +408,10 @@ test("all image searches include Library of Congress as a fourth independent pro
   assert.ok(candidate);
   assert.equal(candidate?.source_page_url, "https://www.loc.gov/item/2017871234/");
   assert.equal(candidate?.thumbnail_url, "https://cdn.loc.gov/service/pnp/example_thumb.jpg");
-  assert.equal(candidate?.original_url, "https://cdn.loc.gov/service/pnp/example_large.jpg");
+  assert.equal(candidate?.original_url, "https://cdn.loc.gov/service/pnp/example_large.jpg#h=1024&w=1600");
+  assert.equal(candidate?.width, 1600);
+  assert.equal(candidate?.height, 1024);
+  assert.equal(candidate?.creator, "Library of Congress");
   assert.equal(candidate?.commercial_friendly, false, "No known restrictions on publication is not itself a commercial license grant.");
 });
 
@@ -462,4 +465,42 @@ test("image provider callback emits results as each independent provider complet
   assert.equal(new Set(completed).size, 4);
   assert.notEqual(completed[0], "openverse", "fast provider results should be emitted before slower providers finish");
   assert.equal(result.providers_queried.length, 4);
+});
+
+
+test("image deduplication ignores tracking parameters and fragments", async () => {
+  const { env } = createTestEnv();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.openverse.org")) return new Response(JSON.stringify({ results: [{
+      id: "ov-track",
+      title: "Namibia desert landscape",
+      url: "https://cdn.example.org/namibia.jpg?utm_source=openverse#preview",
+      thumbnail: "https://cdn.example.org/namibia-thumb.jpg",
+      foreign_landing_url: "https://openverse.example.org/item",
+      license: "cc0",
+      width: 1200,
+      height: 800,
+      tags: [{ name: "Namibia" }, { name: "desert" }]
+    }] }), { status: 200 });
+    if (url.includes("commons.wikimedia.org")) return new Response(JSON.stringify({ query: { pages: {
+      "3": { pageid: 3, title: "File:Namibia_desert.jpg", imageinfo: [{
+        url: "https://cdn.example.org/namibia.jpg",
+        thumburl: "https://cdn.example.org/namibia-thumb.jpg",
+        descriptionurl: "https://commons.wikimedia.org/wiki/File:Namibia_desert.jpg",
+        mime: "image/jpeg", width: 1200, height: 800,
+        extmetadata: { LicenseShortName: { value: "CC0" } }
+      }] }
+    } } }), { status: 200 });
+    if (url.includes("images-api.nasa.gov")) return new Response(JSON.stringify({ collection: { items: [] } }), { status: 200 });
+    if (url.includes("www.loc.gov/photos/")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    return new Response("unexpected URL", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia desert landscape",
+    source: "all",
+    bypassCache: true,
+    fetchImpl: mockFetch
+  });
+  assert.equal(result.candidates.filter((candidate) => candidate.original_url.includes("namibia.jpg")).length, 1);
 });
