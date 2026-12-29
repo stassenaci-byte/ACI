@@ -534,3 +534,24 @@ test("authenticated progressive image search endpoint streams provider and compl
   assert.match(streamText, /"provider":"loc"/);
   assert.match(streamText, /event: complete/);
 });
+
+
+test("commercial image filter accepts explicit CC BY and rejects vague attribution text", async () => {
+  const { env } = createTestEnv();
+  const mockFetch: typeof fetch = async (input) => {
+    if (String(input).includes("api.openverse.org")) return new Response(JSON.stringify({ results: [
+      { id: "ccby", title: "Clear CC BY photo", url: "https://img.example.org/ccby.jpg", thumbnail: "https://img.example.org/ccby-thumb.jpg", foreign_landing_url: "https://openverse.example.org/ccby", license: "cc-by-4.0" },
+      { id: "vague", title: "Library attribution photo", url: "https://img.example.org/vague.jpg", thumbnail: "https://img.example.org/vague-thumb.jpg", foreign_landing_url: "https://openverse.example.org/vague", license: "Library of Congress" },
+      { id: "nc", title: "Noncommercial photo", url: "https://img.example.org/nc.jpg", thumbnail: "https://img.example.org/nc-thumb.jpg", foreign_landing_url: "https://openverse.example.org/nc", license: "cc-by-nc-4.0" }
+    ] }), { status: 200 });
+    return new Response("unexpected URL", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "clear CC BY photo",
+    source: "openverse",
+    license: "commercial",
+    bypassCache: true,
+    fetchImpl: mockFetch
+  });
+  assert.deepEqual(result.candidates.map((candidate) => candidate.id), ["ov_ccby"]);
+});
