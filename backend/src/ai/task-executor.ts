@@ -65,19 +65,21 @@ export async function recoverExpiredTaskLeases(
   ownerId: string,
   now = Date.now()
 ): Promise<number> {
-  // Read the owner's leases and compare timestamps numerically in application code.
-  // D1/SQLite may return legacy lease timestamps as TEXT; comparing TEXT to a
-  // bound INTEGER can otherwise miss genuinely expired leases.
+  // Cast the persisted timestamp explicitly: older databases may contain
+  // numeric lease values stored as TEXT, and SQLite's comparison affinity can
+  // otherwise leave expired leases untouched.
   const leases = await db
     .prepare(
-      `SELECT task_id, leased_until FROM aci_task_leases
-       WHERE owner_id = ?`
+      `SELECT task_id, CAST(leased_until AS INTEGER) AS leased_until_ms
+       FROM aci_task_leases
+       WHERE owner_id = ?
+         AND CAST(leased_until AS INTEGER) <= CAST(? AS INTEGER)`
     )
-    .bind(ownerId)
-    .all<{ task_id: string; leased_until: number | string }>();
+    .bind(ownerId, now)
+    .all<{ task_id: string; leased_until_ms: number | string }>();
 
   const expiredTaskIds = leases.results
-    .filter((row) => Number(row.leased_until) <= now)
+    .filter((row) => Number.isFinite(Number(row.leased_until_ms)) && Number(row.leased_until_ms) <= now)
     .map((row) => row.task_id);
 
   let recovered = 0;
