@@ -40,6 +40,7 @@ import {
   type ProposalSeverity,
 } from "../db/improvements.js";
 import { GitHubClient, GitHubIntegrationError } from "../integrations/github.js";
+import { sha256Hex } from "../security/crypto.js";
 import { ProviderError } from "./provider.js";
 import { listProviderDescriptors } from "./provider-registry.js";
 import { executeRoutedInference } from "./routed-inference.js";
@@ -1506,9 +1507,21 @@ export async function submitProposalPullRequest(
     existingPrNumber = stored.prNumber;
   }
 
-  // Resolve the isolated branch name once, before source inspection, so the
-  // exact branch later committed is also the branch validated here.
+  // A deterministic marker makes the GitHub side effect recoverable if the
+  // Worker stops after creating the commit but before recording it in D1.
   branchName = branchName ?? buildIsolatedBranchName(proposal.title);
+  const operationDigest = await sha256Hex(JSON.stringify({
+    proposalId,
+    branchName,
+    changes: resolvedChanges.map((change) => ({
+      path: change.path,
+      fromPath: change.fromPath ?? null,
+      action: change.action,
+      content: change.content ?? null,
+    })),
+  }));
+  const commitMarker = `ACI-Operation: ${operationDigest}`;
+  let recoveredCommitSha: string | null = null;
   let branchWasAbsentAtValidation = false;
 
   // Re-read the live base tree at the final commit boundary. This closes the
@@ -1528,15 +1541,36 @@ export async function submitProposalPullRequest(
   if (branchName) {
     try {
       const liveBranchHead = await sourceClient.getBranchHeadSha(branchName);
-      if (expectedBranchHeadSha && liveBranchHead !== expectedBranchHeadSha) {
-        throw new GitHubIntegrationError(
-          409,
-          "GITHUB_STALE_BASE_CONFLICT",
-          `Isolated source branch moved from ${expectedBranchHeadSha.slice(0, 7)} to ${liveBranchHead.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
-        );
+      const priorOperation = await sourceClient.findCommitByMessageMarker(branchName, commitMarker);
+      if (priorOperation) {
+        if (liveBranchHead !== priorOperation.sha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_STALE_BASE_CONFLICT",
+            "A prior ACI commit was found but is no longer the isolated branch HEAD; refusing ambiguous recovery."
+          );
+        }
+        const recoverySourceSha = expectedBranchHeadSha ?? expectedBaseSha;
+        if (!recoverySourceSha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_RECOVERY_SOURCE_MISSING",
+            "A prior ACI commit was found but its original source SHA is unavailable; refusing to skip source inspection."
+          );
+        }
+        recoveredCommitSha = priorOperation.sha;
+        submitSourceRef = recoverySourceSha;
+      } else {
+        if (expectedBranchHeadSha && liveBranchHead !== expectedBranchHeadSha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_STALE_BASE_CONFLICT",
+            `Isolated source branch moved from ${expectedBranchHeadSha.slice(0, 7)} to ${liveBranchHead.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
+          );
+        }
+        expectedBranchHeadSha = expectedBranchHeadSha ?? liveBranchHead;
+        submitSourceRef = branchName;
       }
-      expectedBranchHeadSha = expectedBranchHeadSha ?? liveBranchHead;
-      submitSourceRef = branchName;
     } catch (err) {
       if (!(err instanceof GitHubIntegrationError && err.statusCode === 404)) {
         throw err;
@@ -1551,7 +1585,9 @@ export async function submitProposalPullRequest(
       }
     }
   }
-  const submitTree = await sourceClient.getRepoTree(submitSourceRef);
+  const submitTree = recoveredCommitSha
+    ? await sourceClient.getRepoTreeAtCommit(submitSourceRef, branchName)
+    : await sourceClient.getRepoTree(submitSourceRef);
   if (submitTree.truncated) {
     throw new GitHubIntegrationError(
       422,
@@ -1653,12 +1689,22 @@ export async function submitProposalPullRequest(
     try {
       const existingHead = await client.getBranchHeadSha(finalBranch);
       branchAlreadyExists = true;
-      assertInspectedBranchUnchanged({
-        branchName: finalBranch,
-        existedAtInspection: !branchWasAbsentAtValidation,
-        expectedHeadSha: expectedBranchHeadSha,
-        currentHeadSha: existingHead,
-      });
+      if (recoveredCommitSha) {
+        if (existingHead !== recoveredCommitSha) {
+          throw new GitHubIntegrationError(
+            409,
+            "GITHUB_STALE_BASE_CONFLICT",
+            "The isolated branch moved after the interrupted ACI commit; refusing to attach a PR to an ambiguous revision."
+          );
+        }
+      } else {
+        assertInspectedBranchUnchanged({
+          branchName: finalBranch,
+          existedAtInspection: !branchWasAbsentAtValidation,
+          expectedHeadSha: expectedBranchHeadSha,
+          currentHeadSha: existingHead,
+        });
+      }
       expectedParentSha = existingHead;
     } catch (err) {
       if (err instanceof GitHubIntegrationError && err.statusCode === 404) {
@@ -1687,18 +1733,28 @@ export async function submitProposalPullRequest(
       }
     }
 
-    const commit = await client.commitFilesToIsolatedBranch({
-      branchName: finalBranch,
-      commitMessage: params.commitMessage ?? `aci(improve): ${proposal.title}`,
-      changes: resolvedChanges,
-      expectedParentSha,
-      extraSecrets: extraSecretsFromEnv(env),
-    });
+    const commit = recoveredCommitSha
+      ? {
+          commitSha: recoveredCommitSha,
+          treeSha: "",
+          filesCommitted: resolvedChanges.map((change) => change.path),
+        }
+      : await client.commitFilesToIsolatedBranch({
+          branchName: finalBranch,
+          commitMessage: `${params.commitMessage ?? `aci(improve): ${proposal.title}`}\\n\\n${commitMarker}`,
+          changes: resolvedChanges,
+          expectedParentSha,
+          extraSecrets: extraSecretsFromEnv(env),
+        });
 
     const prBody =
       params.prBody ??
       `## Automated Improvement Proposal\n\n- **Category:** ${proposal.category}\n- **Risk:** ${proposal.risk_level}\n- **Base SHA:** \`${liveBaseSha.slice(0, 7)}\`\n- **Commit:** \`${commit.commitSha.slice(0, 7)}\`\n- **Acceptance criteria:** ${proposal.acceptance_criteria}\n- **Verification:** ${proposal.verification_method}\n\n> Draft PR created on an isolated \`aci-improve/\` branch. Requires owner review before merging.`;
 
+    if (!existingPrNumber) {
+      const recoveredPr = await client.findOpenPullRequestForBranch(finalBranch);
+      existingPrNumber = recoveredPr?.number ?? null;
+    }
     let prUpdated = false;
     const pr = existingPrNumber
       ? ((prUpdated = true),
