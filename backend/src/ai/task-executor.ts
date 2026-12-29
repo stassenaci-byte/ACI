@@ -96,6 +96,7 @@ export async function recoverExpiredTaskLeases(
       .run();
 
     const task = await getTaskById(db, ownerId, taskId);
+    console.log("[ACI lease task diagnostic]", { taskId, ownerId, status: task?.status ?? null });
     if (task && task.status === "running") {
       await db
         .prepare(
