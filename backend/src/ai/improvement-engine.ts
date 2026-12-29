@@ -27,6 +27,7 @@ import {
   recordRepairAttempt,
   recordTestRun,
   releaseProposalLock,
+  startProposalLockHeartbeat,
   saveRepoSnapshot,
   searchLearningRecords,
   setMissionStatus,
@@ -1630,6 +1631,7 @@ export async function submitProposalPullRequest(
     );
   }
 
+  const lockHeartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, leaseOwner, 90_000);
   try {
     const client = new GitHubClient(env, params.fetchImpl ?? fetch);
     await client.verifyRepositoryIdentity();
@@ -1767,6 +1769,7 @@ export async function submitProposalPullRequest(
       codeChangeId,
     };
   } finally {
+    await lockHeartbeat.stop();
     await releaseProposalLock(env.DB, ownerId, proposalId, leaseOwner);
   }
 }
