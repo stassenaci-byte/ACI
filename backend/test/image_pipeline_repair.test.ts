@@ -434,3 +434,32 @@ test("Library of Congress rights are not assumed commercial when rights are uncl
   });
   assert.equal(result.candidates.length, 0);
 });
+
+
+test("image provider callback emits results as each independent provider completes", async () => {
+  const { env } = createTestEnv();
+  const completed: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    const delay = url.includes("api.openverse.org") ? 45 :
+      url.includes("commons.wikimedia.org") ? 15 :
+      url.includes("images-api.nasa.gov") ? 25 : 5;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (url.includes("api.openverse.org")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    if (url.includes("commons.wikimedia.org")) return new Response(JSON.stringify({ query: { pages: {} } }), { status: 200 });
+    if (url.includes("images-api.nasa.gov")) return new Response(JSON.stringify({ collection: { items: [] } }), { status: 200 });
+    if (url.includes("www.loc.gov/photos/")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    return new Response("unexpected URL", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia landscape",
+    source: "all",
+    bypassCache: true,
+    fetchImpl: mockFetch,
+    onProviderResult: (event) => completed.push(event.provider),
+  });
+  assert.equal(completed.length, 4);
+  assert.equal(new Set(completed).size, 4);
+  assert.notEqual(completed[0], "openverse", "fast provider results should be emitted before slower providers finish");
+  assert.equal(result.providers_queried.length, 4);
+});
