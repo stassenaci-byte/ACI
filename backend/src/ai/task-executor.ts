@@ -14,11 +14,13 @@ import {
 } from "../db/tasks.js";
 import { ingestDriveFileForProcessing } from "../drive/ingestion.js";
 import { listProviderDescriptors } from "./provider-registry.js";
+import { ProviderError } from "./provider.js";
 import { executeRoutedInference } from "./routed-inference.js";
 
 const DEFAULT_LEASE_MS = 120_000;
 const BASE_RETRY_BACKOFF_MS = 30_000;
 const MAX_RETRY_BACKOFF_MS = 30 * 60_000;
+const MAX_PROVIDER_COOLDOWN_MS = 6 * 60 * 60_000;
 const VALID_FORMATS = new Set<string>(SUPPORTED_ARTIFACT_FORMATS);
 
 export interface TaskExecutionResult {
@@ -399,12 +401,17 @@ export async function executeTaskById(
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : "Task execution failed.";
     const failAt = Math.max(Date.now(), now + 1);
-    const canRetry = task.retry_count < task.max_retries;
+    const transientProviderFailure = err instanceof ProviderError && ["AI_RATE_LIMITED", "AI_QUOTA_EXHAUSTED", "AI_TIMEOUT", "AI_UPSTREAM_ERROR"].includes(err.code);
+    const canRetry = transientProviderFailure || task.retry_count < task.max_retries;
     await releaseTaskLease(env.DB, ownerId, task.id);
 
     if (canRetry) {
-      const nextRetry = task.retry_count + 1;
-      const nextRunAt = failAt + computeRetryBackoffMs(nextRetry - 1);
+      // Transient provider outages do not consume the ordinary task retry budget.
+      const nextRetry = transientProviderFailure ? task.retry_count : task.retry_count + 1;
+      const retryAfterMs = transientProviderFailure && err instanceof ProviderError && err.options?.retryAfterSeconds
+        ? Math.min(MAX_PROVIDER_COOLDOWN_MS, Math.max(BASE_RETRY_BACKOFF_MS, err.options.retryAfterSeconds * 1000))
+        : computeRetryBackoffMs(nextRetry);
+      const nextRunAt = failAt + (transientProviderFailure ? retryAfterMs : computeRetryBackoffMs(nextRetry - 1));
       await env.DB
         .prepare(
           `UPDATE aci_tasks
