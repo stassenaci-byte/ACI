@@ -396,6 +396,7 @@ export function isEmploymentOpportunityQuery(query: string): boolean {
 }
 
 const RESEARCH_INTENT_RE = /\b(?:research|investigat(?:e|ion)|compare|comparison|analy[sz]e|analysis|report|survey|literature review|evidence|sources|deep dive|pros and cons|pros\s*&\s*cons)\b/i;
+const BIOMEDICAL_QUERY_RE = /\b(?:medical|medicine|health|healthcare|clinical|disease|diagnos(?:is|tic)|treatment|therapy|public health|epidemiology|vaccine|cancer|diabetes|hypertension|malaria|hiv|aids|covid|symptom|drug|pharmaceutical|biomedical)\b/i;
 
 export function isResearchIntentQuery(query: string): boolean {
   return RESEARCH_INTENT_RE.test(query.trim());
@@ -407,6 +408,7 @@ function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
   if (sourceId === "frankfurter_fx") return parseCurrencyPair(query) !== null;
   if (sourceId === "hacker_news_algolia") return /\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query);
   if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\b(?:news|today|latest|recent|current events)\b/i.test(query);
+  if (sourceId === "europe_pmc") return BIOMEDICAL_QUERY_RE.test(query);
   return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works", "europe_pmc"].includes(sourceId);
 }
 
