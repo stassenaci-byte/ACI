@@ -149,6 +149,15 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     reliabilityScore: 88,
   },
   {
+    id: "semantic_scholar",
+    name: "Semantic Scholar Research Graph",
+    categories: ["research", "academic", "science", "technology", "medicine"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "api.semanticscholar.org",
+    reliabilityScore: 88,
+  },
+  {
     id: "openalex_works",
     name: "OpenAlex Scholarly Works",
     categories: ["reference", "general", "facts", "history", "research", "academic"],
@@ -412,7 +421,7 @@ function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
   if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\b(?:news|today|latest|recent|current events)\b/i.test(query);
   if (sourceId === "europe_pmc" || sourceId === "pubmed") return BIOMEDICAL_QUERY_RE.test(query);
   if (sourceId === "world_bank_indicators") return /\b(?:gdp|gross domestic|inflation|poverty|population|unemployment|economic|economy|development|national income|life expectancy|literacy|exports|imports)\b/i.test(query);
-  return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works", "europe_pmc"].includes(sourceId);
+  return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works", "semantic_scholar", "europe_pmc"].includes(sourceId);
 }
 
 export function selectSourcesForQuery(query: string, requestedSources?: string[]): string[] {
@@ -437,12 +446,12 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
-    chosen.push("gdelt_news", "crossref_works", "openalex_works", "europe_pmc", "wikipedia_rest");
+    chosen.push("gdelt_news", "crossref_works", "openalex_works", "semantic_scholar", "wikipedia_rest");
   } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
-  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");
+  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works", "semantic_scholar");
   if (biomedicalIntent) chosen.push("europe_pmc", "pubmed");
   if (/\b(?:gdp|gross domestic|inflation|poverty|population|unemployment|economic|economy|development|national income|life expectancy|literacy|exports|imports)\b/i.test(query)) chosen.push("world_bank_indicators");
   chosen.push(...relevantRequested);
@@ -1217,6 +1226,70 @@ export async function retrieveLiveKnowledge(
           resultCount: added,
           httpStatus: status,
           errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No scholarly records matched." : `HTTP ${status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
+      } else if (sourceId === "semantic_scholar") {
+        const searchUrl = new URL("https://api.semanticscholar.org/graph/v1/paper/search");
+        searchUrl.searchParams.set("query", trimmedQuery.slice(0, 160));
+        searchUrl.searchParams.set("limit", "3");
+        searchUrl.searchParams.set("fields", "title,abstract,year,publicationDate,url,authors,venue,externalIds,citationCount");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const body = data as { data?: Array<{
+          title?: string;
+          abstract?: string | null;
+          year?: number | null;
+          publicationDate?: string | null;
+          url?: string;
+          venue?: string | null;
+          citationCount?: number | null;
+          authors?: Array<{ name?: string }>;
+          externalIds?: { DOI?: string | null; ArXiv?: string | null; PubMed?: string | null };
+        }> } | null;
+        const records = Array.isArray(body?.data) ? body.data : [];
+        let added = 0;
+        for (const record of records) {
+          if (!record.title) continue;
+          const titleCheck = extractSafeText(record.title, 180, extraSecrets);
+          const authorNames = (record.authors ?? []).slice(0, 3).map((author) => author.name ?? "").filter(Boolean).join(", ");
+          const abstractCheck = extractSafeText(record.abstract ?? "", 900, extraSecrets);
+          const authorCheck = extractSafeText(authorNames, 180, extraSecrets);
+          if (titleCheck.blocked || abstractCheck.blocked || authorCheck.blocked) {
+            quarantinedCount += 1;
+            continue;
+          }
+          const doi = record.externalIds?.DOI;
+          const sourceUrl = typeof doi === "string" && /^10\.\d{4,9}\//.test(doi)
+            ? `https://doi.org/${encodeURIComponent(doi)}`
+            : safeHttpsSourceUrl(record.url, url, "www.semanticscholar.org");
+          const publishedAt = record.publicationDate ? Date.parse(record.publicationDate) :
+            typeof record.year === "number" ? Date.UTC(record.year, 0, 1) : NaN;
+          items.push({
+            sourceId,
+            sourceName: "Semantic Scholar Research Graph",
+            sourceTier: "unverified_external",
+            reliabilityScore: 88,
+            title: titleCheck.safe,
+            summary: `Scholarly discovery record (not independent claim verification)${record.venue ? `; venue: ${record.venue}` : ""}${record.year ? `; year: ${record.year}` : ""}${authorCheck.safe ? `; authors: ${authorCheck.safe}` : ""}${abstractCheck.safe ? `; abstract: ${abstractCheck.safe}` : ""}${typeof record.citationCount === "number" ? `; citations reported by provider: ${record.citationCount}` : ""}`.slice(0, 1500),
+            sourceUrl,
+            publishedAt: Number.isFinite(publishedAt) ? publishedAt : null,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: 0,
+            expiresAt: clock.epochMs + 90 * DAY_MS,
+            confidence: 60,
+            freshnessStatus: "unverified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No Semantic Scholar records matched." : `HTTP ${status}`,
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
