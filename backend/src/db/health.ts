@@ -53,7 +53,7 @@ export async function runDatabaseAndStorageHealthCheck(env: Env): Promise<Health
   let r2Error: string | null = null;
   let r2Status: R2HealthStatus = "unconfigured";
   let r2Note =
-    "Optional Cloudflare R2 storage is not configured; Google Drive is the primary file archive.";
+    "Optional Cloudflare R2 storage is not configured; persistent text memory uses D1 and file archives remain device-local unless an optional storage provider is configured.";
 
   async function probeBucket(bucket: R2Bucket | undefined): Promise<boolean> {
     if (!bucket || typeof bucket.head !== "function") {

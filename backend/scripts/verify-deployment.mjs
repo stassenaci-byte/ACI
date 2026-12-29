@@ -4,8 +4,6 @@ const DEFAULT_WORKER_URL = "https://aci.stassenaci.workers.dev";
 
 const PROTECTED_ROUTES = [
   ["GET", "/v1/owner/session"],
-  ["GET", "/v1/drive/slots"],
-  ["POST", "/v1/drive/slots/1/oauth/start"],
   ["GET", "/v1/creations"],
   ["GET", "/v1/memory/summary"],
   ["GET", "/v1/files"],
@@ -209,7 +207,7 @@ export async function verifyDeployment(options = {}) {
           "NOT TESTED",
           `R2 bucket ${label}`,
           body.checks?.r2?.note ??
-            "Optional R2 storage is unconfigured (Google Drive is primary archive)"
+            "Optional R2 storage is unconfigured; persistent text memory uses D1 and personal files remain device-local"
         );
       } else {
         record(
@@ -225,16 +223,15 @@ export async function verifyDeployment(options = {}) {
     const sec = body.checks?.secrets ?? {};
     const missingSecrets = [];
     if (!sec.token_encryption_configured) missingSecrets.push("TOKEN_ENCRYPTION_KEY");
-    if (!sec.google_oauth_configured) missingSecrets.push("GOOGLE_OAUTH_CLIENT_ID/SECRET/REDIRECT_URI");
     if (!sec.bootstrap_secret_configured) missingSecrets.push("ACI_BOOTSTRAP_SECRET");
     if (missingSecrets.length === 0) {
-      record(results, "VERIFIED", "Cloudflare Worker secrets flags", "All required secret flags report configured");
+      record(results, "VERIFIED", "Cloudflare Worker secrets flags", "All required non-Drive secret flags report configured");
     } else {
       record(
         results,
         strict ? "FAILED" : "NOT TESTED",
         "Cloudflare Worker secrets flags",
-        `Missing configured secrets: ${missingSecrets.join(", ")}`
+        `Missing configured non-Drive secrets: ${missingSecrets.join(", ")}`
       );
     }
 
@@ -333,15 +330,6 @@ export async function verifyDeployment(options = {}) {
   if (bearerToken && d1Ready) {
     try {
       const headers = { Authorization: `Bearer ${bearerToken}` };
-      const slotsRes = await fetchImpl(`${baseUrl}/v1/drive/slots`, { method: "GET", headers });
-      const slotsJson = await safeReadJson(slotsRes);
-      const hasRawTokens = /"(encrypted_refresh_token|refresh_token|access_token)"/i.test(slotsJson.raw);
-      if (slotsRes.status === 200 && Array.isArray(slotsJson.data?.slots) && !hasRawTokens) {
-        record(results, "VERIFIED", "Authenticated GET /v1/drive/slots", `${slotsJson.data.slots.length} slots, no tokens exposed`);
-      } else {
-        record(results, "FAILED", "Authenticated GET /v1/drive/slots", `HTTP ${slotsRes.status}`);
-      }
-
       const chatRes = await fetchImpl(`${baseUrl}/v1/chat/turns`, {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
