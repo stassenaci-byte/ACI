@@ -15,6 +15,7 @@ import com.squareup.moshi.JsonClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import retrofit2.Response
+import java.io.IOException
 
 @JsonClass(generateAdapter = true)
 data class AiOpenAiConfigDto(
