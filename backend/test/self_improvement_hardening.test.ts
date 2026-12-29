@@ -834,6 +834,24 @@ test("stale-base protection rejects moved base branch, moved reused isolated bra
     if (path.startsWith("/git/ref/heads/aci-improve/")) {
       return new Response(JSON.stringify({ object: { sha: liveIsoSha } }), { status: 200 });
     }
+    if (path === "/commits" && method === "GET") {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (path.startsWith("/git/trees/") && method === "GET") {
+      return new Response(JSON.stringify({
+        sha: liveIsoSha,
+        truncated: false,
+        tree: [{ path: "backend/src/helper.ts", type: "blob", sha: "file-sha-1", size: 20 }],
+      }), { status: 200 });
+    }
+    if (path.startsWith("/contents/backend/src/helper.ts") && method === "GET") {
+      return new Response(JSON.stringify({
+        path: "backend/src/helper.ts",
+        sha: "file-sha-1",
+        encoding: "base64",
+        content: Buffer.from("export const v = 2;\\n", "utf8").toString("base64"),
+      }), { status: 200 });
+    }
     if (path === "/pulls" && method === "GET") {
       return new Response(JSON.stringify([{
         number: 77,
