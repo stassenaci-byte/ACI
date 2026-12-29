@@ -238,7 +238,7 @@ fun ImageStudioScreen(
                                 .testTag("image_search_input")
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        val sourceFilters = listOf("all" to "All Sources", "openverse" to "Openverse", "wikimedia" to "Wikimedia")
+                        val sourceFilters = listOf("all" to "All Sources", "openverse" to "Openverse", "wikimedia" to "Wikimedia", "nasa" to "NASA", "loc" to "Library of Congress")
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -350,7 +350,7 @@ fun ImageStudioScreen(
                         HonestStateCard(
                             icon = Icons.Outlined.ImageSearch,
                             title = "Backend Not Configured",
-                            body = "Configure your Cloudflare Worker URL in Settings to search Openverse/Wikimedia public images.",
+                            body = "Configure your Cloudflare Worker URL in Settings to search Openverse, Wikimedia, NASA and Library of Congress public images.",
                             badgeLabel = "UNLINKED",
                             actionLabel = "Open Settings",
                             onActionClick = onNavigateToSettings,
