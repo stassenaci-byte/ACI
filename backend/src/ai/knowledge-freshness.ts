@@ -1683,6 +1683,11 @@ export async function retrieveLiveKnowledge(
     }
   }));
 
+  const sourceOrder = new Map(selectedIds.map((id, index) => [id, index]));
+  const sourceOrderFor = (id: string) =>
+    sourceOrder.get(id) ?? (id === "publisher_article_content" ? sourceOrder.get("gdelt_news") ?? 999 : 999);
+  items.sort((a, b) => sourceOrderFor(a.sourceId) - sourceOrderFor(b.sourceId));
+
   const evidenceIdentity = (item: LiveRetrievedItem): string => {
     try {
       const parsed = new URL(item.sourceUrl);
@@ -1712,10 +1717,6 @@ export async function retrieveLiveKnowledge(
   });
   items.splice(0, items.length, ...uniqueItems);
 
-  const sourceOrder = new Map(selectedIds.map((id, index) => [id, index]));
-  const sourceOrderFor = (id: string) =>
-    sourceOrder.get(id) ?? (id === "publisher_article_content" ? sourceOrder.get("gdelt_news") ?? 999 : 999);
-  items.sort((a, b) => sourceOrderFor(a.sourceId) - sourceOrderFor(b.sourceId));
   attempts.sort((a, b) => sourceOrderFor(a.sourceId) - sourceOrderFor(b.sourceId));
 
   const succeededCount = attempts.filter((a) => a.status === "succeeded").length;
