@@ -2256,7 +2256,7 @@ export async function runMissionSchedulerStep(
              SET status = 'retry_scheduled', attempt_count = MAX(0, attempt_count - 1),
                  lease_owner = NULL, locked_until = NULL, next_retry_at = ?,
                  last_error = ?, checkpoint_json = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?`
+             WHERE id = ? AND owner_id = ? AND lease_owner = ?`
           )
           .bind(
             now + waitMs,
@@ -2271,7 +2271,8 @@ export async function runMissionSchedulerStep(
             }),
             now,
             task.id,
-            ownerId
+            ownerId,
+            task.lease_owner
           )
           .run();
         await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
