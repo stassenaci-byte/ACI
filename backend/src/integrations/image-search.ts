@@ -477,7 +477,9 @@ async function searchWikimediaCommons(
   return out;
 }
 
-async function searchNasaImages(query: string, limit: number, fetchImpl: typeof fetch): Promise<ImageSearchCandidate[]> {
+async function searchNasaImages(query: string, limit: number, licenseFilter: ImageLicenseFilter, fetchImpl: typeof fetch): Promise<ImageSearchCandidate[]> {
+  // NASA media usage rules are not equivalent to a per-item open license; do not claim commercial/public-domain clearance.
+  if (licenseFilter !== "all") return [];
   const url = new URL("https://images-api.nasa.gov/search");
   url.searchParams.set("q", query.slice(0, 120));
   url.searchParams.set("media_type", "image");
@@ -736,7 +738,7 @@ export async function searchPublicImages(
         )
       : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
     shouldTryNasa
-      ? searchNasaImages(query, limit, fetchImpl).then(
+      ? searchNasaImages(query, limit, licenseFilter, fetchImpl).then(
           (value) => reportProvider("nasa", value, null),
           (error: unknown) => reportProvider("nasa", [], error)
         )
