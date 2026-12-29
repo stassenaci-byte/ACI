@@ -132,7 +132,57 @@ export function parseWranglerTestToml(tomlText) {
 
     if (cleaned.startsWith("[[") && cleaned.endsWith("]]")) {
       const name = cleaned.slice(2, -2).trim();
-      sections.push(`[[${name}]]`);
+      sections.push(name);
+      if (name === "d1_databases") {
+        currentSectionType = "d1";
+        const item = {};
+        d1Databases.push(item);
+        currentTarget = item;
+      } else if (name === "r2_buckets") {
+        currentSectionType = "r2";
+        const item = {};
+        r2Buckets.push(item);
+        currentTarget = item;
+      } else {
+        currentSectionType = "other";
+        currentTarget = {};
+      }
+      continue;
+    }
+
+    if (cleaned.startsWith("[") && cleaned.endsWith("]")) {
+      const name = cleaned.slice(1, -1).trim();
+      sections.push(name);
+      if (name === "vars") {
+        currentSectionType = "vars";
+        currentTarget = vars;
+      } else {
+        currentSectionType = "other";
+        currentTarget = {};
+      }
+      continue;
+    }
+
+    const eqIdx = cleaned.indexOf("=");
+    if (eqIdx !== -1) {
+      const key = cleaned.slice(0, eqIdx).trim();
+      const val = parseTomlValue(cleaned.slice(eqIdx + 1));
+      currentTarget[key] = val;
+    }
+  }
+
+  if (Object.keys(vars).length > 0) {
+    top.vars = vars;
+  }
+  if (d1Databases.length > 0) {
+    top.d1_databases = d1Databases;
+  }
+  if (r2Buckets.length > 0) {
+    top.r2_buckets = r2Buckets;
+  }
+
+  return top;
+}${name}]]`);
       if (name === "d1_databases") {
         /** @type {Record<string, unknown>} */
         const entry = {};
