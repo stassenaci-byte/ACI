@@ -135,7 +135,7 @@ test("code generation endpoint refuses a proposal while owner approval is pendin
 
   const response = await handleWorkerRequest(
     new Request(
-      `https://aci-test.workers.dev/v1/improvements/proposals/${created.proposal.id}/generate-code`,
+      `https://aci-test.workers.dev/v1/improvements/proposals/${created.proposal.id}/generate`,
       {
         method: "POST",
         headers: {
