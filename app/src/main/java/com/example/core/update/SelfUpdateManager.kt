@@ -1,5 +1,6 @@
 package com.example.core.update
 
+import android.content.ActivityNotFoundException
 import android.os.StatFs
 import com.example.BuildConfig
 import com.example.core.model.AciSettings
