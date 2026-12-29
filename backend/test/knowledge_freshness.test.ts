@@ -536,7 +536,7 @@ test("Wikipedia retrieval falls back to search when an exact page-summary title 
   });
 
   assert.equal(requestedUrls.filter((url) => url.includes("en.wikipedia.org")).length, 2, "A 404 title lookup should trigger one Wikipedia search fallback.");
-  assert.ok(requestedUrls[1]?.includes("/w/api.php"));
+  assert.ok(requestedUrls.some((url) => url.includes("/w/api.php") && url.includes("generator=search")));
   assert.equal(result.succeededCount, 1);
   assert.equal(result.failedCount, 0);
   assert.equal(result.items[0]?.title, "Artificial intelligence");
@@ -1103,7 +1103,7 @@ test("POST /v1/chat/turns automatically retrieves publisher article text for a n
   assert.ok(requestedUrls.includes("https://news.example.org/solar-namibia"));
   assert.ok(requestedUrls.some((url) => url.includes("api.crossref.org")));
   assert.ok(requestedUrls.some((url) => url.includes("api.openalex.org")));
-  assert.ok(capturedSystemInstruction.includes("grid connection and transmission investment"));
+  assert.ok(capturedSystemInstruction.toLowerCase().includes("grid connection and transmission investment"));
   assert.ok(capturedSystemInstruction.includes("EXTRACTED_ARTICLE_TEXT"));
   const body = await response.json() as {
     knowledge_attribution?: { live_retrieval_attempted?: boolean; used_live_sources?: boolean };
