@@ -1026,7 +1026,7 @@ export async function retrieveLiveKnowledge(
         searchUrl.searchParams.set("format", "json");
         searchUrl.searchParams.set("maxrecords", "5");
         searchUrl.searchParams.set("sort", "HybridRel");
-        searchUrl.searchParams.set("timespan", isTimeSensitive ? "30d" : "1y");
+        searchUrl.searchParams.set("timespan", isTimeSensitive ? "30d" : "3m");
         url = searchUrl.toString();
         const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
         const body = data as {
