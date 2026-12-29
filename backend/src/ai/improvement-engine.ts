@@ -1550,6 +1550,7 @@ export async function submitProposalPullRequest(
     }
   };
   let recoveredCommitSha: string | null = null;
+  let recoveredSourceSha: string | null = null;
   let branchWasAbsentAtValidation = false;
 
   // Re-read the live base tree at the final commit boundary. This closes the
@@ -1571,7 +1572,7 @@ export async function submitProposalPullRequest(
             "A prior ACI commit was found but is no longer the isolated branch HEAD; refusing ambiguous recovery."
           );
         }
-        const recoverySourceSha = expectedBranchHeadSha ?? expectedBaseSha;
+        const recoverySourceSha = priorOperation.parentSha ?? expectedBranchHeadSha ?? expectedBaseSha;
         if (!recoverySourceSha) {
           throw new GitHubIntegrationError(
             409,
@@ -1580,6 +1581,7 @@ export async function submitProposalPullRequest(
           );
         }
         recoveredCommitSha = priorOperation.sha;
+        recoveredSourceSha = recoverySourceSha;
         submitSourceRef = recoverySourceSha;
       } else {
         if (expectedBranchHeadSha && liveBranchHead !== expectedBranchHeadSha) {
@@ -1623,11 +1625,12 @@ export async function submitProposalPullRequest(
       "Final patch validation received a truncated repository tree; refusing to submit changes without complete path evidence."
     );
   }
-  if (expectedBranchHeadSha && submitTree.commitSha !== expectedBranchHeadSha) {
+  const expectedInspectionSha = recoveredCommitSha ? recoveredSourceSha : expectedBranchHeadSha;
+  if (expectedInspectionSha && submitTree.commitSha !== expectedInspectionSha) {
     throw new GitHubIntegrationError(
       409,
       "GITHUB_STALE_BASE_CONFLICT",
-      `Isolated source branch moved from ${expectedBranchHeadSha.slice(0, 7)} to ${submitTree.commitSha.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
+      `Inspected source moved from ${expectedInspectionSha.slice(0, 7)} to ${submitTree.commitSha.slice(0, 7)} before final patch validation. Re-generate against its latest source.`
     );
   }
   const submitTreePaths = new Set(
