@@ -217,13 +217,20 @@ test("Manual deployment without --migrate still requires remote schema verificat
   ]);
 });
 
-test("GitHub workflow and cf:deploy script block push auto-deployments and enforce migrate -> verify -> deploy", () => {
+test("GitHub workflow auto-deploys only CI-verified main pushes with safe defaults and keeps manual migration control", () => {
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-deploy-verify.yml");
   const workflowText = readFileSync(workflowPath, "utf8");
 
-  // Push events run CI checks, while deploy job requires manual workflow_dispatch only.
+  // Main pushes deploy only after backend-ci-checks; manual dispatch remains available.
   assert.match(workflowText, /^\s*push:\s*$/m);
-  assert.match(workflowText, /if:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*\}\}/);
+  assert.match(
+    workflowText,
+    /if:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*\|\|\s*\(github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'\)\s*\}\}/
+  );
+  assert.match(workflowText, /needs:\s*backend-ci-checks/);
+  assert.match(workflowText, /group:\s*aci-production-deploy/);
+  assert.match(workflowText, /apply_migrations:[\s\S]*?default:\s*false/);
+  assert.match(workflowText, /STRICT_HEALTH:[\s\S]*?else[\s\S]*?--strict/);
   assert.ok(!workflowText.includes("ACI_ENABLE_GH_DEPLOY"));
   assert.ok(!/if:.*\bsecrets\./.test(workflowText));
 
