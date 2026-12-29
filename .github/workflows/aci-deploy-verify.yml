@@ -44,6 +44,9 @@ on:
 
 jobs:
   backend-ci-checks:
+    concurrency:
+      group: aci-backend-ci-${{ github.ref }}
+      cancel-in-progress: true
     name: Typecheck, Unit Tests & Wrangler Dry-Run
     runs-on: ubuntu-latest
     defaults:

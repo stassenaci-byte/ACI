@@ -177,16 +177,14 @@ The engine must assess all six pillars and all creative/media engines on every f
 
 Benchmark claims must identify the dataset/test set, method, sample size, hardware/provider, model version, cost, and reproducibility limits. Targets such as more than 1,000 videos per day are experimental throughput goals, not promises.
 
-## 11. Storage and Google Drive are replaceable infrastructure, not product scope
+## 11. Storage is replaceable infrastructure, not product scope
 
-The storage architecture changed; ACI's abilities did not.
+The storage architecture must support ACI's abilities without making any single external storage provider a prerequisite.
 
-- Google Drive is the preferred user-owned personal file and knowledge vault where available, supporting authorized read, write, search, update, sync, ingestion, and publishing.
-- Drive access should persist through secure server-side token handling and automatic refresh/retry where legitimate; ask for reauthorization only when refresh is revoked/invalid or consent is genuinely required.
-- Support multiple independent Drive accounts/pools through a provider abstraction, with clear per-account authorization and owner control. Current slot limits are implementation limits, not permanent product limits.
-- Keep OAuth tokens encrypted server-side; never place credentials in the APK, logs, prompts, or repository.
-- Keep storage provider-independent. R2 or another storage adapter may be optional, but lack of R2 or Drive must not erase ACI's reasoning, creation, model-routing, or execution capabilities.
-- Minimize duplicate storage and prefer references/indexes or compact representations when safe, while preserving recoverability and user control.
+- Google Drive is explicitly excluded from the required ACI completion scope. Do not implement, debug, schedule, or depend on Google Drive as a prerequisite for ACI capabilities.
+- Use available non-Drive storage and memory options, including owner-controlled local persistence and the existing backend database where appropriate.
+- Keep storage provider-independent. Optional storage adapters must not block reasoning, creation, model routing, execution, or memory capabilities.
+- Minimize duplicate storage and prefer references or compact representations when safe, while preserving recoverability and user control.
 - Never delete or overwrite user files without the required approval.
 
 ## 12. Non-negotiable constraints and truthfulness

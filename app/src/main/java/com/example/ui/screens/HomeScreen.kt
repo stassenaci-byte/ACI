@@ -241,9 +241,13 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(turns.size) {
+    val latestTurn = turns.lastOrNull()
+    LaunchedEffect(turns.size, latestTurn?.id, latestTurn?.content, latestTurn?.status) {
         if (turns.isNotEmpty()) {
-            listState.animateScrollToItem(turns.lastIndex)
+            // Four stable items precede the conversation turns: network warning,
+            // model bar, quick-access row, and session header. Scroll to the real
+            // final LazyColumn item, not turns.lastIndex (which stops too early).
+            listState.animateScrollToItem(turns.size + 3)
         }
     }
 
@@ -704,11 +708,17 @@ fun HomeScreen(
 
                     IconButton(
                         onClick = {
+                            val recognitionLocale = java.util.Locale.getDefault().toLanguageTag()
                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(
                                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                                 )
+                                // Ask the device recognizer to use the phone's selected
+                                // language/locale rather than guessing a different language.
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLocale)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, recognitionLocale)
+                                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt for ACI")
                             }
                             runCatching { voiceLauncher.launch(intent) }.onFailure {
@@ -1510,36 +1520,37 @@ private fun ConversationTurnCard(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                SelectionContainer {
-                    Text(
-                        text = turn.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .combinedClickable(
-                                onClick = {},
-                                onLongClick = {
-                                    val result = AciClipboard.copyPlainText(
-                                        context = context,
-                                        label = "ACI Response",
-                                        text = turn.content
-                                    )
-                                    copyState = result
-                                    val message = when (result) {
-                                        is ClipboardCopyResult.Success -> "Response copied"
-                                        is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
-                                    }
-                                    if (onCopyFeedback != null) {
-                                        onCopyFeedback(message)
-                                    } else {
-                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                    }
+                // Keep the long-press handler as the direct text gesture target.
+                // Wrapping this Text in SelectionContainer competes for the same
+                // long-press gesture and can prevent the explicit copy action firing.
+                Text(
+                    text = turn.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = {
+                                val result = AciClipboard.copyPlainText(
+                                    context = context,
+                                    label = "ACI Response",
+                                    text = turn.content
+                                )
+                                copyState = result
+                                val message = when (result) {
+                                    is ClipboardCopyResult.Success -> "Response copied"
+                                    is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
                                 }
-                            )
-                            .testTag("response_text")
-                    )
-                }
+                                if (onCopyFeedback != null) {
+                                    onCopyFeedback(message)
+                                } else {
+                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        .testTag("response_text")
+                )
 
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(

@@ -276,9 +276,9 @@ function extraSecretsFromEnv(env: Env): string[] {
   ].filter((s) => s.length >= 6);
 }
 
-function buildCapabilityInventoryFromPaths(
+export function buildCapabilityInventoryFromPaths(
   filePaths: Set<string>,
-  options: { githubConfigured: boolean; geminiConfigured: boolean; hasLiveVerification: boolean }
+  options: { githubConfigured: boolean; geminiConfigured: boolean }
 ): DiscoveredCapability[] {
   return DEFAULT_ACI_CAPABILITY_MANIFEST.map((cap) => {
     const matchedFiles = cap.matchPaths.filter((p) => filePaths.has(p));
@@ -293,10 +293,11 @@ function buildCapabilityInventoryFromPaths(
       status = "blocked";
       notes = "Implemented in code, but GEMINI_API_KEY Worker secret is not configured in this environment.";
     } else if (matchedFiles.length === cap.matchPaths.length && matchedTests.length > 0) {
-      status = options.hasLiveVerification ? "verified_operational" : "tested";
-      notes = options.hasLiveVerification
-        ? "Verified operational with live evidence."
-        : "Source and automated test files present; awaiting live environment verification.";
+      // A repository-wide test run cannot prove that this individual capability
+      // works in the deployed environment. Keep the status at "tested" until
+      // capability-scoped live evidence is recorded and evaluated.
+      status = "tested";
+      notes = "Source and automated test files are present; capability-specific live verification is still required.";
     } else if (matchedFiles.length > 0) {
       status = "implemented";
       notes = "Source files detected, but automated tests or companion modules are incomplete.";
@@ -411,8 +412,14 @@ export function runDeterministicDetectors(
       }
     }
 
-    // Stale retired Gemini model reference detector
-    if (content.includes("gemini-2.5-flash")) {
+    // Stale retired Gemini model reference detector.
+    // Test fixtures may intentionally mention retired identifiers to verify
+    // fallback and migration behavior; never propose changing those as runtime defaults.
+    const isTestFile =
+      /(^|\/)(test|tests|__tests__)\//i.test(file.path) ||
+      /\.(test|spec)\.[^.]+$/i.test(file.path) ||
+      /Test\.kt$/i.test(file.path);
+    if (!isTestFile && content.includes("gemini-2.5-flash")) {
       findings.push({
         title: `Replace retired gemini-2.5-flash reference in ${file.path.split("/").pop()}`,
         category: "integration",
@@ -681,33 +688,12 @@ export async function analyzeRepositoryAndDiscover(
 
   const filePaths = Array.from(new Set([...manifestFiles.map((f) => f.path), ...cachedFiles]));
   const filePathSet = new Set(filePaths);
-  let hasLiveVerification = false;
-  try {
-    const passedRow = await env.DB
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM improvement_test_runs
-         WHERE owner_id = ? AND status = 'passed' AND passed_count > 0`
-      )
-      .bind(ownerId)
-      .first<{ cnt: number }>();
-    const ghCheckRow = await env.DB
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM improvement_audit_events
-         WHERE owner_id = ? AND event_type = 'github_check_passed'`
-      )
-      .bind(ownerId)
-      .first<{ cnt: number }>();
-    hasLiveVerification = Number(passedRow?.cnt ?? 0) > 0 && (ghConfig.configured || Number(ghCheckRow?.cnt ?? 0) > 0);
-  } catch {
-    hasLiveVerification = false;
-  }
   const configuredFreeAiProviders = listProviderDescriptors(env).filter(
     (p) => p.configured && p.zero_cost_compatible
   );
   const capabilities = buildCapabilityInventoryFromPaths(filePathSet, {
     githubConfigured: ghConfig.configured,
     geminiConfigured: secrets.geminiConfigured || configuredFreeAiProviders.length > 0,
-    hasLiveVerification,
   });
 
   const inventory = buildCrossLayerInventory(filePaths);
@@ -1095,6 +1081,39 @@ function buildFallbackPlan(proposal: ProposalDto, lessonsCount: number): Record<
   };
 }
 
+export function buildCodeGenerationInferenceRequest(model: string, promptText: string) {
+  return {
+    model,
+    systemInstruction:
+      "Generate minimal, safe complete-file source code changes (plus regression test updates when warranted) for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
+    responseMimeType: "application/json" as const,
+    responseSchema: {
+      type: "OBJECT" as const,
+      properties: {
+        diff_summary: { type: "STRING" as const },
+        files: {
+          type: "ARRAY" as const,
+          items: {
+            type: "OBJECT" as const,
+            properties: {
+              path: { type: "STRING" as const },
+              action: { type: "STRING" as const, enum: ["create", "update"] },
+              content: { type: "STRING" as const },
+            },
+            required: ["path", "action", "content"],
+          },
+        },
+      },
+      required: ["diff_summary", "files"],
+    },
+    // Full-file patches can exceed the old 3,200-token ceiling; use the provider's
+    // supported 8,192-token cap while keeping the target-file and safety limits intact.
+    maxOutputTokens: 8192,
+    temperature: 0.15,
+    messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: promptText }] }],
+  };
+}
+
 export async function generateAndValidateCodeChange(
   env: Env,
   ownerId: string,
@@ -1261,15 +1280,7 @@ export async function generateAndValidateCodeChange(
 
     const routed = await executeRoutedInference(
       env,
-      {
-        model: getConfiguredGeminiModel(env),
-        systemInstruction:
-          "Generate minimal, safe complete-file source code changes (plus regression test updates when warranted) for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
-        responseMimeType: "application/json",
-        maxOutputTokens: 3200,
-        temperature: 0.15,
-        messages: [{ role: "user", parts: [{ type: "text", text: promptText }] }],
-      },
+      buildCodeGenerationInferenceRequest(getConfiguredGeminiModel(env), promptText),
       {
         ownerId,
         promptText,
@@ -2185,7 +2196,7 @@ export async function runAutonomousAssessmentCycle(
   }
 ): Promise<AutonomousAssessmentCycleResult> {
   const now = options?.nowMs ?? Date.now();
-  const cooldownMs = Math.max(60_000, options?.cooldownMs ?? 30 * 60_000);
+  const cooldownMs = Math.max(60_000, options?.cooldownMs ?? 5 * 60_000);
   const limits = getSelfImprovementLimits(env);
 
   const existingMissions = await listMissions(env.DB, ownerId);

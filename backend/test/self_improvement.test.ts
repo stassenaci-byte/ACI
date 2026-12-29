@@ -17,6 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
+import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -44,6 +45,125 @@ async function bootstrapOwnerToken(env: ReturnType<typeof createTestEnv>["env"])
   const body = (await res.json()) as { session_token: string; owner: { id: string } };
   return { token: body.session_token, ownerId: body.owner.id };
 }
+
+test("self-improvement code generation uses the bounded structured JSON contract", () => {
+  const request = buildCodeGenerationInferenceRequest("test-model", "make a safe change");
+  assert.equal(request.model, "test-model");
+  assert.equal(request.responseMimeType, "application/json");
+  assert.equal(request.maxOutputTokens, 8192);
+  assert.equal(request.temperature, 0.15);
+  assert.deepEqual(request.responseSchema.required, ["diff_summary", "files"]);
+  assert.deepEqual(request.responseSchema.properties.files.items.required, [
+    "path",
+    "action",
+    "content",
+  ]);
+  assert.deepEqual(request.responseSchema.properties.files.items.properties.action.enum, [
+    "create",
+    "update",
+  ]);
+  assert.equal(request.messages[0]?.parts[0]?.text, "make a safe change");
+});
+
+test("retired Gemini model detector ignores test fixtures that intentionally mention legacy IDs", () => {
+  const { env } = createTestEnv();
+  const result = runDeterministicDetectors(
+    [
+      {
+        path: "app/src/test/java/com/example/GoogleConnectorTest.kt",
+        content: 'const legacyModel = "gemini-2.5-flash";',
+      },
+      {
+        path: "backend/src/ai/runtime-config.ts",
+        content: 'export const model = "gemini-2.5-flash";',
+      },
+    ],
+    env
+  );
+  const staleModelFindings = result.findings.filter((finding) =>
+    finding.title.includes("Replace retired gemini-2.5-flash reference")
+  );
+  assert.deepEqual(staleModelFindings.map((finding) => finding.targetFiles), [
+    ["backend/src/ai/runtime-config.ts"],
+  ]);
+});
+
+test("capability inventory never promotes every capability from a repository-wide green check", () => {
+  const inventory = buildCapabilityInventoryFromPaths(
+    new Set([
+      "backend/src/routes/auth.ts",
+      "backend/src/security/auth.ts",
+      "backend/test/auth.test.ts",
+      "backend/src/ai/gemini.ts",
+      "backend/src/routes/chat.ts",
+      "backend/test/gemini_chat.test.ts",
+    ]),
+    { githubConfigured: true, geminiConfigured: true }
+  );
+  const ownerAuth = inventory.find((capability) => capability.key === "owner_auth");
+  const gemini = inventory.find((capability) => capability.key === "gemini_chat_runtime");
+  assert.equal(ownerAuth?.status, "tested");
+  assert.equal(gemini?.status, "tested");
+  assert.match(ownerAuth?.notes ?? "", /capability-specific live verification/i);
+});
+
+test("code generation endpoint refuses a proposal while owner approval is pending", async () => {
+  const { env, db } = createTestEnv();
+  const { token, ownerId } = await bootstrapOwnerToken(env);
+  const created = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Owner-gated scheduler regression",
+    category: "reliability",
+    severity: "medium",
+    problemDescription: "A code-generation task must not bypass the owner gate.",
+    proposedSolution: "Keep code generation blocked until approval is recorded.",
+    expectedBenefits: "Prevents an unapproved proposal from creating repository changes.",
+    riskLevel: "medium",
+    riskAssessment: "Requires owner review.",
+    effortEstimate: "S",
+    acceptanceCriteria: "The endpoint returns OWNER_APPROVAL_REQUIRED.",
+    verificationMethod: "Authenticated route regression test.",
+    priorityScore: 70,
+    impactScore: 70,
+    targetFiles: ["backend/src/routes/chat.ts"],
+    requiresOwnerApproval: true,
+  });
+
+  db.raw
+    .prepare("UPDATE improvement_proposals SET status = 'awaiting_approval' WHERE id = ?")
+    .run(created.proposal.id);
+
+  const response = await handleWorkerRequest(
+    new Request(
+      `https://aci-test.workers.dev/v1/improvements/proposals/${created.proposal.id}/generate`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          changes: [
+            {
+              path: "backend/src/routes/chat.ts",
+              action: "update",
+              content: "export const mustNotBeWritten = true;\\n",
+            },
+          ],
+        }),
+      }
+    ),
+    env
+  );
+
+  assert.equal(response.status, 403);
+  const body = (await response.json()) as { code: string };
+  assert.equal(body.code, "OWNER_APPROVAL_REQUIRED");
+  const changes = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_code_changes WHERE proposal_id = ?")
+    .get(created.proposal.id) as { count: number };
+  assert.equal(Number(changes.count), 0);
+});
 
 test("migration 0004 creates all 12 self-improvement tables and 14 indexes", async () => {
   const { db } = createTestEnv();

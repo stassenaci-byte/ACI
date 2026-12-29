@@ -28,7 +28,7 @@ migrations_dir = "migrations"
 # Test-only conservative Cron Trigger for resuming active self-improvement missions.
 # Never enabled in production wrangler.toml / wrangler.storage.toml.
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["*/5 * * * *"]
 
 # Optional isolated test R2 buckets — uncomment all three ONLY after activating R2 in Cloudflare
 # and creating these exact test-only buckets.

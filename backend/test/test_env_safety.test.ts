@@ -428,14 +428,13 @@ test("runRemoteSqliteMasterVerification rejects cross-environment config and dat
   );
 });
 
-test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated to aci-test, and free of production references", () => {
+test(".github/workflows/aci-test-deploy.yml is manual-only, guarded, isolated to aci-test, and free of production references", () => {
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-test-deploy.yml");
   const workflow = readFileSync(workflowPath, "utf8");
 
   assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
   assert.doesNotMatch(workflow, /^\s*(push|pull_request|schedule):/m);
 
-  // Required YES/NO choice input defaulting safely to NO
   const inputSectionMatch = workflow.match(
     /confirm_test_deployment:[\s\S]*?(?=\n\s*permissions:)/
   );
@@ -455,7 +454,6 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
     .map((line) => line.replace(/^-\s*/, "").replace(/^["']|["']$/g, "").trim());
   assert.deepEqual(parsedOptions, ["NO", "YES"]);
 
-  // Confirmation guard runs before deployment operations and accepts only YES
   const guardIdx = workflow.indexOf("id: guard");
   const migrateIdx = workflow.indexOf("id: d1_migrate");
   const deployIdx = workflow.indexOf("id: worker_deploy");
@@ -469,7 +467,6 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
     /if\s*\[\s*"\$\{CONFIRM_TEST_DEPLOYMENT:-NO\}"\s*!=\s*"YES"\s*\];\s*then[\s\S]*?\bexit 1\b/
   );
 
-  // Every step after guard (except the always() summary step) must require 'YES'
   const stepChunks = workflow.split(/\n\s{6}-\s+name:\s+/).slice(1);
   assert.ok(stepChunks.length >= 10, "Expected guarded workflow steps plus summary");
   const guardStep = stepChunks[0] ?? "";

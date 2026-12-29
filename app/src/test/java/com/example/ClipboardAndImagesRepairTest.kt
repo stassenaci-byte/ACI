@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
@@ -187,6 +188,18 @@ class ClipboardAndImagesRepairTest {
         assertTrue(feedbackMessages.any { it.contains("Copied", ignoreCase = true) })
         composeRule.onNodeWithText("Copied").assertIsDisplayed()
 
+        // Long-pressing the assistant text itself must also copy the full response.
+        manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
+        composeRule.onNodeWithTag("response_text")
+            .performTouchInput {
+                down(center)
+                advanceEventTime(1_000)
+                up()
+            }
+        composeRule.waitForIdle()
+        assertEquals(replyText, manager.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString())
+        assertTrue(feedbackMessages.any { it.contains("Response copied", ignoreCase = true) })
+
         // Unsafe HTTP/loopback image must render explicit blocked tile
         composeRule.onNodeWithTag("chat_message_list")
             .performScrollToNode(hasTestTag("chat_retrieved_images_row"))
@@ -194,6 +207,44 @@ class ClipboardAndImagesRepairTest {
             .performScrollToIndex(1)
         composeRule.onNodeWithTag("chat_image_unsafe_1_blocked", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("Blocked HTTP Image").assertExists()
+    }
+
+    @Test
+    fun homeScreenAutomaticallyScrollsToLatestConversationTurn() {
+        val turns = (1..12).map { index ->
+            ConversationTurn(
+                id = "auto-scroll-$index",
+                role = if (index % 2 == 0) TurnRole.Assistant else TurnRole.User,
+                content = if (index == 12) "LATEST ACI RESPONSE" else "Earlier conversation turn $index",
+                timestampMillis = 1_700_000_000_000L + index,
+                status = TurnStatus.Delivered,
+                model = "test-model"
+            )
+        }
+
+        composeRule.setContent {
+            AciTheme {
+                HomeScreen(
+                    connectionState = BackendConnectionState.SavedUnverified("https://aci.example.workers.dev"),
+                    networkStatus = DeviceNetworkStatus.Online("Wi-Fi"),
+                    turns = turns,
+                    promptDraft = "",
+                    stagedFiles = emptyList(),
+                    attachedFileIds = emptySet(),
+                    isSendingTurn = false,
+                    onPromptChange = {},
+                    onSendPrompt = {},
+                    onStageUris = {},
+                    onToggleAttachFile = {},
+                    onClearConversation = {},
+                    onNavigateToSettings = {},
+                    onNavigateToFiles = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("LATEST ACI RESPONSE").assertIsDisplayed()
     }
 
     @Test

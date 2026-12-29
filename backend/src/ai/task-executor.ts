@@ -14,11 +14,13 @@ import {
 } from "../db/tasks.js";
 import { ingestDriveFileForProcessing } from "../drive/ingestion.js";
 import { listProviderDescriptors } from "./provider-registry.js";
+import { ProviderError } from "./provider.js";
 import { executeRoutedInference } from "./routed-inference.js";
 
 const DEFAULT_LEASE_MS = 120_000;
 const BASE_RETRY_BACKOFF_MS = 30_000;
 const MAX_RETRY_BACKOFF_MS = 30 * 60_000;
+const MAX_PROVIDER_COOLDOWN_MS = 6 * 60 * 60_000;
 const VALID_FORMATS = new Set<string>(SUPPORTED_ARTIFACT_FORMATS);
 
 export interface TaskExecutionResult {
@@ -63,22 +65,31 @@ export async function recoverExpiredTaskLeases(
   ownerId: string,
   now = Date.now()
 ): Promise<number> {
-  const expired = await db
+  // Cast the persisted timestamp explicitly: older databases may contain
+  // numeric lease values stored as TEXT, and SQLite's comparison affinity can
+  // otherwise leave expired leases untouched.
+  const leases = await db
     .prepare(
-      `SELECT task_id FROM aci_task_leases
-       WHERE owner_id = ? AND leased_until <= ?`
+      `SELECT task_id, CAST(leased_until AS INTEGER) AS leased_until_ms
+       FROM aci_task_leases
+       WHERE owner_id = ?
+         AND CAST(leased_until AS INTEGER) <= CAST(? AS INTEGER)`
     )
     .bind(ownerId, now)
-    .all<{ task_id: string }>();
+    .all<{ task_id: string; leased_until_ms: number | string }>();
+
+  const expiredTaskIds = leases.results
+    .filter((row) => Number.isFinite(Number(row.leased_until_ms)) && Number(row.leased_until_ms) <= now)
+    .map((row) => row.task_id);
 
   let recovered = 0;
-  for (const row of expired.results) {
+  for (const taskId of expiredTaskIds) {
     await db
       .prepare("DELETE FROM aci_task_leases WHERE task_id = ? AND owner_id = ?")
-      .bind(row.task_id, ownerId)
+      .bind(taskId, ownerId)
       .run();
 
-    const task = await getTaskById(db, ownerId, row.task_id);
+    const task = await getTaskById(db, ownerId, taskId);
     if (task && task.status === "running") {
       await db
         .prepare(
@@ -399,12 +410,17 @@ export async function executeTaskById(
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : "Task execution failed.";
     const failAt = Math.max(Date.now(), now + 1);
-    const canRetry = task.retry_count < task.max_retries;
+    const transientProviderFailure = err instanceof ProviderError && ["AI_RATE_LIMITED", "AI_QUOTA_EXHAUSTED", "AI_TIMEOUT"].includes(err.code);
+    const canRetry = transientProviderFailure || task.retry_count < task.max_retries;
     await releaseTaskLease(env.DB, ownerId, task.id);
 
     if (canRetry) {
-      const nextRetry = task.retry_count + 1;
-      const nextRunAt = failAt + computeRetryBackoffMs(nextRetry - 1);
+      // Transient provider outages do not consume the ordinary task retry budget.
+      const nextRetry = transientProviderFailure ? task.retry_count : task.retry_count + 1;
+      const retryAfterMs = transientProviderFailure && err instanceof ProviderError && err.options?.retryAfterSeconds
+        ? Math.min(MAX_PROVIDER_COOLDOWN_MS, Math.max(BASE_RETRY_BACKOFF_MS, err.options.retryAfterSeconds * 1000))
+        : computeRetryBackoffMs(nextRetry);
+      const nextRunAt = failAt + (transientProviderFailure ? retryAfterMs : computeRetryBackoffMs(nextRetry - 1));
       await env.DB
         .prepare(
           `UPDATE aci_tasks
@@ -492,7 +508,6 @@ export async function runDueTasksBatch(
   const maxConcurrency = Math.min(5, Math.max(1, options?.maxConcurrency ?? 3));
 
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, now);
-
   const dueRows = await env.DB
     .prepare(
       `SELECT id FROM aci_tasks
