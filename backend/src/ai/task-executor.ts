@@ -517,6 +517,7 @@ export async function runDueTasksBatch(
   const maxConcurrency = Math.min(5, Math.max(1, options?.maxConcurrency ?? 3));
 
   const recovered = await recoverExpiredTaskLeases(env.DB, ownerId, now);
+  console.log("[ACI batch recovered value]", { ownerId, recovered, now });
 
   const dueRows = await env.DB
     .prepare(
@@ -563,6 +564,7 @@ export async function runDueTasksBatch(
     }
   }
 
+  console.log("[ACI batch report]", { ownerId, recovered, selected: taskIds.length });
   return {
     recovered_stale_leases: recovered,
     selected_count: taskIds.length,
