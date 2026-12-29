@@ -107,6 +107,64 @@ test("capability inventory never promotes every capability from a repository-wid
   assert.match(ownerAuth?.notes ?? "", /capability-specific live verification/i);
 });
 
+test("code generation endpoint refuses a proposal while owner approval is pending", async () => {
+  const { env, db } = createTestEnv();
+  const { token, ownerId } = await bootstrapOwnerToken(env);
+  const created = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Owner-gated scheduler regression",
+    category: "reliability",
+    severity: "medium",
+    problemDescription: "A code-generation task must not bypass the owner gate.",
+    proposedSolution: "Keep code generation blocked until approval is recorded.",
+    expectedBenefits: "Prevents an unapproved proposal from creating repository changes.",
+    riskLevel: "medium",
+    riskAssessment: "Requires owner review.",
+    effortEstimate: "S",
+    acceptanceCriteria: "The endpoint returns OWNER_APPROVAL_REQUIRED.",
+    verificationMethod: "Authenticated route regression test.",
+    priorityScore: 70,
+    impactScore: 70,
+    targetFiles: ["backend/src/routes/chat.ts"],
+    requiresOwnerApproval: true,
+  });
+
+  db.raw
+    .prepare("UPDATE improvement_proposals SET status = 'awaiting_approval' WHERE id = ?")
+    .run(created.proposal.id);
+
+  const response = await handleWorkerRequest(
+    new Request(
+      `https://aci-test.workers.dev/v1/improvements/proposals/${created.proposal.id}/generate-code`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          changes: [
+            {
+              path: "backend/src/routes/chat.ts",
+              action: "update",
+              content: "export const mustNotBeWritten = true;\\n",
+            },
+          ],
+        }),
+      }
+    ),
+    env
+  );
+
+  assert.equal(response.status, 403);
+  const body = (await response.json()) as { code: string };
+  assert.equal(body.code, "OWNER_APPROVAL_REQUIRED");
+  const changes = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_code_changes WHERE proposal_id = ?")
+    .get(created.proposal.id) as { count: number };
+  assert.equal(Number(changes.count), 0);
+});
+
 test("migration 0004 creates all 12 self-improvement tables and 14 indexes", async () => {
   const { db } = createTestEnv();
   const rows = db.raw
