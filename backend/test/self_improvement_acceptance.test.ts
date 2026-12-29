@@ -244,6 +244,35 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         }), { status: 200 });
       }
 
+      // Promote a verified draft PR before the guarded merge.
+      const readyMatch = path.match(/^\\/pulls\\/(\\d+)\\/ready_for_review$/);
+      if (readyMatch && method === "POST") {
+        const pr = state.pullRequests.get(Number(readyMatch[1]));
+        if (!pr) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+        pr.draft = false;
+        return new Response(JSON.stringify(pr), { status: 200 });
+      }
+
+      // Compare the exact current base and isolated PR head.
+      if (path.startsWith("/compare/") && method === "GET") {
+        return new Response(JSON.stringify({
+          status: "ahead",
+          ahead_by: 1,
+          behind_by: 0,
+          total_commits: 1,
+          base_commit: { sha: state.baseSha },
+        }), { status: 200 });
+      }
+
+      // Confirm the guarded squash merge.
+      const mergeMatch = path.match(/^\\/pulls\\/(\\d+)\\/merge$/);
+      if (mergeMatch && method === "PUT") {
+        const pr = state.pullRequests.get(Number(mergeMatch[1]));
+        if (!pr || pr.draft || pr.state !== "open") return new Response(JSON.stringify({ message: "PR is not mergeable" }), { status: 409 });
+        pr.state = "closed";
+        return new Response(JSON.stringify({ merged: true, sha: "fixture-merge-commit-0001" }), { status: 200 });
+      }
+
       if (path.includes("/pulls/") && path.endsWith("/files") && method === "GET") {
         return new Response(JSON.stringify([{ filename: "backend/src/helper.ts" }]), { status: 200 });
       }
