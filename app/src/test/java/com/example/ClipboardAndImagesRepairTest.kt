@@ -342,8 +342,14 @@ class ClipboardAndImagesRepairTest {
                             .code(200)
                             .message("OK")
                             .body(
-                                """{"query":"coffee","license_filter":"all","source_filter":"wikimedia","cached":false,"cache_age_seconds":0,"providers_queried":["wikimedia"],"warnings":["Wikimedia Commons fallback unavailable (HTTP 429 rate limited)."],"candidates":[]}"""
-                                    .toResponseBody("application/json".toMediaType())
+                                """event: provider
+data: {"provider":"wikimedia","candidates":[],"error":"Wikimedia Commons unavailable (HTTP 429 rate limited)."}
+
+event: complete
+data: {"query":"coffee","license_filter":"all","source_filter":"wikimedia","cached":false,"cache_age_seconds":0,"providers_queried":["wikimedia"],"warnings":["Wikimedia Commons unavailable (HTTP 429 rate limited)."],"candidates":[],"fetched_at":1700000000000}
+
+"""
+                                    .toResponseBody("text/event-stream".toMediaType())
                             )
                             .build()
                     }
@@ -370,7 +376,7 @@ class ClipboardAndImagesRepairTest {
 
         assertTrue(
             "Expected source=wikimedia & q=coffee in capturedPaths=$capturedPaths; notices=$notices; error=${controller.state.value.searchError}",
-            capturedPaths.any { it.contains("source=wikimedia") && it.contains("q=coffee") }
+            capturedPaths.any { it.contains("source=wikimedia") && it.contains("q=coffee") && it.contains("/v1/images/search/stream") }
         )
         assertFalse("Must never toast Found 0 image(s)", notices.any { it.contains("Found 0 image(s)") })
         assertTrue(
