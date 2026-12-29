@@ -321,6 +321,18 @@ internal fun KnowledgeIntelligenceCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (item.contentExtracted && !item.articleText.isNullOrBlank()) {
+                        Text(
+                            text = "Extracted publisher article · ${item.articleWordCount ?: 0} words",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AciBlueBright
+                        )
+                        Text(
+                            text = item.articleText.take(1_800) + if ((item.articleText.length) > 1_800) " …" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Text(
                         text = "${item.sourceUrl} · Retrieved ${formatUtcTimestamp(item.retrievedAtMillis)}" +
                             (item.publishedAtMillis?.let { " · Published ${formatUtcTimestamp(it)}" } ?: ""),
