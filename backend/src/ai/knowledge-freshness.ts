@@ -1252,7 +1252,7 @@ export async function retrieveLiveKnowledge(
               sourceTier: "public_news",
               reliabilityScore: 72,
               title: article.title,
-              summary: article.text.slice(0, 1_400),
+              summary: article.text.slice(0, 360),
               articleText: article.text,
               contentExtracted: true,
               publisherDomain: article.publisherDomain,
