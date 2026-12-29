@@ -6,6 +6,7 @@ import com.example.core.model.AciSettings
 import com.example.core.model.AiUsageSummary
 import com.example.core.model.ImageCropPreset
 import com.example.core.model.ImageSearchCandidate
+import com.example.core.model.ImageSearchResponseModel
 import com.example.core.model.ImageStudioUiState
 import com.example.core.model.LocalImageOutputFormat
 import com.example.core.network.AnalyzeImageRequestDto
@@ -15,7 +16,7 @@ import com.example.core.network.UpdateAiSettingsRequestDto
 import com.example.core.network.analyzeImageOnDemand
 import com.example.core.network.assessImageRequirement
 import com.example.core.network.fetchAiUsage
-import com.example.core.network.searchPublicImages
+import com.example.core.network.searchPublicImagesProgressive
 import com.example.core.network.updateAiSettings
 import com.example.core.security.OwnerSessionStore
 import kotlinx.coroutines.CancellationException
