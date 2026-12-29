@@ -93,7 +93,7 @@ class ImageStudioController(
     }
 
     fun updateSourceFilter(source: String) {
-        val normalized = if (source in setOf("all", "openverse", "wikimedia")) source else "all"
+        val normalized = if (source in setOf("all", "openverse", "wikimedia", "nasa", "loc")) source else "all"
         _state.update { it.copy(sourceFilter = normalized) }
     }
 
@@ -110,16 +110,42 @@ class ImageStudioController(
                 _state.update { it.copy(isSearching = false, searchError = msg) }
             } ?: return@launch
 
-            _state.update { it.copy(isSearching = true, searchError = null) }
+            _state.update { it.copy(isSearching = true, searchError = null, searchResult = null) }
             try {
-                val res = gateway.searchPublicImages(
+                val progressiveCandidates = linkedMapOf<String, List<ImageSearchCandidate>>()
+                val progressiveWarnings = mutableListOf<String>()
+                val res = gateway.searchPublicImagesProgressive(
                     rawUrl = s.workerBaseUrl,
                     timeoutSeconds = s.timeoutSeconds,
                     query = query,
                     license = license,
                     source = source,
                     limit = 12,
-                    bypassCache = bypassCache
+                    bypassCache = bypassCache,
+                    onProviderResults = { provider, candidates, error ->
+                        progressiveCandidates[provider] = candidates
+                        if (!error.isNullOrBlank()) progressiveWarnings.add("$provider: $error")
+                        val partialCandidates = progressiveCandidates.values.flatten().distinctBy { it.id }
+                        _state.update { cur ->
+                            val nextActive = cur.activeCandidate ?: partialCandidates.firstOrNull()
+                            cur.copy(
+                                isSearching = true,
+                                searchError = null,
+                                searchResult = ImageSearchResponseModel(
+                                    query = query,
+                                    licenseFilter = license,
+                                    sourceFilter = source,
+                                    cached = false,
+                                    cacheAgeSeconds = 0,
+                                    providersQueried = progressiveCandidates.keys.toList(),
+                                    warnings = progressiveWarnings.toList(),
+                                    candidates = partialCandidates,
+                                    fetchedAt = System.currentTimeMillis()
+                                ),
+                                activeCandidate = nextActive
+                            )
+                        }
+                    }
                 )
                 res.onSuccess { model ->
                     _state.update { cur ->
