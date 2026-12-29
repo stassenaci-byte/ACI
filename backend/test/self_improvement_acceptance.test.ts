@@ -256,12 +256,13 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
 
       // Compare the exact current base and isolated PR head.
       if (path.startsWith("/compare/") && method === "GET") {
+        const comparedBaseSha = path.slice("/compare/".length).split("...")[0] ?? state.baseSha;
         return new Response(JSON.stringify({
           status: "ahead",
           ahead_by: 1,
           behind_by: 0,
           total_commits: 1,
-          base_commit: { sha: state.baseSha },
+          base_commit: { sha: comparedBaseSha },
         }), { status: 200 });
       }
 
