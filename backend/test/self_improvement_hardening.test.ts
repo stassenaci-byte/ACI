@@ -857,7 +857,7 @@ test("stale-base protection rejects moved base branch, moved reused isolated bra
         { status: 200 }
       );
     }
-    return new Response("Unexpected", { status: 500 });
+    return new Response(`Unexpected mock GitHub route: ${method} ${path}`, { status: 500 });
   };
 
   // (a) Concurrent lock contention -> 409 PROPOSAL_COMMIT_IN_PROGRESS
