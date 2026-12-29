@@ -273,3 +273,48 @@ test("chat tool router handles verb-less photo queries, capability+subject queri
     )
   );
 });
+
+
+test("all image searches query both providers even when Openverse already fills the requested limit", async () => {
+  const { env } = createTestEnv();
+  const called = new Set<string>();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.openverse.org")) {
+      called.add("openverse");
+      return new Response(JSON.stringify({
+        results: [{
+          id: "openverse-1",
+          title: "Namibia desert landscape",
+          url: "https://images.example.org/namibia.jpg",
+          thumbnail: "https://images.example.org/namibia-thumb.jpg",
+          foreign_landing_url: "https://openverse.example.org/image/1",
+          license: "cc0",
+          width: 1200,
+          height: 800,
+          tags: [{ name: "Namibia" }, { name: "desert" }],
+        }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("commons.wikimedia.org")) {
+      called.add("wikimedia");
+      return new Response(JSON.stringify({ query: { pages: {} } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("unexpected URL", { status: 404 });
+  };
+
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia desert landscape",
+    limit: 1,
+    source: "all",
+    fetchImpl: mockFetch,
+  });
+
+  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia"]);
+  assert.deepEqual([...called].sort(), ["openverse", "wikimedia"]);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0]?.provider, "openverse");
+});
