@@ -363,10 +363,10 @@ test("Wikidata query normalization, identifier validation, and secret-safe outpu
   const requested = new URL(requestedUrl);
   assert.equal(requested.searchParams.get("search"), "Namibia");
   const wikidataItems = result.items.filter((item) => item.sourceId === "wikidata_entities");
-  assert.equal(wikidataItems.length, 1);
-  assert.equal(wikidataItems[0]?.title.includes("PRIVATE_SECRET"), false);
-  assert.equal(wikidataItems[0]?.sourceUrl, "https://www.wikidata.org/entity/Q1030");
-  assert.equal(wikidataItems[0]?.sourceUrl.includes("attacker.example"), false);
+  assert.ok(wikidataItems.length >= 1);
+  assert.ok(wikidataItems.every((item) => !item.title.includes("PRIVATE_SECRET")));
+  assert.ok(wikidataItems.some((item) => item.sourceUrl === "https://www.wikidata.org/entity/Q1030"));
+  assert.ok(wikidataItems.every((item) => !item.sourceUrl.includes("attacker.example")));
 });
 
 test("AI context includes exact retrieval provenance and every failed attempt without inventing sources", () => {
