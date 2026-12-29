@@ -194,7 +194,8 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
       // Commits
       if (path === "/git/commits" && method === "POST") {
         const body = JSON.parse(rawBody ?? "{}") as { message: string };
-        const sha = `commit-fixture-${commitCounter++}`;
+        const sha = commitCounter.toString(16).padStart(40, "0");
+        commitCounter += 1;
         state.commits.push({ sha, branch: "", message: body.message, files: [] });
         return new Response(JSON.stringify({ sha }), { status: 201 });
       }
@@ -242,6 +243,36 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
           head: { ref: pr.head, sha: state.branches.get(pr.head) ?? null },
           base: { ref: pr.base, sha: state.baseSha },
         }), { status: 200 });
+      }
+
+      // Promote a verified draft PR before the guarded merge.
+      const readyMatch = path.match(/^\/pulls\/(\d+)\/ready_for_review$/);
+      if (readyMatch && method === "POST") {
+        const pr = state.pullRequests.get(Number(readyMatch[1]));
+        if (!pr) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+        pr.draft = false;
+        return new Response(JSON.stringify(pr), { status: 200 });
+      }
+
+      // Compare the exact current base and isolated PR head.
+      if (path.startsWith("/compare/") && method === "GET") {
+        const comparedBaseSha = decodeURIComponent(path.slice("/compare/".length)).split("...")[0] ?? state.baseSha;
+        return new Response(JSON.stringify({
+          status: "ahead",
+          ahead_by: 1,
+          behind_by: 0,
+          total_commits: 1,
+          base_commit: { sha: state.branches.get("main") ?? comparedBaseSha },
+        }), { status: 200 });
+      }
+
+      // Confirm the guarded squash merge.
+      const mergeMatch = path.match(/^\/pulls\/(\d+)\/merge$/);
+      if (mergeMatch && method === "PUT") {
+        const pr = state.pullRequests.get(Number(mergeMatch[1]));
+        if (!pr || pr.draft || pr.state !== "open") return new Response(JSON.stringify({ message: "PR is not mergeable" }), { status: 409 });
+        pr.state = "closed";
+        return new Response(JSON.stringify({ merged: true, sha: "fixture-merge-commit-0001" }), { status: 200 });
       }
 
       if (path.includes("/pulls/") && path.endsWith("/files") && method === "GET") {
@@ -523,7 +554,7 @@ test("GitHubClient enforces stale-base conflict detection, supports rename commi
       },
     ],
   });
-  assert.ok(renameRes.commitSha.startsWith("commit-fixture-"));
+  assert.match(renameRes.commitSha, /^[a-f0-9]{40}$/i);
 
   // PR create, get, update
   const createdPr = await client.openPullRequest({
@@ -707,31 +738,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
   assert.equal(planRes.status, 200);
   assert.equal(((await planRes.json()) as { aiUsed: boolean }).aiUsed, true);
 
-  // Step 7a: Verify code generation is strictly blocked before explicit owner approval
-  const blockedGenRes = await handleWorkerRequest(
-    new Request(`https://aci-test.workers.dev/v1/improvements/proposals/${proposalId}/generate`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    }),
-    env,
-    mockFetch
-  );
-  assert.equal(blockedGenRes.status, 403);
-  assert.equal(((await blockedGenRes.json()) as { code: string }).code, "OWNER_APPROVAL_REQUIRED");
-
-  // Step 7b: Owner explicitly approves the proposal
-  const approveRes = await handleWorkerRequest(
-    new Request(`https://aci-test.workers.dev/v1/improvements/proposals/${proposalId}/decision`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ decision: "approved", note: "Approved for isolated branch generation." }),
-    }),
-    env
-  );
-  assert.equal(approveRes.status, 200);
-
-  // Step 7c: Generate & persist validated code patch (grounded in fetched GitHub file)
+  // Step 7: Routine low/medium-risk AI proposals proceed under the owner's standing authorization.
   const genRes = await handleWorkerRequest(
     new Request(`https://aci-test.workers.dev/v1/improvements/proposals/${proposalId}/generate`, {
       method: "POST",

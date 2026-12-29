@@ -18,7 +18,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
+import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, markGitHubPullRequestReadyForReview, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { buildBoundedSourceContext } from "../src/ai/improvement-analyzer.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
@@ -328,6 +328,24 @@ test("verified routine merge fails closed for draft PRs before any merge request
     /open, non-draft PR/
   );
   assert.equal(calls, 1, "must stop before comparing branches or attempting a merge");
+});
+
+test("scheduler promotes a verified draft PR to ready-for-review", async () => {
+  const { env } = createTestEnv({
+    GITHUB_TOKEN: "test-gh-token-placeholder",
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    GITHUB_BASE_BRANCH: "main",
+  });
+  let calledUrl = "";
+  let calledMethod = "";
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calledUrl = String(input);
+    calledMethod = String(init?.method ?? "GET");
+    return new Response(null, { status: 204 });
+  };
+  await markGitHubPullRequestReadyForReview(env, 7, fetchImpl);
+  assert.equal(calledMethod, "POST");
+  assert.ok(calledUrl.endsWith("/repos/stassenaci-byte/ACI/pulls/7/ready_for_review"));
 });
 
 test("GitHubClient refuses automated merges into protected branches", async () => {
