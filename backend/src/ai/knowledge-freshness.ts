@@ -1217,6 +1217,61 @@ export async function retrieveLiveKnowledge(
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
+      } else if (sourceId === "pubmed") {
+        const searchUrl = new URL("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi");
+        searchUrl.searchParams.set("db", "pubmed");
+        searchUrl.searchParams.set("term", trimmedQuery.slice(0, 160));
+        searchUrl.searchParams.set("retmode", "json");
+        searchUrl.searchParams.set("retmax", "3");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const ids = (data as { esearchresult?: { idlist?: string[] } } | null)?.esearchresult?.idlist ?? [];
+        let added = 0;
+        if (ids.length) {
+          const summaryUrl = new URL("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi");
+          summaryUrl.searchParams.set("db", "pubmed"); summaryUrl.searchParams.set("id", ids.join(",")); summaryUrl.searchParams.set("retmode", "json");
+          const summaryResult = await fetchJsonWithTimeout(summaryUrl.toString(), fetchImpl, timeoutMs);
+          const summaries = (summaryResult.data as { result?: Record<string, { title?: string; authors?: Array<{ name?: string }>; fulljournalname?: string; pubdate?: string; elocationid?: string }> } | null)?.result ?? {};
+          for (const id of ids) {
+            const record = summaries[id]; if (!record?.title) continue;
+            const safe = extractSafeText(record.title, 200, extraSecrets);
+            if (safe.blocked) { quarantinedCount += 1; continue; }
+            const author = record.authors?.[0]?.name ?? "";
+            items.push({ sourceId, sourceName: "PubMed / NCBI", sourceTier: "unverified_external", reliabilityScore: 94,
+              title: safe.safe, summary: [author, record.fulljournalname, record.pubdate, record.elocationid].filter(Boolean).join(". ").slice(0, 900),
+              sourceUrl: `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(id)}/`, publishedAt: record.pubdate ? Date.parse(record.pubdate) || null : null,
+              retrievedAt: clock.epochMs, lastVerifiedAt: 0, expiresAt: clock.epochMs + 90 * DAY_MS,
+              confidence: 65, freshnessStatus: "unverified", quarantined: false }); added += 1;
+          }
+        }
+        attempts.push({ sourceId, sourceUrl: url, status: added ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added, httpStatus: status, errorMessage: added ? null : "No PubMed records matched or summaries were unavailable.",
+          latencyMs: Date.now() - start, retrievedAt: clock.epochMs });
+      } else if (sourceId === "world_bank_indicators") {
+        const searchUrl = new URL("https://api.worldbank.org/v2/indicator");
+        searchUrl.searchParams.set("format", "json"); searchUrl.searchParams.set("per_page", "100"); searchUrl.searchParams.set("source", "2");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const payload = data as [unknown, Array<{ id?: string; name?: string; source?: { value?: string }; sourceNote?: string }>] | null;
+        const terms = trimmedQuery.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 3);
+        const indicators = Array.isArray(payload?.[1]) ? payload[1].filter((entry) => entry.id && entry.name && terms.some((term) => entry.name!.toLowerCase().includes(term))).slice(0, 3) : [];
+        let added = 0;
+        for (const indicator of indicators) {
+          const dataUrl = `https://api.worldbank.org/v2/country/all/indicator/${encodeURIComponent(indicator.id!)}?format=json&per_page=3&mrnev=1`;
+          const result = await fetchJsonWithTimeout(dataUrl, fetchImpl, timeoutMs);
+          const rows = (result.data as [unknown, Array<{ country?: { value?: string }; date?: string; value?: number | null }>] | null)?.[1] ?? [];
+          for (const row of rows.slice(0, 2)) {
+            if (row.value === null || row.value === undefined) continue;
+            items.push({ sourceId, sourceName: "World Bank Open Data", sourceTier: "unverified_external", reliabilityScore: 96,
+              title: indicator.name!, summary: `${row.country?.value ?? "Country"}: ${row.value} (${row.date ?? "year not stated"}). Indicator: ${indicator.id}.`,
+              sourceUrl: dataUrl, publishedAt: row.date ? Date.parse(`${row.date}-01-01T00:00:00Z`) || null : null,
+              retrievedAt: clock.epochMs, lastVerifiedAt: 0, expiresAt: clock.epochMs + 180 * DAY_MS,
+              confidence: 65, freshnessStatus: "unverified", quarantined: false }); added += 1;
+          }
+        }
+        attempts.push({ sourceId, sourceUrl: url, status: added ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added, httpStatus: status, errorMessage: added ? null : "No matching World Bank indicator records found.",
+          latencyMs: Date.now() - start, retrievedAt: clock.epochMs });
       } else if (sourceId === "europe_pmc") {
         const searchUrl = new URL("https://www.ebi.ac.uk/europepmc/webservices/rest/search");
         searchUrl.searchParams.set("query", trimmedQuery.slice(0, 160));
