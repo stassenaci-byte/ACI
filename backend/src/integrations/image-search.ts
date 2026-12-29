@@ -540,8 +540,8 @@ async function searchLibraryOfCongress(
     if (!thumbnail || !original || !sourcePage) continue;
     const rights = (item.rights ?? "").trim().slice(0, 160) || "Rights status not stated; check item record";
     const normalizedRights = rights.toLowerCase();
-    const publicDomain = /public domain|no known restrictions|no known copyright restrictions|cc0/i.test(normalizedRights);
-    const commercialFriendly = publicDomain || /creative commons.*(?:by|zero)|cc-by/i.test(normalizedRights);
+    const publicDomain = /public domain|no known copyright restrictions|cc0|cc-zero/i.test(normalizedRights);
+    const commercialFriendly = publicDomain || /creative commons.*(?:attribution|\bby\b)|\bcc-by(?:-|\b)/i.test(normalizedRights);
     const license = publicDomain ? "Public domain (verify item record)" : rights;
     if (!matchesLicenseFilter(license, licenseFilter)) continue;
     const title = (item.title?.trim() || query).slice(0, 140);
