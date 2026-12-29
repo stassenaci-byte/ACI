@@ -921,8 +921,38 @@ export async function completeMissionIfDone(
   const mission = await getMissionById(db, ownerId, missionId);
   if (!mission || mission.status !== "active") return mission;
 
-  const tasks = await listTasksForMission(db, ownerId, missionId);
+  let tasks = await listTasksForMission(db, ownerId, missionId);
   if (tasks.length === 0) return mission;
+
+  // Propagate exhausted prerequisites through queued descendants so a dependency
+  // chain cannot leave an otherwise finished mission active forever.
+  const exhaustedIds = new Set(tasks.filter((task) => task.status === "failed_exhausted").map((task) => task.id));
+  let propagated = true;
+  while (propagated && exhaustedIds.size > 0) {
+    propagated = false;
+    for (const task of tasks) {
+      if (
+        (task.status === "queued" || task.status === "retry_scheduled") &&
+        task.depends_on.some((dependencyId) => exhaustedIds.has(dependencyId))
+      ) {
+        const reason = "Dependency task exhausted its retry limit; this task cannot run.";
+        const update = await db
+          .prepare(
+            `UPDATE improvement_tasks
+             SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
+                 next_retry_at = NULL, last_error = ?, updated_at = ?
+             WHERE id = ? AND owner_id = ? AND status IN ('queued', 'retry_scheduled')`
+          )
+          .bind(reason, now, task.id, ownerId)
+          .run();
+        if (Number(update.meta?.changes ?? 0) > 0) {
+          exhaustedIds.add(task.id);
+          propagated = true;
+        }
+      }
+    }
+    if (propagated) tasks = await listTasksForMission(db, ownerId, missionId);
+  }
 
   const stillOpen = tasks.some(
     (t) =>
