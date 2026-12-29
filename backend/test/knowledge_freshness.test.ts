@@ -1124,3 +1124,14 @@ test("Europe PMC is selected as an independent biomedical research provider", ()
 test("ordinary medical questions select Europe PMC without requiring research wording", () => {
   assert.ok(selectSourcesForQuery("What are current malaria treatment guidelines?").includes("europe_pmc"));
 });
+
+test("medical research selects both Europe PMC and PubMed", () => {
+  const selected = selectSourcesForQuery("Research malaria treatment and clinical evidence");
+  assert.ok(selected.includes("europe_pmc"));
+  assert.ok(selected.includes("pubmed"));
+});
+
+test("economic statistics questions select World Bank Open Data", () => {
+  const selected = selectSourcesForQuery("What is the latest GDP and inflation data?");
+  assert.ok(selected.includes("world_bank_indicators"));
+});
