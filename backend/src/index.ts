@@ -433,6 +433,35 @@ export async function handleWorkerRequest(
   }
 }
 
+export type SchedulerPhaseOutcome = "completed" | "idle" | "attention" | "failed";
+
+/**
+ * Classify returned phase reports so retries, exhausted work, and recovered
+ * leases are visible as attention/errors rather than being mislabeled success.
+ */
+export function classifySchedulerPhaseOutcome(result: unknown): SchedulerPhaseOutcome {
+  if (!result || typeof result !== "object") return "completed";
+  const report = result as {
+    status?: unknown;
+    failed_count?: unknown;
+    recovered_stale_leases?: unknown;
+    retry_scheduled_count?: unknown;
+  };
+  if (report.status === "idle") return "idle";
+  if (report.status === "failed" || report.status === "failed_exhausted") return "failed";
+  if (
+    report.status === "awaiting_approval" ||
+    report.status === "deferred_conflict" ||
+    report.status === "retry_scheduled"
+  ) return "attention";
+  if (typeof report.failed_count === "number" && report.failed_count > 0) return "failed";
+  if (
+    (typeof report.recovered_stale_leases === "number" && report.recovered_stale_leases > 0) ||
+    (typeof report.retry_scheduled_count === "number" && report.retry_scheduled_count > 0)
+  ) return "attention";
+  return "completed";
+}
+
 /**
  * Runs each scheduled subsystem independently and persists a durable heartbeat.
  * A failure in one subsystem must not prevent the remaining scheduled work.
@@ -459,7 +488,7 @@ export async function runScheduledTick(
 
   const tickId = crypto.randomUUID();
   const startedAt = Date.now();
-  const outcomes: Record<string, "completed" | "idle" | "failed"> = {};
+  const outcomes: Record<string, SchedulerPhaseOutcome> = {};
   const audit = async (
     eventType: string,
     summary: string,
@@ -521,14 +550,21 @@ export async function runScheduledTick(
     action: () => Promise<unknown>
   ): Promise<void> => {
     try {
-      await action();
-      if (outcomes[name] !== "idle" && outcomes[name] !== "failed") outcomes[name] = "completed";
+      const result = await action();
+      outcomes[name] = classifySchedulerPhaseOutcome(result);
       if (outcomes[name] === "failed") {
         await audit(
           "scheduler_phase_completed_with_errors",
           `ACI scheduler phase '${name}' completed but reported failed work.`,
+          "error",
+          { phase: name, outcome: "failed", report: result }
+        );
+      } else if (outcomes[name] === "attention") {
+        await audit(
+          "scheduler_phase_completed_with_attention",
+          `ACI scheduler phase '${name}' completed but requires attention.`,
           "warning",
-          { phase: name, outcome: "completed_with_errors" }
+          { phase: name, outcome: "attention", report: result }
         );
       } else {
         await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
@@ -561,7 +597,6 @@ export async function runScheduledTick(
       leaseOwner: "cloudflare-cron",
     });
     const needsAttention = ["awaiting_approval", "failed_exhausted", "deferred_conflict"].includes(result.status);
-    if (result.status === "failed_exhausted") outcomes.mission = "failed";
     await audit(
       "scheduler_mission_step_report",
       needsAttention
@@ -590,7 +625,6 @@ export async function runScheduledTick(
       leaseOwner: "cloudflare-cron",
     });
     const needsAttention = report.failed_count > 0 || report.recovered_stale_leases > 0;
-    if (report.failed_count > 0) outcomes.tasks = "failed";
     await audit(
       "scheduler_task_batch_report",
       needsAttention
@@ -627,18 +661,27 @@ export async function runScheduledTick(
   );
 
   const failed = Object.values(outcomes).filter((status) => status === "failed").length;
+  const attention = Object.values(outcomes).filter((status) => status === "attention").length;
+  const eventType = failed > 0
+    ? "scheduler_tick_completed_with_errors"
+    : attention > 0
+      ? "scheduler_tick_completed_with_attention"
+      : "scheduler_tick_completed";
   await audit(
-    failed > 0 ? "scheduler_tick_completed_with_errors" : "scheduler_tick_completed",
+    eventType,
     failed > 0
-      ? `ACI scheduled cycle finished with ${failed} failed phase(s).`
-      : "ACI scheduled cycle completed all phases.",
-    failed > 0 ? "warning" : "info",
+      ? `ACI scheduled cycle finished with ${failed} failed phase(s) and ${attention} phase(s) needing attention.`
+      : attention > 0
+        ? `ACI scheduled cycle completed with ${attention} phase(s) needing attention.`
+        : "ACI scheduled cycle completed all phases.",
+    failed > 0 ? "error" : attention > 0 ? "warning" : "info",
     {
       started_at: startedAt,
       completed_at: Date.now(),
       duration_ms: Date.now() - startedAt,
       outcomes,
       failed_phase_count: failed,
+      attention_phase_count: attention,
     }
   );
 }
