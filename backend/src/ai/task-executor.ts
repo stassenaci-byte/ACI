@@ -78,6 +78,12 @@ export async function recoverExpiredTaskLeases(
     .bind(ownerId, now)
     .all<{ task_id: string; leased_until_ms: number | string }>();
 
+  console.log("[ACI lease recovery diagnostic]", {
+    ownerId,
+    now,
+    leases: leases.results,
+  });
+
   const expiredTaskIds = leases.results
     .filter((row) => Number.isFinite(Number(row.leased_until_ms)) && Number(row.leased_until_ms) <= now)
     .map((row) => row.task_id);
