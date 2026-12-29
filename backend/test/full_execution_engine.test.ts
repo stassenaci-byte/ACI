@@ -481,6 +481,27 @@ test("Task lease heartbeat extends only the current worker's live lease", async 
   assert.ok(lease?.leased_until && lease.leased_until > now + 5_000);
 });
 
+test("Task lease heartbeat stop resolves immediately while its timer is pending", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Lease heartbeat shutdown test",
+    taskType: "integration",
+  });
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO aci_task_leases (task_id, owner_id, lease_owner, leased_until, attempt, updated_at)
+     VALUES (?, ?, 'shutdown-worker', ?, 1, ?)`
+  ).bind(task.id, ownerId, now + 60_000, now).run();
+
+  const heartbeat = startTaskLeaseHeartbeat(env.DB, ownerId, task.id, "shutdown-worker", 60_000);
+  await Promise.race([
+    heartbeat.stop(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Heartbeat stop did not resolve promptly.")), 100)),
+  ]);
+});
+
 test("Autonomous task executor enforces approval gates, recovers stale leases, backs off retries, and executes AI + artifact tasks", async () => {
   resetProviderHealthRegistry();
   const { env } = createTestEnv({
