@@ -478,7 +478,7 @@ async function searchWikimediaCommons(
 
 function buildCacheKey(query: string, license: ImageLicenseFilter, source: ImageSourceFilter): string {
   const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
-  return `${source}:${license}:${normalized}`;
+  return `multi-provider-v2:${source}:${license}:${normalized}`;
 }
 
 export async function searchPublicImages(
@@ -606,7 +606,27 @@ export async function searchPublicImages(
     deduped.push(c);
   }
   deduped.sort((a, b) => b.relevance_score - a.relevance_score);
-  const topCandidates = deduped.slice(0, 12);
+  // Interleave provider-ranked results so one source cannot crowd every visible slot.
+  const providerQueues = new Map<string, ImageSearchCandidate[]>();
+  for (const candidate of deduped) {
+    const queue = providerQueues.get(candidate.provider) ?? [];
+    queue.push(candidate);
+    providerQueues.set(candidate.provider, queue);
+  }
+  const providerOrder = ["openverse", "wikimedia"].filter((provider) => providerQueues.has(provider));
+  const balanced: ImageSearchCandidate[] = [];
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const provider of providerOrder) {
+      const candidate = providerQueues.get(provider)?.shift();
+      if (candidate) {
+        balanced.push(candidate);
+        remaining = true;
+      }
+    }
+  }
+  const topCandidates = balanced.slice(0, 12);
 
   if (topCandidates.length > 0 && db && typeof db.prepare === "function") {
     try {
