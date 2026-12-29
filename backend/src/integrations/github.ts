@@ -366,12 +366,12 @@ export class GitHubClient {
     return match?.sha ? { sha: match.sha, message: match.commit?.message ?? "" } : null;
   }
 
-  async findOpenPullRequestForBranch(branch: string): Promise<GitHubPullRequestResult | null> {
+  async findPullRequestForBranch(branch: string): Promise<GitHubPullRequestResult | null> {
     const prs = await this.requestJson<Array<{
       number: number; html_url: string; state: string; title: string; draft?: boolean;
       head?: { ref?: string }; base?: { ref?: string };
     }>>(
-      this.repoPath(`/pulls?state=open&head=${encodeURIComponent(`${this.owner}:${branch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=100`)
+      this.repoPath(`/pulls?state=all&head=${encodeURIComponent(`${this.owner}:${branch}`)}&base=${encodeURIComponent(this.baseBranch)}&per_page=100`)
     );
     const pr = prs.find((item) => item.head?.ref === branch && item.base?.ref === this.baseBranch);
     return pr ? {
