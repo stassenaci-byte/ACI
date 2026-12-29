@@ -52,12 +52,21 @@ test("self-improvement code generation uses the bounded structured JSON contract
   assert.equal(request.responseMimeType, "application/json");
   assert.equal(request.maxOutputTokens, 8192);
   assert.equal(request.temperature, 0.15);
-  assert.deepEqual(request.responseSchema.required, ["diff_summary", "files"]);
+  assert.deepEqual(request.responseSchema.required, ["diff_summary"]);
   assert.deepEqual(request.responseSchema.properties.files.items.required, [
     "path",
     "action",
     "content",
   ]);
+  assert.deepEqual(
+    request.responseSchema.properties.anchored_patches.items.properties.mode.enum,
+    ["create_file", "replace_anchored", "full_replace"]
+  );
+  assert.deepEqual(
+    request.responseSchema.properties.anchored_patches.items.properties.hunks.items.required,
+    ["search", "replace"]
+  );
+  assert.match(request.systemInstruction, /Prefer unique anchored patches/);
   assert.deepEqual(request.responseSchema.properties.files.items.properties.action.enum, [
     "create",
     "update",
