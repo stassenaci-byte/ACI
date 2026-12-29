@@ -18,6 +18,7 @@ import {
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
 import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
+import { buildBoundedSourceContext } from "../src/ai/improvement-analyzer.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -72,6 +73,16 @@ test("self-improvement code generation uses the bounded structured JSON contract
     "update",
   ]);
   assert.equal(request.messages[0]?.parts[0]?.text, "make a safe change");
+});
+
+test("bounded source context can preserve a large target file for safe code generation", () => {
+  const source = Array.from({ length: 900 }, (_, index) => `// source line ${index + 1}: ${"x".repeat(8)}`).join("\n");
+  const context = buildBoundedSourceContext(
+    [{ path: "app/src/main/java/com/example/LargeTarget.kt", content: source }],
+    { maxFiles: 1, maxCharsPerFile: 36_000, maxTotalChars: 48_000 }
+  );
+  assert.ok(context.includes("// source line 900:"), "The tail of a large target file must remain available to the code generator.");
+  assert.ok(context.length > 16_000, "The source context must not silently stop at the old 16k prompt ceiling.");
 });
 
 test("retired Gemini model detector ignores test fixtures that intentionally mention legacy IDs", () => {
