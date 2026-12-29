@@ -481,9 +481,7 @@ async function searchNasaImages(query: string, limit: number, fetchImpl: typeof 
   url.searchParams.set("q", query.slice(0, 120));
   url.searchParams.set("media_type", "image");
   url.searchParams.set("page_size", String(Math.min(20, limit * 2)));
-  const response = await fetchWithTimeout(url.toString(), fetchImpl, FETCH_TIMEOUT_MS);
-  if (!response.ok) throw new Error(`NASA Images HTTP ${response.status}`);
-  const json = await response.json() as { collection?: { items?: Array<{ data?: Array<{ nasa_id?: string; title?: string; description?: string; date_created?: string }>; links?: Array<{ href?: string; rel?: string }> }> } };
+  const json = await fetchJsonWithTimeout(url.toString(), fetchImpl, FETCH_TIMEOUT_MS) as { collection?: { items?: Array<{ data?: Array<{ nasa_id?: string; title?: string; description?: string; date_created?: string }>; links?: Array<{ href?: string; rel?: string }> }> } };
   const out: ImageSearchCandidate[] = [];
   for (const item of json.collection?.items ?? []) {
     const meta = item.data?.[0];
