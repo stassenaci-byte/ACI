@@ -1510,36 +1510,37 @@ private fun ConversationTurnCard(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                SelectionContainer {
-                    Text(
-                        text = turn.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .combinedClickable(
-                                onClick = {},
-                                onLongClick = {
-                                    val result = AciClipboard.copyPlainText(
-                                        context = context,
-                                        label = "ACI Response",
-                                        text = turn.content
-                                    )
-                                    copyState = result
-                                    val message = when (result) {
-                                        is ClipboardCopyResult.Success -> "Response copied"
-                                        is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
-                                    }
-                                    if (onCopyFeedback != null) {
-                                        onCopyFeedback(message)
-                                    } else {
-                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                    }
+                // Keep the long-press handler as the direct text gesture target.
+                // Wrapping this Text in SelectionContainer competes for the same
+                // long-press gesture and can prevent the explicit copy action firing.
+                Text(
+                    text = turn.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = {
+                                val result = AciClipboard.copyPlainText(
+                                    context = context,
+                                    label = "ACI Response",
+                                    text = turn.content
+                                )
+                                copyState = result
+                                val message = when (result) {
+                                    is ClipboardCopyResult.Success -> "Response copied"
+                                    is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
                                 }
-                            )
-                            .testTag("response_text")
-                    )
-                }
+                                if (onCopyFeedback != null) {
+                                    onCopyFeedback(message)
+                                } else {
+                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        .testTag("response_text")
+                )
 
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
