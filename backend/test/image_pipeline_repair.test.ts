@@ -361,3 +361,76 @@ test("all image searches include NASA alongside Openverse and Wikimedia", async 
   assert.ok(result.providers_queried.includes("nasa"));
   assert.ok(result.candidates.some((candidate) => candidate.provider === "nasa" && candidate.source_name === "NASA Image and Video Library"));
 });
+
+
+test("all image searches include Library of Congress as a fourth independent provider", async () => {
+  const { env } = createTestEnv();
+  const called = new Set<string>();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.openverse.org")) {
+      called.add("openverse");
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }
+    if (url.includes("commons.wikimedia.org")) {
+      called.add("wikimedia");
+      return new Response(JSON.stringify({ query: { pages: {} } }), { status: 200 });
+    }
+    if (url.includes("images-api.nasa.gov/search")) {
+      called.add("nasa");
+      return new Response(JSON.stringify({ collection: { items: [] } }), { status: 200 });
+    }
+    if (url.includes("www.loc.gov/photos/")) {
+      called.add("loc");
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/2017871234/",
+        title: "Namibia landscape archival photograph",
+        image_url: [
+          "//cdn.loc.gov/service/pnp/example_thumb.jpg",
+          "//cdn.loc.gov/service/pnp/example_large.jpg"
+        ],
+        rights: "No known restrictions on publication",
+        contributor: ["Library of Congress"],
+        description: ["Namibia landscape photograph"]
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("unexpected URL " + url, { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia landscape",
+    limit: 8,
+    source: "all",
+    fetchImpl: mockFetch
+  });
+  assert.deepEqual([...called].sort(), ["loc", "nasa", "openverse", "wikimedia"]);
+  assert.ok(result.providers_queried.includes("loc"));
+  const candidate = result.candidates.find((item) => item.provider === "loc");
+  assert.ok(candidate);
+  assert.equal(candidate?.source_page_url, "https://www.loc.gov/item/2017871234/");
+  assert.equal(candidate?.thumbnail_url, "https://cdn.loc.gov/service/pnp/example_thumb.jpg");
+  assert.equal(candidate?.original_url, "https://cdn.loc.gov/service/pnp/example_large.jpg");
+  assert.equal(candidate?.commercial_friendly, true);
+});
+
+test("Library of Congress rights are not assumed commercial when rights are unclear", async () => {
+  const { env } = createTestEnv();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("www.loc.gov/photos/")) {
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/123/",
+        title: "Unclear rights image",
+        image_url: ["https://cdn.loc.gov/image.jpg"],
+        rights: "Rights status not evaluated"
+      }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ results: [] }), { status: 200 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "archival image",
+    source: "loc",
+    license: "commercial",
+    fetchImpl: mockFetch
+  });
+  assert.equal(result.candidates.length, 0);
+});
