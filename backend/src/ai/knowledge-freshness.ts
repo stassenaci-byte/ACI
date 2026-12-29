@@ -1411,6 +1411,15 @@ export async function retrieveLiveKnowledge(
   const succeededCount = attempts.filter((a) => a.status === "succeeded").length;
   const failedCount = attempts.filter((a) => a.status === "failed").length;
   const limitedItems = items.slice(0, maxItems);
+  const distinctPublisherCount = new Set(
+    limitedItems
+      .filter((item) => item.contentExtracted && item.publisherDomain)
+      .map((item) => item.publisherDomain)
+  ).size;
+  const researchEvidenceDisclosure = isResearchIntentQuery(trimmedQuery)
+    ? ` Full publisher article text retrieved from ${distinctPublisherCount} distinct publisher(s).` +
+      (distinctPublisherCount < 3 ? " Fewer than three full-text publisher sources were retrieved; findings must be qualified." : "")
+    : "";
 
   const disclosure =
     isEmploymentOpportunityQuery(trimmedQuery) && selectedIds.length === 0
@@ -1418,12 +1427,13 @@ export async function retrieveLiveKnowledge(
       : limitedItems.length > 0
         ? `${succeededCount} free public source(s) responded as of ${clock.isoUtc}` +
           (failedCount > 0 ? ` (${failedCount} failed)` : "") +
-          (quarantinedCount > 0 ? `; quarantined ${quarantinedCount} unsafe hit(s).` : ".")
+          (quarantinedCount > 0 ? `; quarantined ${quarantinedCount} unsafe hit(s).` : ".") +
+          researchEvidenceDisclosure
         : failedCount > 0
-          ? `Live public sources are currently unavailable (${failedCount} source error(s)). No current facts were invented.`
+          ? `Live public sources are currently unavailable (${failedCount} source error(s)). No current facts were invented.` + researchEvidenceDisclosure
           : quarantinedCount > 0
-            ? `All ${quarantinedCount} live result(s) were blocked by prompt-injection quarantine.`
-            : "No authoritative free public source returned matching data for this query.";
+            ? `All ${quarantinedCount} live result(s) were blocked by prompt-injection quarantine.` + researchEvidenceDisclosure
+            : "No authoritative free public source returned matching data for this query." + researchEvidenceDisclosure;
 
   return {
     query: trimmedQuery,
