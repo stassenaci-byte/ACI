@@ -1687,14 +1687,14 @@ export async function retrieveLiveKnowledge(
     try {
       const parsed = new URL(item.sourceUrl);
       if (parsed.hostname.toLowerCase() === "doi.org") {
-        return `doi:${decodeURIComponent(parsed.pathname.replace(/^\\//, "")).toLowerCase()}`;
+        return `doi:${decodeURIComponent(parsed.pathname.replace(/^\//, "")).toLowerCase()}`;
       }
       parsed.hash = "";
       for (const key of [...parsed.searchParams.keys()]) {
         if (/^(utm_.+|fbclid|gclid|ref|source)$/i.test(key)) parsed.searchParams.delete(key);
       }
       parsed.searchParams.sort();
-      return `url:${parsed.toString().replace(/\\/$/, "").toLowerCase()}`;
+      return `url:${parsed.toString().replace(/\/$/, "").toLowerCase()}`;
     } catch {
       return `url:${item.sourceUrl.trim().toLowerCase()}`;
     }
