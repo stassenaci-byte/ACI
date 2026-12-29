@@ -1206,6 +1206,45 @@ test("arXiv is selected for technical research and preserves preprint provenance
   assert.match(item?.summary ?? "", /robust image retrieval/);
 });
 
+test("multiple scholarly indexes do not count the same DOI as independent evidence", async () => {
+  const doi = "10.5555/shared-paper.2026";
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.crossref.org/works")) return new Response(JSON.stringify({ message: { items: [{
+      title: ["Shared research paper"],
+      DOI: doi,
+      URL: "https://doi.org/" + doi,
+      author: [{ given: "A", family: "Author" }],
+      published: { "date-parts": [[2026]] }
+    }] } }), { status: 200 });
+    if (url.includes("api.openalex.org/works")) return new Response(JSON.stringify({ results: [{
+      title: "Shared research paper",
+      doi: "https://doi.org/" + doi,
+      publication_year: 2026,
+      authorships: [{ author: { display_name: "A Author" } }]
+    }] }), { status: 200 });
+    if (url.includes("api.semanticscholar.org/graph/v1/paper/search")) return new Response(JSON.stringify({ data: [{
+      title: "Shared research paper",
+      abstract: "The same study was indexed by several scholarly discovery providers.",
+      year: 2026,
+      url: "https://www.semanticscholar.org/paper/shared",
+      authors: [{ name: "A Author" }],
+      externalIds: { DOI: doi }
+    }] }), { status: 200 });
+    if (url.includes("api.gdeltproject.org")) return new Response(JSON.stringify({ articles: [] }), { status: 200 });
+    if (url.includes("en.wikipedia.org")) return new Response("unavailable", { status: 503 });
+    if (url.includes("export.arxiv.org")) return new Response("<feed></feed>", { status: 200 });
+    return new Response("unexpected URL", { status: 404 });
+  };
+  const result = await retrieveLiveKnowledge("Research machine learning image retrieval", { fetchImpl: mockFetch });
+  const matching = result.items.filter((item) => item.sourceUrl.toLowerCase().includes(doi.toLowerCase()));
+  assert.equal(matching.length, 1);
+  assert.ok(result.attempts.some((attempt) => attempt.sourceId === "crossref_works" && attempt.status === "succeeded"));
+  assert.ok(result.attempts.some((attempt) => attempt.sourceId === "openalex_works" && attempt.status === "succeeded"));
+  assert.ok(result.attempts.some((attempt) => attempt.sourceId === "semantic_scholar" && attempt.status === "succeeded"));
+  assert.match(result.disclosure, /merged 2 duplicate discovery record/);
+});
+
 test("Semantic Scholar provider is selected for explicit multi-source research", () => {
   assert.ok(selectSourcesForQuery("Research solar energy storage technologies").includes("semantic_scholar"));
 });
