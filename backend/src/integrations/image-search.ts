@@ -583,6 +583,22 @@ async function searchLibraryOfCongress(
   return out;
 }
 
+function normalizeImageDedupKey(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.hash = "";
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (/^(utm_.+|fbclid|gclid|ref|ref_src|source|tracking)$/i.test(key)) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    parsed.searchParams.sort();
+    return parsed.toString().replace(/\/$/, "").toLowerCase();
+  } catch {
+    return rawUrl.trim().toLowerCase();
+  }
+}
+
 function buildCacheKey(query: string, license: ImageLicenseFilter, source: ImageSourceFilter): string {
   const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
   return `multi-provider-v4:${source}:${license}:${normalized}`;
@@ -760,7 +776,7 @@ export async function searchPublicImages(
   const seen = new Set<string>();
   const deduped: ImageSearchCandidate[] = [];
   for (const c of candidates) {
-    const key = c.original_url.toLowerCase();
+    const key = normalizeImageDedupKey(c.original_url);
     if (seen.has(key)) continue;
     seen.add(key);
     deduped.push(c);
