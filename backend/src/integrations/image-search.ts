@@ -549,7 +549,7 @@ async function searchLibraryOfCongress(
     const tags = (item.description ?? []).flatMap((entry) => entry.split(/[^a-z0-9]+/i))
       .filter((word) => word.length > 3).slice(0, 12);
     out.push({
-      id: "loc_" + sourcePage.pathname.split("/").filter(Boolean).pop(),
+      id: "loc_" + (new URL(sourcePage)).pathname.split("/").filter(Boolean).pop(),
       title,
       thumbnail_url: thumbnail,
       original_url: original,
