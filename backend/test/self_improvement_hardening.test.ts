@@ -262,7 +262,7 @@ test("GitHub recovery lookups find an exact ACI commit marker and reuse the matc
     requests.push(`${url.pathname}${url.search}`);
     if (url.pathname.endsWith("/commits")) {
       return new Response(JSON.stringify([
-        { sha: "recovered-commit", commit: { message: "aci(improve): recovery\n\nACI-Operation: digest-123" } },
+        { sha: "recovered-commit", commit: { message: "aci(improve): recovery\n\nACI-Operation: digest-123" }, parents: [{ sha: "original-parent-sha" }] },
         { sha: "unrelated-commit", commit: { message: "ACI-Operation: different-digest" } },
       ]), { status: 200, headers: { "Content-Type": "application/json" } });
     }
@@ -292,6 +292,7 @@ test("GitHub recovery lookups find an exact ACI commit marker and reuse the matc
   assert.deepEqual(commit, {
     sha: "recovered-commit",
     message: "aci(improve): recovery\n\nACI-Operation: digest-123",
+    parentSha: "original-parent-sha",
   });
   const pr = await client.findPullRequestForBranch("aci-improve/recovery");
   assert.equal(pr?.number, 27);
