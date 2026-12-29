@@ -675,7 +675,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
         })
       : { items: [], quarantinedCount: 0, contextBlock: "", charCount: 0 };
 
-    // 3b. Dynamic UTC clock & bounded zero-cost live retrieval for time-sensitive queries
+    // 3b. Dynamic UTC clock & bounded zero-cost live retrieval for time-sensitive and explicit research queries
     const clock = getTrustedSystemTime(now);
     const queryIsTimeSensitive = detectTimeSensitiveQuery(prompt);
     const queryRequestsResearch = isResearchIntentQuery(prompt);
