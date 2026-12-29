@@ -45,6 +45,33 @@ function makeMemory(overrides: Partial<MemoryItemDto>): MemoryItemDto {
   };
 }
 
+test("response evaluator flags factual answers that have no source or relevant memory", () => {
+  const ungrounded = evaluateResponseQuality({
+    prompt: "Explain binary search recursion",
+    reply: "Binary search repeatedly halves a sorted search interval until it finds the target or the interval is empty.",
+    sourceCount: 0,
+    retrievedMemoryCount: 0,
+  });
+  assert.ok(ungrounded.flags.includes("missing_factual_grounding"));
+  assert.equal(ungrounded.verdict, "needs_review");
+
+  const grounded = evaluateResponseQuality({
+    prompt: "Explain binary search recursion",
+    reply: "Binary search repeatedly halves a sorted search interval until it finds the target or the interval is empty.",
+    sourceCount: 1,
+    retrievedMemoryCount: 0,
+  });
+  assert.equal(grounded.flags.includes("missing_factual_grounding"), false);
+
+  const conversational = evaluateResponseQuality({
+    prompt: "What do you think about this idea?",
+    reply: "I think the idea is promising, especially if you test it with a small prototype first.",
+    sourceCount: 0,
+    retrievedMemoryCount: 0,
+  });
+  assert.equal(conversational.flags.includes("missing_factual_grounding"), false);
+});
+
 test("chat turns deduplicate retries by client_message_id without duplicate Gemini calls or D1 rows", async () => {
   const { env } = createTestEnv({
     GEMINI_API_KEY: "AIzaSy-test-key-idempotency-1234567890",
