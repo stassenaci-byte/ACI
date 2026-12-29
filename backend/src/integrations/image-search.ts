@@ -507,9 +507,11 @@ interface LocSearchItem {
   date?: string;
   description?: string[];
   image_url?: string[];
-  rights?: string;
-  rights_advisory?: number;
+  rights?: string | string[];
+  rights_information?: string | string[];
+  rights_advisory?: string | string[];
   contributor?: string[];
+  contributor_names?: string[];
 }
 
 async function searchLibraryOfCongress(
@@ -536,16 +538,27 @@ async function searchLibraryOfCongress(
     if (valid.length === 0) continue;
     const thumbnail = isSafeHttpsUrl(valid[0]);
     const original = isSafeHttpsUrl(valid[valid.length - 1]);
-    const sourcePage = isSafeHttpsUrl(item.id);
+    const rawPage = typeof item.id === "string" && item.id.startsWith("http://www.loc.gov/")
+      ? item.id.replace(/^http:\/\//i, "https://")
+      : item.id;
+    const sourcePage = isSafeHttpsUrl(rawPage);
     if (!thumbnail || !original || !sourcePage) continue;
-    const rights = (item.rights ?? "").trim().slice(0, 160) || "Rights status not stated; check item record";
+    const rightsValue = item.rights_information ?? item.rights_advisory ?? item.rights;
+    const rights = (Array.isArray(rightsValue) ? rightsValue.join("; ") : rightsValue ?? "")
+      .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)
+      || "Rights status not stated; check item record";
     const normalizedRights = rights.toLowerCase();
-    const publicDomain = /public domain|no known copyright restrictions|cc0|cc-zero/i.test(normalizedRights);
+    const publicDomain = /\bpublic domain\b|\bcc0\b|\bcc-zero\b|public domain mark/i.test(normalizedRights);
     const commercialFriendly = publicDomain || /creative commons.*(?:attribution|\bby\b)|\bcc-by(?:-|\b)/i.test(normalizedRights);
     const license = publicDomain ? "Public domain (verify item record)" : rights;
     if (!matchesLicenseFilter(license, licenseFilter)) continue;
     const title = (item.title?.trim() || query).slice(0, 140);
-    const creator = item.contributor?.filter(Boolean).join("; ").slice(0, 100) || null;
+    const creator = (item.contributor ?? item.contributor_names)?.filter(Boolean).join("; ").slice(0, 100) || null;
+    const dimensions = valid[valid.length - 1] ?? "";
+    const widthMatch = dimensions.match(/[?#&]w=(\d+)/i);
+    const heightMatch = dimensions.match(/[?#&]h=(\d+)/i);
+    const width = widthMatch ? Number(widthMatch[1]) : null;
+    const height = heightMatch ? Number(heightMatch[1]) : null;
     const tags = (item.description ?? []).flatMap((entry) => entry.split(/[^a-z0-9]+/i))
       .filter((word) => word.length > 3).slice(0, 12);
     out.push({
@@ -560,8 +573,8 @@ async function searchLibraryOfCongress(
       license,
       license_url: "https://www.loc.gov/rr/print/",
       attribution: title + (creator ? " · " + creator : "") + " · Library of Congress; check item rights statement",
-      width: null,
-      height: null,
+      width: Number.isFinite(width) ? width : null,
+      height: Number.isFinite(height) ? height : null,
       tags,
       commercial_friendly: commercialFriendly,
       relevance_score: computeRelevanceScore(query, title, tags, null, null, license),
