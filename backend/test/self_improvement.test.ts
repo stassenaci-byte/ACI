@@ -17,6 +17,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
+import { buildCapabilityInventoryFromPaths } from "../src/ai/improvement-engine.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -44,6 +45,25 @@ async function bootstrapOwnerToken(env: ReturnType<typeof createTestEnv>["env"])
   const body = (await res.json()) as { session_token: string; owner: { id: string } };
   return { token: body.session_token, ownerId: body.owner.id };
 }
+
+test("capability inventory never promotes every capability from a repository-wide green check", () => {
+  const inventory = buildCapabilityInventoryFromPaths(
+    new Set([
+      "backend/src/routes/auth.ts",
+      "backend/src/security/auth.ts",
+      "backend/test/auth.test.ts",
+      "backend/src/ai/gemini.ts",
+      "backend/src/routes/chat.ts",
+      "backend/test/gemini_chat.test.ts",
+    ]),
+    { githubConfigured: true, geminiConfigured: true }
+  );
+  const ownerAuth = inventory.find((capability) => capability.key === "owner_auth");
+  const gemini = inventory.find((capability) => capability.key === "gemini_chat_runtime");
+  assert.equal(ownerAuth?.status, "tested");
+  assert.equal(gemini?.status, "tested");
+  assert.match(ownerAuth?.notes ?? "", /capability-specific live verification/i);
+});
 
 test("migration 0004 creates all 12 self-improvement tables and 14 indexes", async () => {
   const { db } = createTestEnv();
