@@ -1,6 +1,6 @@
 # Root Wrangler configuration (D1-only default for Root directory "/" or "backend").
 # Production uses aci-core-db. Branch Previews are explicitly isolated on aci-test-db.
-# Google Drive remains the primary file archive; optional R2 bindings stay disabled until provisioned.
+# Persistent text memory uses D1; device-local storage is authoritative for personal files. Optional R2 bindings stay disabled until provisioned.
 name = "aci"
 main = "backend/src/index.ts"
 compatibility_date = "2025-05-01"
