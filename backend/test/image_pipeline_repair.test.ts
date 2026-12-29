@@ -409,7 +409,7 @@ test("all image searches include Library of Congress as a fourth independent pro
   assert.equal(candidate?.source_page_url, "https://www.loc.gov/item/2017871234/");
   assert.equal(candidate?.thumbnail_url, "https://cdn.loc.gov/service/pnp/example_thumb.jpg");
   assert.equal(candidate?.original_url, "https://cdn.loc.gov/service/pnp/example_large.jpg");
-  assert.equal(candidate?.commercial_friendly, true);
+  assert.equal(candidate?.commercial_friendly, false, "No known restrictions on publication is not itself a commercial license grant.");
 });
 
 test("Library of Congress rights are not assumed commercial when rights are unclear", async () => {
