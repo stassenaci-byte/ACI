@@ -1267,8 +1267,11 @@ export async function generateAndValidateCodeChange(
             })),
             {
               maxFiles: 6,
-              maxCharsPerFile: 4000,
-              maxTotalChars: 16_000,
+              // Code generation needs enough real source to make safe, anchored edits.
+              // The old 4k-per-file cap hid most large targets and caused empty or
+              // misinformed patches; GitHub reads are already bounded to 40k/file.
+              maxCharsPerFile: 36_000,
+              maxTotalChars: 48_000,
               extraSecrets: extraSecretsFromEnv(env),
             }
           )
@@ -1300,7 +1303,7 @@ export async function generateAndValidateCodeChange(
       2000
     )}\nCurrent target source files:\n${quoteUntrustedTextForPrompt(
       sourceContext || "(No remote source files retrieved; generate minimal targeted patch only for listed target_files.)",
-      16000
+      48_000
     )}\nReturn strict JSON with either small complete-file entries in "files" OR source-preserving entries in "anchored_patches". Prefer "replace_anchored" for existing files: {"mode":"replace_anchored","path":"...","hunks":[{"search":"unique exact source text","replace":"replacement text","contextLabel":"purpose"}]}. Use "create_file" only for new files. Do not rewrite large existing files or test suites. Never remove existing tests/assertions; preserve all unrelated source exactly.`;
 
     const routed = await executeRoutedInference(
