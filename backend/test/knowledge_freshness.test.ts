@@ -1025,3 +1025,89 @@ test("persisting a publisher article stores the extracted text, not only its sho
   assert.equal(stored?.content, articleText);
   assert.equal(stored?.verification_status, "unverified");
 });
+
+
+test("POST /v1/chat/turns automatically retrieves publisher article text for a non-time-sensitive research prompt", async () => {
+  const { env } = createTestEnv({
+    GEMINI_API_KEY: "AIzaSy-test-key-research-routing-1234567890",
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+    GEMINI_ALLOWED_MODELS: "gemini-3.5-flash-lite",
+  });
+  const { token } = await bootstrapOwner(env);
+  const requestedUrls: string[] = [];
+  let capturedSystemInstruction = "";
+  const articleHtml = [
+    "<html><head><title>Solar energy in Namibia</title></head><article>",
+    "<p>Namibia has substantial solar resources and public energy planning includes the development of additional solar generation capacity. Grid connection and transmission investment are important for integrating projects into the electricity system.</p>",
+    "<p>Project planning also requires transparent procurement, environmental assessment, community consultation and a careful review of long-term electricity costs. These points should be compared with other independent publisher reports before being treated as established findings.</p>",
+    "</article></html>",
+  ].join("");
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    requestedUrls.push(url);
+    if (url.includes("api.gdeltproject.org/api/v2/doc/doc")) {
+      return new Response(JSON.stringify({
+        articles: [{
+          title: "Namibia solar energy development",
+          url: "https://news.example.org/solar-namibia",
+          seendate: "20261228090000",
+          domain: "news.example.org",
+          sourcecountry: "Namibia",
+        }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url === "https://news.example.org/solar-namibia") {
+      return new Response(articleHtml, { status: 200, headers: { "Content-Type": "text/html" } });
+    }
+    if (url.includes("api.crossref.org/works")) {
+      return new Response(JSON.stringify({ message: { items: [] } }), { status: 200 });
+    }
+    if (url.includes("api.openalex.org/works")) {
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }
+    if (url.includes("en.wikipedia.org/api/rest_v1/page/summary/")) {
+      return new Response("not found", { status: 404 });
+    }
+    if (url.includes("en.wikipedia.org/w/api.php")) {
+      return new Response(JSON.stringify({
+        query: { pages: { "101": { title: "Solar power", extract: "Solar power is the conversion of energy from sunlight into electricity or heat." } } },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("generativelanguage.googleapis.com")) {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+        systemInstruction?: { parts?: Array<{ text?: string }> };
+      };
+      capturedSystemInstruction = parsed.systemInstruction?.parts?.[0]?.text ?? "";
+      return new Response(JSON.stringify({
+        candidates: [{
+          finishReason: "STOP",
+          content: { parts: [{ text: "The retrieved publisher article discusses solar planning and grid investment in Namibia." }] },
+        }],
+        usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 20, totalTokenCount: 100 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("unexpected URL", { status: 404 });
+  };
+
+  const response = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/chat/turns", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Please do research on solar energy in Namibia", stream: false }),
+    }),
+    env,
+    mockFetch
+  );
+  assert.equal(response.status, 200);
+  assert.ok(requestedUrls.some((url) => url.includes("api.gdeltproject.org")));
+  assert.ok(requestedUrls.includes("https://news.example.org/solar-namibia"));
+  assert.ok(requestedUrls.some((url) => url.includes("api.crossref.org")));
+  assert.ok(requestedUrls.some((url) => url.includes("api.openalex.org")));
+  assert.ok(capturedSystemInstruction.includes("grid connection and transmission investment"));
+  assert.ok(capturedSystemInstruction.includes("EXTRACTED_ARTICLE_TEXT"));
+  const body = await response.json() as {
+    knowledge_attribution?: { live_retrieval_attempted?: boolean; used_live_sources?: boolean };
+  };
+  assert.equal(body.knowledge_attribution?.live_retrieval_attempted, true);
+  assert.equal(body.knowledge_attribution?.used_live_sources, true);
+});
