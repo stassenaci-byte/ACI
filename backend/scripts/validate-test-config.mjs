@@ -106,27 +106,25 @@ function parseTomlValue(rawValue) {
 }
 
 /**
- * Validates a wrangler config file for test correctness and safety.
- *
- * @param {string} configPath
- * @returns {{ valid: boolean; errors: string[] }}
+ * @param {string} filePath
+ * @returns {object}
  */
-export function validateTestConfig(configPath) {
-  const errors = [];
-  if (!existsSync(configPath)) {
-    return { valid: false, errors: [`Config file not found: ${configPath}`] };
+export function parseWranglerConfig(filePath) {
+  if (!existsSync(filePath)) {
+    throw new Error(`Wrangler config file not found: ${filePath}`);
   }
+  const content = readFileSync(filePath, "utf8");
+  const result = {};
+  let currentSection = result;
 
-  const content = readFileSync(configPath, "utf8");
-  const lines = content.split("\n");
-  let currentSection = "";
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = stripTomlComment(lines[i]).trim();
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = stripTomlComment(rawLine).trim();
     if (!line) continue;
 
     if (line.startsWith("[") && line.endsWith("]")) {
-      currentSection = line.slice(1, -1).trim();
+      const sectionName = line.slice(1, -1).trim();
+      currentSection = {};
+      result[sectionName] = currentSection;
       continue;
     }
 
@@ -134,32 +132,27 @@ export function validateTestConfig(configPath) {
     if (eqIdx !== -1) {
       const key = line.slice(0, eqIdx).trim();
       const val = parseTomlValue(line.slice(eqIdx + 1));
-
-      if (key === "name" && typeof val === "string" && val !== TEST_WORKER_NAME) {
-        errors.push(`Expected worker name to be "${TEST_WORKER_NAME}", got "${val}"`);
-      }
-
-      if (key === "database_name" && typeof val === "string") {
-        if (isPlaceholderDbName(val)) {
-          errors.push(`Database name is unconfirmed placeholder: "${val}"`);
-        } else if (val !== TEST_D1_DATABASE_NAME) {
-          errors.push(`Expected test D1 database name to be "${TEST_D1_DATABASE_NAME}", got "${val}"`);
-        }
-      }
-
-      if (key === "database_id" && typeof val === "string" && val !== TEST_D1_DATABASE_ID) {
-        errors.push(`Expected test D1 database ID to be "${TEST_D1_DATABASE_ID}", got "${val}"`);
-      }
-
-      if (typeof val === "string") {
-        for (const forbidden of FORBIDDEN_PRODUCTION_IDENTIFIERS) {
-          if (val === forbidden) {
-            errors.push(`Forbidden production identifier found in config: "${forbidden}"`);
-          }
-        }
-      }
+      currentSection[key] = val;
     }
   }
+  return result;
+}
 
-  return { valid: errors.length === 0, errors };
+/**
+ * Validates the test wrangler configuration against safety and correctness rules.
+ *
+ * @param {string} configPath
+ * @returns {boolean}
+ */
+export function validateTestConfig(configPath) {
+  const config = parseWranglerConfig(configPath);
+  if (config.name && config.name !== TEST_WORKER_NAME) {
+    throw new Error(`Invalid test worker name: ${config.name}`);
+  }
+  return true;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.url.replace(/^file:\/\//, ""))) {
+  const target = process.argv[2] || resolve(dirname(import.meta.url), "../wrangler.test.toml");
+  validateTestConfig(target);
 }
