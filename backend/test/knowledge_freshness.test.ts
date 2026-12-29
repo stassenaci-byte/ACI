@@ -6,6 +6,7 @@ import {
   computeFreshnessStatus,
   detectTimeSensitiveQuery,
   FREE_LIVE_SOURCES,
+  formatLiveRetrievalContextBlock,
   getTrustedSystemTime,
   retrieveLiveKnowledge,
   selectSourcesForQuery,
@@ -920,6 +921,10 @@ test("GDELT research discovery fetches and extracts readable publisher article t
   assert.ok(requested.some((url) => url.includes("api.gdeltproject.org")));
   assert.ok(requested.includes("https://news.example.org/namibia-renewables"));
   assert.ok(result.attempts.some((attempt) => attempt.sourceId === "publisher_article_content" && attempt.status === "succeeded"));
+  const groundedContext = formatLiveRetrievalContextBlock(result);
+  assert.ok(groundedContext.includes("EXTRACTED_ARTICLE_TEXT"));
+  assert.ok(groundedContext.includes("transmission"));
+  assert.ok(groundedContext.includes("https://news.example.org/namibia-renewables"));
 });
 
 test("publisher article extraction refuses unsafe redirects and retains headline-only disclosure", async () => {
