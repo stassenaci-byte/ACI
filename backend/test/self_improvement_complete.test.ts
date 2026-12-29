@@ -19,6 +19,7 @@ import {
   analyzeRepositoryAndDiscover,
   runAutonomousAssessmentCycle,
   runMissionSchedulerStep,
+  getExternalCiWaitDelayMs,
 } from "../src/ai/improvement-engine.js";
 import {
   classifyCiFailureOrigin,
@@ -52,6 +53,16 @@ async function bootstrapOwner(env: ReturnType<typeof createTestEnv>["env"]): Pro
   return { token: body.session_token, ownerId: body.owner.id };
 }
 
+
+test("external CI waiting uses bounded exponential backoff without exhausting repair attempts", () => {
+  assert.equal(getExternalCiWaitDelayMs(0), 5 * 60_000);
+  assert.equal(getExternalCiWaitDelayMs(1), 10 * 60_000);
+  assert.equal(getExternalCiWaitDelayMs(2), 20 * 60_000);
+  assert.equal(getExternalCiWaitDelayMs(3), 40 * 60_000);
+  assert.equal(getExternalCiWaitDelayMs(20), 6 * 60 * 60_000);
+  assert.equal(getExternalCiWaitDelayMs(-5), 5 * 60_000);
+  assert.equal(getExternalCiWaitDelayMs(Number.NaN), 5 * 60_000);
+});
 
 test("scheduled tick records a durable heartbeat and isolates subsystem failures", async () => {
   const { env } = createTestEnv();
