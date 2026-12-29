@@ -515,6 +515,7 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
       env
     )
   ).json()) as { evaluations: Array<{ linked_proposal_id: string | null }> };
+  assert.equal(evalsForDedup.evaluations.length, 2, "Both weak responses must be recorded.");
   const linkedIds = [...new Set(evalsForDedup.evaluations.map((e) => e.linked_proposal_id).filter((id): id is string => Boolean(id)))];
   assert.equal(linkedIds.length, 1, "Repeated weak evaluations with the same primary failure must link to one deduplicated proposal");
   const linkedProposal = propsJson.proposals.find((p) => p.id === linkedIds[0]);
