@@ -476,6 +476,9 @@ function safeHttpsSourceUrl(rawUrl: unknown, fallbackUrl: string, allowedHost?: 
 }
 
 function extractWikidataSearchTerm(query: string): string {
+  const subjectMatch = query.match(/\b(?:history|background|overview)\s+of\s+(.+)$/i);
+  const subject = subjectMatch?.[1]?.trim();
+  if (subject) return subject.replace(/[?!.:,;]+$/g, "").slice(0, 120);
   const cleaned = query
     .replace(/\b(?:what is|who is|tell me about|history of|background of|overview of|explain|define|latest|current|today|right now|about|the)\b/gi, " ")
     .replace(/[?!.:,;]+/g, " ")
