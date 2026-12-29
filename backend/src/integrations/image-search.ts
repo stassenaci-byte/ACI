@@ -562,29 +562,38 @@ export async function searchPublicImages(
   const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "openverse";
   const shouldTryWikimedia = sourceFilter === "all" || sourceFilter === "wikimedia";
 
-  if (shouldTryOpenverse) {
-    providersQueried.push("openverse");
-    try {
-      const ov = await searchOpenverse(query, limit, licenseFilter, fetchImpl);
-      candidates = candidates.concat(ov);
-    } catch (err) {
-      warnings.push(
-        `Openverse search unavailable (${err instanceof Error ? err.message : "network error"}).`
-      );
-    }
-  }
+  // "all" means a genuine multi-provider search, not a sequential fallback that
+  // stops once the first provider fills the requested count.
+  if (shouldTryOpenverse) providersQueried.push("openverse");
+  if (shouldTryWikimedia) providersQueried.push("wikimedia");
 
-  // Query Wikimedia Commons when explicitly requested or to fill up to the requested limit.
-  if (shouldTryWikimedia && (sourceFilter === "wikimedia" || candidates.length < limit)) {
-    providersQueried.push("wikimedia");
-    try {
-      const wm = await searchWikimediaCommons(query, limit, licenseFilter, fetchImpl);
-      candidates = candidates.concat(wm);
-    } catch (err) {
-      warnings.push(
-        `Wikimedia Commons fallback unavailable (${err instanceof Error ? err.message : "rate limited"}).`
-      );
-    }
+  const [openverseResult, wikimediaResult] = await Promise.all([
+    shouldTryOpenverse
+      ? searchOpenverse(query, limit, licenseFilter, fetchImpl).then(
+          (value) => ({ value, error: null as unknown }),
+          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+        )
+      : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
+    shouldTryWikimedia
+      ? searchWikimediaCommons(query, limit, licenseFilter, fetchImpl).then(
+          (value) => ({ value, error: null as unknown }),
+          (error: unknown) => ({ value: [] as ImageSearchCandidate[], error })
+        )
+      : Promise.resolve({ value: [] as ImageSearchCandidate[], error: null as unknown }),
+  ]);
+
+  candidates = candidates.concat(openverseResult.value, wikimediaResult.value);
+  if (openverseResult.error) {
+    const err = openverseResult.error;
+    warnings.push(
+      `Openverse search unavailable (${err instanceof Error ? err.message : "network error"}).`
+    );
+  }
+  if (wikimediaResult.error) {
+    const err = wikimediaResult.error;
+    warnings.push(
+      `Wikimedia Commons search unavailable (${err instanceof Error ? err.message : "network error"}).`
+    );
   }
 
   // Deduplicate by original URL and sort by relevance.
