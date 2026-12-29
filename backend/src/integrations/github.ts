@@ -86,6 +86,7 @@ export interface GitHubWorkflowRun {
   headBranch: string;
   headSha: string;
   htmlUrl: string | null;
+  event: string | null;
 }
 
 export interface GitHubWorkflowJob {
@@ -875,6 +876,7 @@ export class GitHubClient {
           head_branch?: string;
           head_sha?: string;
           html_url?: string | null;
+          event?: string;
         }>;
       }>(this.repoPath(`/actions/runs?branch=${encodeURIComponent(headRef)}&per_page=${perPage}&page=${page}`));
       if (typeof res.total_count === "number" && res.total_count > totalCount) totalCount = res.total_count;
@@ -888,6 +890,7 @@ export class GitHubClient {
           headBranch: r.head_branch ?? headRef,
           headSha: r.head_sha ?? "",
           htmlUrl: r.html_url ?? null,
+          event: r.event ?? null,
         });
       }
       if (batch.length < perPage) {

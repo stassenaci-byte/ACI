@@ -98,6 +98,9 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
     workflowRunsError?: boolean;
     workflowRunsForbidden?: boolean;
     jobs?: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
+    workflowRunName?: string;
+    workflowEvent?: string;
+    workflowConclusion?: string | null;
     prState?: string;
     changedFiles?: string[];
     expectedStatus: string;
@@ -210,6 +213,15 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       ],
       expectedStatus: "skipped",
     },
+    {
+      name: "expected PR deployment workflow skip",
+      checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }, { id: 2, name: "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)", status: "completed", conclusion: "skipped" }],
+      workflowRunName: "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)",
+      workflowEvent: "pull_request",
+      workflowConclusion: "skipped",
+      jobs: [{ id: 10, name: "deploy", status: "completed", conclusion: "skipped" }],
+      expectedStatus: "passed",
+    },
   ];
 
   for (const s of scenarios) {
@@ -284,7 +296,7 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
           JSON.stringify({
             total_count: 1,
             workflow_runs: [
-              { id: 50, name: "CI", status: "completed", conclusion: "success", head_sha: "head-sha-abc" },
+              { id: 50, name: s.workflowRunName ?? "CI", status: "completed", conclusion: s.workflowConclusion ?? "success", event: s.workflowEvent ?? "pull_request", head_sha: "head-sha-abc" },
             ],
           }),
           { status: 200 }

@@ -384,6 +384,7 @@ export async function fetchCiFailureDiagnostics(
   // ALWAYS inspect workflow runs & jobs for this head SHA so failures/cancels/skips are never hidden
   const failedJobs: CiDiagnosticsResult["failedJobs"] = [];
   const nonPassWorkflowClasses: CheckClassification[] = [];
+  const expectedPullRequestDeploySkips = new Set<string>();
   let workflowJobsChecked = 0;
 
   try {
@@ -391,8 +392,10 @@ export async function fetchCiFailureDiagnostics(
     if (runsResult.incomplete) incomplete = true;
 
     for (const run of runsResult.runs.slice(0, 6)) {
+      const expectedDeploySkip = run.event === "pull_request" && run.name === "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)" && run.status === "completed" && run.conclusion === "skipped";
+      if (expectedDeploySkip) expectedPullRequestDeploySkips.add(run.name);
       const runClass = classifyCheckConclusion(run.status, run.conclusion);
-      if (runClass !== "passed") nonPassWorkflowClasses.push(runClass);
+      if (runClass !== "passed" && !expectedDeploySkip) nonPassWorkflowClasses.push(runClass);
 
       try {
         const jobsResult = await client.listJobsForRunDetailed(run.id);
@@ -401,7 +404,8 @@ export async function fetchCiFailureDiagnostics(
 
         for (const job of jobsResult.jobs) {
           const jobClass = classifyCheckConclusion(job.status, job.conclusion);
-          if (jobClass !== "passed") {
+          const expectedDeploySkipJob = expectedDeploySkip && jobClass === "skipped";
+          if (jobClass !== "passed" && !expectedDeploySkipJob) {
             nonPassWorkflowClasses.push(jobClass);
             if (jobClass === "failed" || jobClass === "blocked") {
               let logExcerpt = "";
@@ -460,8 +464,9 @@ export async function fetchCiFailureDiagnostics(
     breakdown[r.classification] = (breakdown[r.classification] ?? 0) + 1;
   }
 
+  const effectiveCheckRuns = classifiedCheckRuns.filter((c) => !(expectedPullRequestDeploySkips.has(c.name) && c.classification === "skipped"));
   const allClasses: CheckClassification[] = [
-    ...classifiedCheckRuns.map((c) => c.classification),
+    ...effectiveCheckRuns.map((c) => c.classification),
     ...nonPassWorkflowClasses,
   ];
 
@@ -478,13 +483,13 @@ export async function fetchCiFailureDiagnostics(
     overallStatus = "indeterminate";
   } else if (missingRequired.length > 0) {
     overallStatus = "missing";
-  } else if (classifiedCheckRuns.length === 0) {
+  } else if (effectiveCheckRuns.length === 0) {
     overallStatus = "missing";
   } else if (allClasses.includes("skipped")) {
     overallStatus = "skipped";
   } else if (allClasses.includes("neutral")) {
     overallStatus = "neutral";
-  } else if (classifiedCheckRuns.every((c) => c.classification === "passed")) {
+  } else if (effectiveCheckRuns.every((c) => c.classification === "passed")) {
     overallStatus = "passed";
   } else {
     overallStatus = "indeterminate";
@@ -520,7 +525,7 @@ export async function fetchCiFailureDiagnostics(
 
   const summaryParts: string[] = [];
   if (pullRequestGuardMessage) summaryParts.push(pullRequestGuardMessage);
-  for (const r of classifiedCheckRuns.filter((c) => c.classification !== "passed")) {
+  for (const r of effectiveCheckRuns.filter((c) => c.classification !== "passed")) {
     summaryParts.push(
       `Check "${r.name}" (${r.status}/${r.conclusion ?? "null"} -> ${r.classification})${r.summary ? `: ${r.summary}` : ""}`
     );
@@ -570,7 +575,7 @@ export async function fetchCiFailureDiagnostics(
     prUrl,
     headSha,
     overallStatus,
-    checkRuns: classifiedCheckRuns,
+    checkRuns: effectiveCheckRuns,
     failedJobs,
     requiredChecks: {
       status: requiredPolicy.status,
