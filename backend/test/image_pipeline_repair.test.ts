@@ -361,23 +361,3 @@ test("all image searches include NASA alongside Openverse and Wikimedia", async 
   assert.ok(result.providers_queried.includes("nasa"));
   assert.ok(result.candidates.some((candidate) => candidate.provider === "nasa" && candidate.source_name === "NASA Image and Video Library"));
 });
-
-
-test("all image searches query NASA alongside Openverse and Wikimedia", async () => {
-  const { env } = createTestEnv();
-  const called = new Set<string>();
-  const mockFetch: typeof fetch = async (input) => {
-    const url = String(input);
-    if (url.includes("api.openverse.org")) { called.add("openverse"); return new Response(JSON.stringify({ results: [] }), { status: 200 }); }
-    if (url.includes("commons.wikimedia.org")) { called.add("wikimedia"); return new Response(JSON.stringify({ query: { pages: {} } }), { status: 200 }); }
-    if (url.includes("images-api.nasa.gov/search")) {
-      called.add("nasa");
-      return new Response(JSON.stringify({ collection: { items: [{ data: [{ nasa_id: "PIA00001", title: "Earth from space", description: "Planet Earth from orbit." }], links: [{ rel: "preview", href: "https://images-assets.nasa.gov/image/PIA00001/PIA00001~thumb.jpg" }] }] } }), { status: 200 });
-    }
-    return new Response("unexpected URL", { status: 404 });
-  };
-  const result = await searchPublicImages(env.DB, { query: "Earth from space", limit: 6, source: "all", fetchImpl: mockFetch });
-  assert.deepEqual([...called].sort(), ["nasa", "openverse", "wikimedia"]);
-  assert.ok(result.providers_queried.includes("nasa"));
-  assert.ok(result.candidates.some((candidate) => candidate.provider === "nasa"));
-});
