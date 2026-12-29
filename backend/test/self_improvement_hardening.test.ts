@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleWorkerRequest } from "../src/index.js";
+import { classifySchedulerPhaseOutcome, handleWorkerRequest } from "../src/index.js";
 import {
   classifyCheckConclusion,
   diagnoseAndRepairProposalFromCi,
@@ -28,6 +28,18 @@ import {
 } from "../src/db/improvements.js";
 import { GitHubIntegrationError } from "../src/integrations/github.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
+
+test("scheduler reports retry, recovery, approval, and exhausted work without false success", () => {
+  assert.equal(classifySchedulerPhaseOutcome({ status: "idle" }), "idle");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "awaiting_approval" }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "deferred_conflict" }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "retry_scheduled" }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ status: "failed_exhausted" }), "failed");
+  assert.equal(classifySchedulerPhaseOutcome({ failed_count: 1 }), "failed");
+  assert.equal(classifySchedulerPhaseOutcome({ recovered_stale_leases: 2 }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ retry_scheduled_count: 3 }), "attention");
+  assert.equal(classifySchedulerPhaseOutcome({ completed_count: 4, failed_count: 0 }), "completed");
+});
 
 const FAKE_GH_TOKEN = "ghp_hardeningMockToken111111111111111111111";
 const FAKE_GEMINI_KEY = "AIzaSyHardeningMockGeminiKey22222222222222";
