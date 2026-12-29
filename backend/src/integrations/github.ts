@@ -250,7 +250,7 @@ export class GitHubClient {
         redirect: "manual",
         headers: {
           Accept: init?.accept ?? "application/vnd.github+json",
-          Authorization: \`Bearer \${this.token}\`,
+          Authorization: `Bearer ${this.token}`,
           "User-Agent": "ACI-Self-Improvement-Engine/1.0",
           "X-GitHub-Api-Version": "2022-11-28",
         },
