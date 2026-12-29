@@ -45,7 +45,7 @@ export interface ChatRetrievedImage {
   original_url: string;
   source_page_url: string;
   source_name: string;
-  provider: "openverse" | "wikimedia";
+  provider: "openverse" | "wikimedia" | "nasa" | "loc";
   creator: string | null;
   license: string;
   license_url: string | null;

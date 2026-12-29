@@ -8,6 +8,7 @@ import {
   isSafeHttpsUrl,
   searchPublicImages,
 } from "../src/integrations/image-search.js";
+import { handleWorkerRequest } from "../src/index.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
 test("isSafeHttpsUrl blocks extended SSRF vectors and non-443 ports", () => {
@@ -170,7 +171,7 @@ test("searchPublicImages handles Openverse 429 with Wikimedia fallback, filters 
     fetchImpl: mockFetch,
   });
 
-  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia"]);
+  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia", "nasa", "loc"]);
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0]?.title, "Windhoek_skyline.jpg");
   assert.ok(result.warnings.some((w) => w.includes("429") && w.includes("30s")));
@@ -272,4 +273,264 @@ test("chat tool router handles verb-less photo queries, capability+subject queri
       (t) => t.tool === "images.search" && t.error_code === "IMAGE_QUERY_MISSING"
     )
   );
+});
+
+
+test("all image searches query both providers even when Openverse already fills the requested limit", async () => {
+  const { env } = createTestEnv();
+  const called = new Set<string>();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.openverse.org")) {
+      called.add("openverse");
+      return new Response(JSON.stringify({
+        results: [{
+          id: "openverse-1",
+          title: "Namibia desert landscape",
+          url: "https://images.example.org/namibia.jpg",
+          thumbnail: "https://images.example.org/namibia-thumb.jpg",
+          foreign_landing_url: "https://openverse.example.org/image/1",
+          license: "cc0",
+          width: 1200,
+          height: 800,
+          tags: [{ name: "Namibia" }, { name: "desert" }],
+        }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("commons.wikimedia.org")) {
+      called.add("wikimedia");
+      return new Response(JSON.stringify({ query: { pages: {
+        "2": {
+          pageid: 2,
+          title: "File:Namibia_desert.jpg",
+          imageinfo: [{
+            url: "https://upload.wikimedia.org/wikipedia/commons/n/namibia-desert.jpg",
+            thumburl: "https://upload.wikimedia.org/wikipedia/commons/thumb/n/namibia-desert.jpg",
+            descriptionurl: "https://commons.wikimedia.org/wiki/File:Namibia_desert.jpg",
+            mime: "image/jpeg",
+            width: 1200,
+            height: 800,
+            extmetadata: { LicenseShortName: { value: "CC0" } },
+          }],
+        },
+      } } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("unexpected URL", { status: 404 });
+  };
+
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia desert landscape",
+    limit: 2,
+    source: "all",
+    fetchImpl: mockFetch,
+  });
+
+  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia", "nasa", "loc"]);
+  assert.deepEqual([...called].sort(), ["openverse", "wikimedia"]);
+  assert.equal(result.candidates.length, 2);
+  assert.deepEqual(new Set(result.candidates.map((candidate) => candidate.provider)), new Set(["openverse", "wikimedia"]));
+});
+
+
+test("all image searches include NASA alongside Openverse and Wikimedia", async () => {
+  const { env } = createTestEnv();
+  const called = new Set<string>();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.openverse.org")) {
+      called.add("openverse");
+      return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("commons.wikimedia.org")) {
+      called.add("wikimedia");
+      return new Response(JSON.stringify({ query: { pages: {} } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("images-api.nasa.gov/search")) {
+      called.add("nasa");
+      return new Response(JSON.stringify({ collection: { items: [{
+        data: [{ nasa_id: "PIA00001", title: "Earth from space", description: "A view of planet Earth from orbit." }],
+        links: [{ rel: "preview", href: "https://images-assets.nasa.gov/image/PIA00001/PIA00001~thumb.jpg" }]
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("unexpected URL", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, { query: "Earth from space", limit: 6, source: "all", fetchImpl: mockFetch });
+  assert.deepEqual([...called].sort(), ["nasa", "openverse", "wikimedia"]);
+  assert.ok(result.providers_queried.includes("nasa"));
+  assert.ok(result.candidates.some((candidate) => candidate.provider === "nasa" && candidate.source_name === "NASA Image and Video Library"));
+});
+
+
+test("all image searches include Library of Congress as a fourth independent provider", async () => {
+  const { env } = createTestEnv();
+  const called = new Set<string>();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.openverse.org")) {
+      called.add("openverse");
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }
+    if (url.includes("commons.wikimedia.org")) {
+      called.add("wikimedia");
+      return new Response(JSON.stringify({ query: { pages: {} } }), { status: 200 });
+    }
+    if (url.includes("images-api.nasa.gov/search")) {
+      called.add("nasa");
+      return new Response(JSON.stringify({ collection: { items: [] } }), { status: 200 });
+    }
+    if (url.includes("www.loc.gov/photos/")) {
+      called.add("loc");
+      return new Response(JSON.stringify({ results: [{
+        id: "http://www.loc.gov/item/2017871234/",
+        title: "Namibia landscape archival photograph",
+        image_url: [
+          "//cdn.loc.gov/service/pnp/example_thumb.jpg",
+          "//cdn.loc.gov/service/pnp/example_large.jpg#h=1024&w=1600"
+        ],
+        rights_information: ["No known restrictions on publication"],
+        contributor_names: ["Library of Congress"],
+        description: ["Namibia landscape photograph"]
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("unexpected URL " + url, { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia landscape",
+    limit: 8,
+    source: "all",
+    fetchImpl: mockFetch
+  });
+  assert.deepEqual([...called].sort(), ["loc", "nasa", "openverse", "wikimedia"]);
+  assert.ok(result.providers_queried.includes("loc"));
+  const candidate = result.candidates.find((item) => item.provider === "loc");
+  assert.ok(candidate);
+  assert.equal(candidate?.source_page_url, "https://www.loc.gov/item/2017871234/");
+  assert.equal(candidate?.thumbnail_url, "https://cdn.loc.gov/service/pnp/example_thumb.jpg");
+  assert.equal(candidate?.original_url, "https://cdn.loc.gov/service/pnp/example_large.jpg#h=1024&w=1600");
+  assert.equal(candidate?.width, 1600);
+  assert.equal(candidate?.height, 1024);
+  assert.equal(candidate?.creator, "Library of Congress");
+  assert.equal(candidate?.commercial_friendly, false, "No known restrictions on publication is not itself a commercial license grant.");
+});
+
+test("Library of Congress rights are not assumed commercial when rights are unclear", async () => {
+  const { env } = createTestEnv();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("www.loc.gov/photos/")) {
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/123/",
+        title: "Unclear rights image",
+        image_url: ["https://cdn.loc.gov/image.jpg"],
+        rights: "Rights status not evaluated"
+      }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ results: [] }), { status: 200 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "archival image",
+    source: "loc",
+    license: "commercial",
+    fetchImpl: mockFetch
+  });
+  assert.equal(result.candidates.length, 0);
+});
+
+
+test("image provider callback emits results as each independent provider completes", async () => {
+  const { env } = createTestEnv();
+  const completed: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    const delay = url.includes("api.openverse.org") ? 45 :
+      url.includes("commons.wikimedia.org") ? 15 :
+      url.includes("images-api.nasa.gov") ? 25 : 5;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (url.includes("api.openverse.org")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    if (url.includes("commons.wikimedia.org")) return new Response(JSON.stringify({ query: { pages: {} } }), { status: 200 });
+    if (url.includes("images-api.nasa.gov")) return new Response(JSON.stringify({ collection: { items: [] } }), { status: 200 });
+    if (url.includes("www.loc.gov/photos/")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    return new Response("unexpected URL", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia landscape",
+    source: "all",
+    bypassCache: true,
+    fetchImpl: mockFetch,
+    onProviderResult: (event) => completed.push(event.provider),
+  });
+  assert.equal(completed.length, 4);
+  assert.equal(new Set(completed).size, 4);
+  assert.notEqual(completed[0], "openverse", "fast provider results should be emitted before slower providers finish");
+  assert.equal(result.providers_queried.length, 4);
+});
+
+
+test("image deduplication ignores tracking parameters and fragments", async () => {
+  const { env } = createTestEnv();
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.openverse.org")) return new Response(JSON.stringify({ results: [{
+      id: "ov-track",
+      title: "Namibia desert landscape",
+      url: "https://cdn.example.org/namibia.jpg?utm_source=openverse#preview",
+      thumbnail: "https://cdn.example.org/namibia-thumb.jpg",
+      foreign_landing_url: "https://openverse.example.org/item",
+      license: "cc0",
+      width: 1200,
+      height: 800,
+      tags: [{ name: "Namibia" }, { name: "desert" }]
+    }] }), { status: 200 });
+    if (url.includes("commons.wikimedia.org")) return new Response(JSON.stringify({ query: { pages: {
+      "3": { pageid: 3, title: "File:Namibia_desert.jpg", imageinfo: [{
+        url: "https://cdn.example.org/namibia.jpg",
+        thumburl: "https://cdn.example.org/namibia-thumb.jpg",
+        descriptionurl: "https://commons.wikimedia.org/wiki/File:Namibia_desert.jpg",
+        mime: "image/jpeg", width: 1200, height: 800,
+        extmetadata: { LicenseShortName: { value: "CC0" } }
+      }] }
+    } } }), { status: 200 });
+    if (url.includes("images-api.nasa.gov")) return new Response(JSON.stringify({ collection: { items: [] } }), { status: 200 });
+    if (url.includes("www.loc.gov/photos/")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    return new Response("unexpected URL", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "Namibia desert landscape",
+    source: "all",
+    bypassCache: true,
+    fetchImpl: mockFetch
+  });
+  assert.equal(result.candidates.filter((candidate) => candidate.original_url.includes("namibia.jpg")).length, 1);
+});
+
+
+test("authenticated progressive image search endpoint streams provider and completion events", async () => {
+  const { env } = createTestEnv();
+  const bootstrap = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/owner/bootstrap", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "image-stream@aci.local",
+      password: "strong-owner-passphrase-123",
+      bootstrap_secret: env.ACI_BOOTSTRAP_SECRET
+    })
+  }), env);
+  assert.equal(bootstrap.status, 201);
+  const session = await bootstrap.json() as { session_token: string };
+  const response = await handleWorkerRequest(new Request(
+    "https://aci.example.workers.dev/v1/images/search/stream?q=Namibia%20landscape&source=loc",
+    { headers: { Authorization: "Bearer " + session.session_token } }
+  ), env, async (input) => {
+    assert.ok(String(input).includes("www.loc.gov/photos/"));
+    return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+  const streamText = await response.text();
+  assert.match(streamText, /event: provider/);
+  assert.match(streamText, /"provider":"loc"/);
+  assert.match(streamText, /event: complete/);
 });

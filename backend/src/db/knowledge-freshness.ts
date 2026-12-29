@@ -409,8 +409,12 @@ export async function upsertFreshKnowledgeRecord(
 }> {
   const now = options.nowMs ?? getTrustedSystemTime().epochMs;
   const safeTitle = sanitizeSecretText(item.title.trim(), options.extraSecrets).slice(0, 200);
-  const safeContent = sanitizeSecretText(item.summary.trim(), options.extraSecrets).slice(0, 8000);
+  const safeContent = sanitizeSecretText((item.articleText ?? item.summary).trim(), options.extraSecrets).slice(0, 8000);
   const safeSourceUrl = sanitizeSecretText(item.sourceUrl.trim(), options.extraSecrets).slice(0, 320);
+  const incomingVerificationStatus =
+    item.sourceTier === "official_registry" && item.freshnessStatus === "current_verified"
+      ? "verified"
+      : "unverified";
 
   const existing = await db
     .prepare(
@@ -435,7 +439,7 @@ export async function upsertFreshKnowledgeRecord(
            confidence, verification_status, freshness_status, published_at, retrieved_at,
            last_verified_at, expires_at, superseded_by_id, revision_number, last_refresh_error,
            tags_json, archived_at, created_at, updated_at
-         ) VALUES (?, ?, 'project_knowledge', ?, ?, 'conversation', ?, ?, ?, 'corroborated', ?, ?, ?, ?, ?, NULL, 1, NULL, ?, NULL, ?, ?)`
+         ) VALUES (?, ?, 'project_knowledge', ?, ?, 'conversation', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL, ?, NULL, ?, ?)`
       )
       .bind(
         id,
@@ -445,6 +449,7 @@ export async function upsertFreshKnowledgeRecord(
         item.sourceName.slice(0, 200),
         safeSourceUrl,
         item.confidence,
+        incomingVerificationStatus,
         item.freshnessStatus,
         item.publishedAt,
         item.retrievedAt,
@@ -465,7 +470,7 @@ export async function upsertFreshKnowledgeRecord(
       sourceRef: item.sourceName,
       sourceUrl: safeSourceUrl,
       confidence: item.confidence,
-      verificationStatus: "corroborated",
+      verificationStatus: incomingVerificationStatus,
       freshnessStatus: item.freshnessStatus,
       publishedAt: item.publishedAt,
       retrievedAt: item.retrievedAt,
@@ -479,7 +484,7 @@ export async function upsertFreshKnowledgeRecord(
       action: "created",
       memoryItemId: id,
       revisionNumber: 1,
-      reason: `Stored new verified record from ${item.sourceName}.`,
+      reason: `Stored new live-retrieved record from ${item.sourceName} as ${incomingVerificationStatus}.`,
     };
   }
 
@@ -557,7 +562,7 @@ export async function upsertFreshKnowledgeRecord(
       .prepare(
         `UPDATE memory_items
          SET title = ?, content = ?, source_ref = ?, source_url = ?, confidence = ?,
-             verification_status = 'corroborated', freshness_status = ?, published_at = ?,
+             verification_status = ?, freshness_status = ?, published_at = ?,
              retrieved_at = ?, last_verified_at = ?, expires_at = ?, revision_number = ?,
              last_refresh_error = NULL, updated_at = ?
          WHERE owner_id = ? AND id = ?`
@@ -568,6 +573,7 @@ export async function upsertFreshKnowledgeRecord(
         item.sourceName.slice(0, 200),
         safeSourceUrl,
         item.confidence,
+        incomingVerificationStatus,
         item.freshnessStatus,
         item.publishedAt,
         item.retrievedAt,
@@ -589,7 +595,7 @@ export async function upsertFreshKnowledgeRecord(
       sourceRef: item.sourceName,
       sourceUrl: safeSourceUrl,
       confidence: item.confidence,
-      verificationStatus: "corroborated",
+      verificationStatus: incomingVerificationStatus,
       freshnessStatus: item.freshnessStatus,
       publishedAt: item.publishedAt,
       retrievedAt: item.retrievedAt,
@@ -603,7 +609,7 @@ export async function upsertFreshKnowledgeRecord(
       action: "updated",
       memoryItemId: existing.id,
       revisionNumber: nextRev,
-      reason: `Updated record to revision ${nextRev} from ${item.sourceName}; prior revision preserved.`,
+      reason: `Updated record to revision ${nextRev} from ${item.sourceName} as ${incomingVerificationStatus}; prior revision preserved.`,
     };
   }
 
@@ -612,17 +618,19 @@ export async function upsertFreshKnowledgeRecord(
     .prepare(
       `UPDATE memory_items
        SET retrieved_at = ?, last_verified_at = ?, expires_at = ?,
+           verification_status = CASE WHEN verification_status IN ('verified', 'disputed', 'deprecated')
+             THEN verification_status ELSE ? END,
            freshness_status = ?, last_refresh_error = NULL, updated_at = ?
        WHERE owner_id = ? AND id = ?`
     )
-    .bind(item.retrievedAt, item.lastVerifiedAt, item.expiresAt, item.freshnessStatus, now, ownerId, existing.id)
+    .bind(item.retrievedAt, item.lastVerifiedAt, item.expiresAt, incomingVerificationStatus, item.freshnessStatus, now, ownerId, existing.id)
     .run();
 
   return {
     action: "kept_existing",
     memoryItemId: existing.id,
     revisionNumber: currentRev,
-    reason: `Re-verified existing record from ${item.sourceName}; content unchanged.`,
+    reason: `Refreshed existing record from ${item.sourceName}; content unchanged. Verification state: ${incomingVerificationStatus}.`,
   };
 }
 

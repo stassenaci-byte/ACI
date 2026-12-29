@@ -175,6 +175,7 @@ import {
   handleAnalyzeImage,
   handleAssessImageRequirement,
   handleSearchImages,
+  handleSearchImagesStream,
 } from "./routes/images.js";
 import { runOpportunityMonitorCycle } from "./ai/opportunity-monitor.js";
 import {
@@ -271,6 +272,7 @@ export function createWorkerRouter(): Router {
 
   // Fast licensed image retrieval, Microworker requirement check & on-demand vision analysis
   router.get("/v1/images/search", withDatabase(handleSearchImages));
+  router.get("/v1/images/search/stream", withDatabase(handleSearchImagesStream));
   router.post("/v1/images/assess-requirement", withDatabase(handleAssessImageRequirement));
   router.post("/v1/images/analyze", withDatabase(handleAnalyzeImage));
   router.get("/v1/chat/conversations", withDatabase(handleListConversations));
