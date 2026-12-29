@@ -59,6 +59,75 @@ export async function handleSearchImages(ctx: RouteContext): Promise<Response> {
   return jsonOk(result);
 }
 
+export async function handleSearchImagesStream(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const q = ctx.url.searchParams.get("q")?.trim() ?? "";
+  if (q.length < 2 || q.length > 160) {
+    return jsonError(400, "INVALID_QUERY", "Query parameter 'q' must be 2 to 160 characters.");
+  }
+  const rawLimit = Number.parseInt(ctx.url.searchParams.get("limit") ?? "8", 10);
+  const limit = Number.isInteger(rawLimit) ? Math.min(12, Math.max(1, rawLimit)) : 8;
+  const rawLicense = (ctx.url.searchParams.get("license") ?? "all").trim().toLowerCase();
+  const license: ImageLicenseFilter =
+    rawLicense === "commercial" || rawLicense === "public_domain" ? rawLicense : "all";
+  const rawSource = (ctx.url.searchParams.get("source") ?? "all").trim().toLowerCase();
+  const source: ImageSourceFilter =
+    rawSource === "openverse" || rawSource === "wikimedia" || rawSource === "nasa" || rawSource === "loc"
+      ? rawSource
+      : "all";
+
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (event: string, data: unknown) => {
+        if (cancelled) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          cancelled = true;
+        }
+      };
+      void (async () => {
+        try {
+          const result = await searchPublicImages(ctx.env.DB, {
+            query: q,
+            limit,
+            license,
+            source,
+            bypassCache: ctx.url.searchParams.get("no_cache") === "true",
+            fetchImpl: ctx.fetchImpl,
+            onProviderResult: (providerResult) => send("provider", providerResult),
+          });
+          send("complete", result);
+        } catch (error) {
+          send("error", {
+            message: error instanceof Error ? error.message : "Image search failed.",
+          });
+        } finally {
+          if (!cancelled) {
+            try { controller.close(); } catch { /* client disconnected */ }
+          }
+        }
+      })();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
 export async function handleAssessImageRequirement(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
