@@ -312,7 +312,7 @@ test("all image searches query both providers even when Openverse already fills 
             extmetadata: { LicenseShortName: { value: "CC0" } },
           }],
         },
-      } }), {
+      } } }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
