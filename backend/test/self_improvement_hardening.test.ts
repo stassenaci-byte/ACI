@@ -28,7 +28,7 @@ import {
   startProposalLockHeartbeat,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
-import { GitHubIntegrationError } from "../src/integrations/github.js";
+import { GitHubClient, GitHubIntegrationError } from "../src/integrations/github.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
 test("proposal lock heartbeat renews only its live owner and stops promptly", async () => {
@@ -253,6 +253,57 @@ function makeGitHubBaseEnv(overrides?: Record<string, string>) {
     ...overrides,
   });
 }
+
+test("GitHub recovery lookups find an exact ACI commit marker and reuse the matching open PR", async () => {
+  const { env } = makeGitHubBaseEnv();
+  const requests: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.pathname.endsWith("/commits")) {
+      return new Response(JSON.stringify([
+        { sha: "recovered-commit", commit: { message: "aci(improve): recovery\\n\\nACI-Operation: digest-123" } },
+        { sha: "unrelated-commit", commit: { message: "ACI-Operation: different-digest" } },
+      ]), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname.endsWith("/pulls")) {
+      return new Response(JSON.stringify([
+        {
+          number: 27,
+          html_url: "https://github.com/stassenaci-byte/ACI-hardening/pull/27",
+          state: "open",
+          title: "Recovered PR",
+          draft: true,
+          head: { ref: "aci-improve/recovery" },
+          base: { ref: "main" },
+        },
+      ]), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname.endsWith("/git/trees/source-sha")) {
+      return new Response(JSON.stringify({
+        tree: [{ path: "backend/src/example.ts", type: "blob", sha: "blob-sha", size: 12 }],
+        truncated: false,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+  const client = new GitHubClient(env, fetchImpl);
+  const commit = await client.findCommitByMessageMarker("aci-improve/recovery", "ACI-Operation: digest-123");
+  assert.deepEqual(commit, {
+    sha: "recovered-commit",
+    message: "aci(improve): recovery\\n\\nACI-Operation: digest-123",
+  });
+  const pr = await client.findOpenPullRequestForBranch("aci-improve/recovery");
+  assert.equal(pr?.number, 27);
+  assert.equal(pr?.headBranch, "aci-improve/recovery");
+  assert.equal(pr?.baseBranch, "main");
+  const tree = await client.getRepoTreeAtCommit("source-sha", "aci-improve/recovery");
+  assert.equal(tree.commitSha, "source-sha");
+  assert.equal(tree.entries[0]?.path, "backend/src/example.ts");
+  assert.equal(tree.truncated, false);
+  assert.ok(requests.some((request) => request.includes("/commits?sha=aci-improve%2Frecovery")));
+  assert.ok(requests.some((request) => request.includes("/pulls?state=open")));
+});
 
 // ---------------------------------------------------------------------------
 // 1. CI VERIFICATION FAIL-CLOSED TESTS
