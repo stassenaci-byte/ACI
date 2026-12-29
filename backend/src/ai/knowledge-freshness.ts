@@ -1289,7 +1289,7 @@ export async function retrieveLiveKnowledge(
           const titleCheck = extractSafeText(xmlTag(entry, "title"), 180, extraSecrets);
           const summaryCheck = extractSafeText(xmlTag(entry, "summary"), 1000, extraSecrets);
           const id = xmlTag(entry, "id");
-          const sourceUrl = safeHttpsSourceUrl(id, url, "arxiv.org");
+          const sourceUrl = safeHttpsSourceUrl(id.replace(/^http:\/\/arxiv\.org\//i, "https://arxiv.org/"), url, "arxiv.org");
           if (!titleCheck.safe || titleCheck.blocked || summaryCheck.blocked) {
             if (titleCheck.blocked || summaryCheck.blocked) quarantinedCount += 1;
             continue;
