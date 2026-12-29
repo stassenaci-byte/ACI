@@ -239,7 +239,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         if (!pr) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
         return new Response(JSON.stringify({
           ...pr,
-          head: { ref: pr.head, sha: state.branches.get(pr.head) ?? null },
+          head: { ref: pr.head, sha: "a".repeat(40) },
           base: { ref: pr.base, sha: state.baseSha },
         }), { status: 200 });
       }
@@ -323,7 +323,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
                 name: "CI",
                 status: state.ciConclusion === "pending" ? "in_progress" : "completed",
                 conclusion: state.ciConclusion === "pending" ? null : state.ciConclusion,
-                head_sha: Array.from(state.branches.values()).at(-1) ?? state.baseSha,
+                head_sha: "a".repeat(40),
                 html_url: "https://github.com/stassenaci-byte/ACI-fixture/actions/runs/501",
               },
             ],
