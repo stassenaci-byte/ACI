@@ -69,6 +69,7 @@ import {
   quoteUntrustedTextForPrompt,
   requiresOwnerApproval,
   sanitizeSecretText,
+  isTestFilePath,
   type FileChangeCandidate,
 } from "./improvement-safety.js";
 import { evaluatePatchForTestWeakening } from "./improvement-test-guard.js";
@@ -511,8 +512,9 @@ export function runDeterministicDetectors(
       }
     }
 
-    // Stale retired Gemini model reference detector
-    if (content.includes("gemini-2.5-flash")) {
+    // Test fixtures intentionally retain retired model strings to verify
+    // compatibility and rejection behavior; only runtime files are candidates.
+    if (!isTestFilePath(file.path) && content.includes("gemini-2.5-flash")) {
       findings.push({
         title: `Replace retired gemini-2.5-flash reference in ${file.path.split("/").pop()}`,
         category: "integration",
