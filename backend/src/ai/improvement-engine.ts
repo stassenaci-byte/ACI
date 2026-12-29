@@ -1339,7 +1339,7 @@ export async function generateAndValidateCodeChange(
       2000
     )}\nCurrent target source files:\n${quoteUntrustedTextForPrompt(
       sourceContext || "(No remote source files retrieved; generate minimal targeted patch only for listed target_files.)",
-      16000
+      48_000
     )}\nFor every existing file (action=update), return anchored edits instead of a replacement file: {"path":"...","action":"update","edits":[{"anchor":"an exact, unique substring copied from the inspected original file","replacement":"the replacement text for that exact substring"}]}. Each anchor must occur exactly once. Do not shorten, summarize, rewrite, or omit surrounding code. Use {"path":"...","action":"create","content":"complete new file contents"} only for genuinely new files. Return JSON: {"diff_summary":"...","files":[...]}`;
 
     const routed = await executeRoutedInference(
