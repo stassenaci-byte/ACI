@@ -1792,7 +1792,14 @@ export async function submitProposalPullRequest(
       `## Automated Improvement Proposal\n\n- **Category:** ${proposal.category}\n- **Risk:** ${proposal.risk_level}\n- **Base SHA:** \`${liveBaseSha.slice(0, 7)}\`\n- **Commit:** \`${commit.commitSha.slice(0, 7)}\`\n- **Acceptance criteria:** ${proposal.acceptance_criteria}\n- **Verification:** ${proposal.verification_method}\n\n> Draft PR created on an isolated \`aci-improve/\` branch. Requires owner review before merging.`;
 
     if (!existingPrNumber) {
-      const recoveredPr = await client.findOpenPullRequestForBranch(finalBranch);
+      const recoveredPr = await client.findPullRequestForBranch(finalBranch);
+      if (recoveredPr?.state === "closed") {
+        throw new GitHubIntegrationError(
+          409,
+          "GITHUB_PR_CLOSED",
+          `A previous PR #${recoveredPr.number} for this branch is closed; refusing to create a duplicate PR automatically.`
+        );
+      }
       existingPrNumber = recoveredPr?.number ?? null;
     }
     let prUpdated = false;
