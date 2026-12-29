@@ -108,11 +108,16 @@ test("all knowledge freshness endpoints reject unauthenticated callers with 401"
   }
 });
 
-test("chat retrieval trigger includes explicit factual and research prompts but skips casual conversation", () => {
+test("chat retrieval trigger includes factual, explanatory, comparison, and research prompts but skips casual conversation", () => {
   assert.equal(shouldRetrieveLiveKnowledgeForChat("What is photosynthesis?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Who is Ada Lovelace?"), true);
   assert.equal(shouldRetrieveLiveKnowledgeForChat("Explain binary search recursion"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("How does recursion work?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Why does the moon have phases?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Where is the Okavango Delta?"), true);
   assert.equal(shouldRetrieveLiveKnowledgeForChat("History of Namibia"), true);
   assert.equal(shouldRetrieveLiveKnowledgeForChat("Research on solar desalination"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Compare solar and wind power"), true);
   assert.equal(shouldRetrieveLiveKnowledgeForChat("What is the latest Kotlin release?"), true);
   assert.equal(shouldRetrieveLiveKnowledgeForChat("What do you think about this idea?"), false);
   assert.equal(shouldRetrieveLiveKnowledgeForChat("Hello, how are you?"), false);
