@@ -558,7 +558,7 @@ async function searchLibraryOfCongress(
       provider: "loc",
       creator,
       license,
-      license_url: "https://www.loc.gov/rr/print/";
+      license_url: "https://www.loc.gov/rr/print/",
       attribution: title + (creator ? " · " + creator : "") + " · Library of Congress; check item rights statement",
       width: null,
       height: null,
