@@ -630,7 +630,7 @@ export async function upsertFreshKnowledgeRecord(
     action: "kept_existing",
     memoryItemId: existing.id,
     revisionNumber: currentRev,
-    reason: `Re-verified existing record from ${item.sourceName}; content unchanged.`,
+    reason: `Refreshed existing record from ${item.sourceName}; content unchanged. Verification state: ${incomingVerificationStatus}.`,
   };
 }
 
