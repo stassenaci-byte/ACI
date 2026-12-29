@@ -422,7 +422,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
-    chosen.push("wikipedia_rest", "crossref_works", "openalex_works", "gdelt_news");
+    chosen.push("gdelt_news", "crossref_works", "openalex_works", "wikipedia_rest");
   } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
@@ -1205,7 +1205,7 @@ export async function retrieveLiveKnowledge(
         searchUrl.searchParams.set("query", trimmedQuery.slice(0, 180));
         searchUrl.searchParams.set("mode", "ArtList");
         searchUrl.searchParams.set("format", "json");
-        searchUrl.searchParams.set("maxrecords", "5");
+        searchUrl.searchParams.set("maxrecords", "10");
         searchUrl.searchParams.set("sort", "HybridRel");
         searchUrl.searchParams.set("timespan", isTimeSensitive ? "30d" : "3m");
         url = searchUrl.toString();
@@ -1213,7 +1213,15 @@ export async function retrieveLiveKnowledge(
         const body = data as {
           articles?: Array<{ title?: string; url?: string; seendate?: string; domain?: string; sourcecountry?: string }>;
         } | null;
-        const articles = (Array.isArray(body?.articles) ? body.articles : []).slice(0, 3);
+        const seenPublisherHosts = new Set<string>();
+        const articles = (Array.isArray(body?.articles) ? body.articles : []).filter((article) => {
+          const publisherUrl = safePublicArticleUrl(article.url);
+          if (!publisherUrl) return true;
+          const host = publisherUrl.hostname.toLowerCase();
+          if (seenPublisherHosts.has(host)) return false;
+          seenPublisherHosts.add(host);
+          return true;
+        }).slice(0, 3);
         const articleResults = await Promise.all(articles.map(async (article) => {
           if (!article.url || !article.title) {
             return { article: null, status: null, finalUrl: "", error: "News index result lacked a title or URL.", discovery: article };
@@ -1395,8 +1403,10 @@ export async function retrieveLiveKnowledge(
   }));
 
   const sourceOrder = new Map(selectedIds.map((id, index) => [id, index]));
-  items.sort((a, b) => (sourceOrder.get(a.sourceId) ?? 999) - (sourceOrder.get(b.sourceId) ?? 999));
-  attempts.sort((a, b) => (sourceOrder.get(a.sourceId) ?? 999) - (sourceOrder.get(b.sourceId) ?? 999));
+  const sourceOrderFor = (id: string) =>
+    sourceOrder.get(id) ?? (id === "publisher_article_content" ? sourceOrder.get("gdelt_news") ?? 999 : 999);
+  items.sort((a, b) => sourceOrderFor(a.sourceId) - sourceOrderFor(b.sourceId));
+  attempts.sort((a, b) => sourceOrderFor(a.sourceId) - sourceOrderFor(b.sourceId));
 
   const succeededCount = attempts.filter((a) => a.status === "succeeded").length;
   const failedCount = attempts.filter((a) => a.status === "failed").length;
