@@ -191,7 +191,11 @@ class ClipboardAndImagesRepairTest {
         // Long-pressing the assistant text itself must also copy the full response.
         manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
         composeRule.onNodeWithTag("response_text")
-            .performTouchInput { longClick() }
+            .performTouchInput {
+                down(center)
+                advanceEventTime(1_000)
+                up()
+            }
         composeRule.waitForIdle()
         assertEquals(replyText, manager.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString())
         assertTrue(feedbackMessages.any { it.contains("Response copied", ignoreCase = true) })
