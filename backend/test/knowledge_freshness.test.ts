@@ -845,7 +845,7 @@ test("ordinary research wording activates live multi-source retrieval", () => {
 
 test("explicit research queries select multiple independent discovery providers", () => {
   const selected = selectSourcesForQuery("Research renewable energy adoption in Namibia");
-  assert.deepEqual(selected, ["gdelt_news", "crossref_works", "openalex_works", "europe_pmc", "wikipedia_rest"]);
+  assert.deepEqual(selected, ["gdelt_news", "crossref_works", "openalex_works", "semantic_scholar", "wikipedia_rest"]);
 });
 
 test("research retrieval records provider attempts and GDELT article discovery without overstating evidence", async () => {
@@ -1139,4 +1139,39 @@ test("medical research selects both Europe PMC and PubMed", () => {
 test("economic statistics questions select World Bank Open Data", () => {
   const selected = selectSourcesForQuery("What is the latest GDP and inflation data?");
   assert.ok(selected.includes("world_bank_indicators"));
+});
+
+
+test("Semantic Scholar adds independent scholarly records with abstract, authors and publication provenance", async () => {
+  let requestedUrl = "";
+  const mockFetch: typeof fetch = async (input) => {
+    requestedUrl = String(input);
+    return new Response(JSON.stringify({
+      data: [{
+        title: "Renewable energy integration in emerging power systems",
+        abstract: "This paper reviews grid integration, transmission planning and renewable energy deployment in emerging power systems.",
+        year: 2025,
+        publicationDate: "2025-08-12",
+        url: "https://www.semanticscholar.org/paper/example",
+        venue: "Energy Systems",
+        citationCount: 17,
+        authors: [{ name: "A. Researcher" }, { name: "B. Scientist" }],
+        externalIds: { DOI: "10.1234/example.2025" }
+      }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const result = await retrieveLiveKnowledge("Research renewable energy integration in Namibia", { fetchImpl: mockFetch });
+  assert.ok(requestedUrl.includes("api.semanticscholar.org/graph/v1/paper/search"));
+  const item = result.items.find((entry) => entry.sourceId === "semantic_scholar");
+  assert.ok(item);
+  assert.equal(item?.sourceName, "Semantic Scholar Research Graph");
+  assert.equal(item?.sourceUrl, "https://doi.org/10.1234%2Fexample.2025");
+  assert.match(item?.summary ?? "", /grid integration/);
+  assert.match(item?.summary ?? "", /A. Researcher/);
+  assert.equal(item?.freshnessStatus, "unverified");
+  assert.ok(result.attempts.some((attempt) => attempt.sourceId === "semantic_scholar" && attempt.status === "succeeded"));
+});
+
+test("Semantic Scholar provider is selected for explicit multi-source research", () => {
+  assert.ok(selectSourcesForQuery("Research solar energy storage technologies").includes("semantic_scholar"));
 });
