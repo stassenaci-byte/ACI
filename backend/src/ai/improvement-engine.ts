@@ -867,6 +867,7 @@ export async function analyzeRepositoryAndDiscover(
         if (!title) continue;
         const severity = normalizeSeverity(item.severity);
         const category = normalizeCategory(item.category);
+        const riskLevel = severity === "critical" ? "high" : severity;
         const res = await upsertProposalDeduplicated(env.DB, {
           ownerId,
           title,
@@ -884,7 +885,7 @@ export async function analyzeRepositoryAndDiscover(
           ],
           proposedSolution: String(item.solution ?? "Apply targeted improvement on isolated branch."),
           expectedBenefits: String(item.benefits ?? "Improves ACI quality and maintainability."),
-          riskLevel: severity === "critical" ? "high" : severity,
+          riskLevel,
           riskAssessment: String(item.risk_assessment ?? "Review required prior to merge."),
           effortEstimate: String(item.effort ?? "S (1-2 hours)"),
           acceptanceCriteria: String(item.acceptance_criteria ?? "All existing and new tests pass."),
@@ -894,7 +895,7 @@ export async function analyzeRepositoryAndDiscover(
           targetFiles: Array.isArray(item.target_files)
             ? item.target_files.filter((x): x is string => typeof x === "string").slice(0, 6)
             : [],
-          requiresOwnerApproval: true,
+          requiresOwnerApproval: requiresOwnerApproval("code_proposal", riskLevel),
           sourceRef: `ai:${routed.routing.selected_provider}:${response.model}`,
         });
         if (res.deduplicated) deduplicated += 1;
