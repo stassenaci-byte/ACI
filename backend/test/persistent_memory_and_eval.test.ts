@@ -507,10 +507,20 @@ test("self-evaluator flags weak answers, prevents self-verification claims, and 
   const propsJson = (await propsRes.json()) as {
     proposals: Array<{ id: string; status: string; requires_owner_approval: boolean; title: string }>;
   };
-  const chatEvalProposals = propsJson.proposals.filter((p) => p.title.startsWith("Improve chat quality:"));
-  assert.equal(chatEvalProposals.length, 1, "Repeated weak evals must deduplicate to one proposal");
-  assert.equal(chatEvalProposals[0]!.requires_owner_approval, true);
-  assert.notEqual(chatEvalProposals[0]!.status, "verified");
+  const evalsForDedup = (await (
+    await handleWorkerRequest(
+      new Request("https://aci.example.workers.dev/v1/memory/evaluations?verdict=weak", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env
+    )
+  ).json()) as { evaluations: Array<{ linked_proposal_id: string | null }> };
+  const linkedIds = [...new Set(evalsForDedup.evaluations.map((e) => e.linked_proposal_id).filter((id): id is string => Boolean(id)))];
+  assert.equal(linkedIds.length, 1, "Repeated weak evaluations with the same primary failure must link to one deduplicated proposal");
+  const linkedProposal = propsJson.proposals.find((p) => p.id === linkedIds[0]);
+  assert.ok(linkedProposal, "The deduplicated evaluation proposal must be visible in the proposals list");
+  assert.equal(linkedProposal.requires_owner_approval, true);
+  assert.notEqual(linkedProposal.status, "verified");
 
   // Evaluations endpoint returns both recorded evaluations
   const evalsRes = await handleWorkerRequest(
