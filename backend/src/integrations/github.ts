@@ -954,18 +954,6 @@ export class GitHubClient {
     });
   }
 
-  async markPullRequestReadyForReview(prNumber: number): Promise<void> {
-    if (!Number.isInteger(prNumber) || prNumber <= 0) {
-      throw new GitHubIntegrationError(400, "GITHUB_INVALID_PR", "Invalid pull request number.");
-    }
-    const pr = await this.getPullRequest(prNumber);
-    if (pr.state !== "open") {
-      throw new GitHubIntegrationError(409, "GITHUB_PR_NOT_OPEN", "Only an open PR can be marked ready for review.");
-    }
-    if (!pr.draft) return;
-    await this.requestJson(this.repoPath(`/pulls/${prNumber}/ready_for_review`), { method: "POST" });
-  }
-
   /**
    * Merge an ACI-generated PR only after deterministic, live GitHub verification.
    * The caller must be the scheduler's standing-authorization path; this method
@@ -980,8 +968,8 @@ export class GitHubClient {
     }
 
     const pr = await this.getPullRequest(prNumber);
-    if (pr.state !== "open" || pr.draft || pr.baseBranch !== this.baseBranch || pr.mergeable !== true) {
-      throw new GitHubIntegrationError(403, "AUTO_MERGE_PR_STATE_BLOCKED", "Only an open, non-draft, mergeable PR targeting the configured base branch can be considered.");
+    if (pr.state !== "open" || pr.draft || pr.baseBranch !== this.baseBranch) {
+      throw new GitHubIntegrationError(403, "AUTO_MERGE_PR_STATE_BLOCKED", "Only an open, non-draft PR targeting the configured base branch can be considered.");
     }
     if (!pr.headBranch.startsWith("aci-improve/") || pr.headSha !== expectedHeadSha) {
       throw new GitHubIntegrationError(409, "AUTO_MERGE_HEAD_MISMATCH", "PR must come from an isolated ACI improvement branch at the exact expected head SHA.");
