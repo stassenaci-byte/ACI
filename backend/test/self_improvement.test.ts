@@ -338,14 +338,17 @@ test("scheduler promotes a verified draft PR to ready-for-review", async () => {
   });
   let calledUrl = "";
   let calledMethod = "";
+  let calledUserAgent = "";
   const fetchImpl: typeof fetch = async (input, init) => {
     calledUrl = String(input);
     calledMethod = String(init?.method ?? "GET");
+    calledUserAgent = new Headers(init?.headers).get("User-Agent") ?? "";
     return new Response(null, { status: 204 });
   };
   await markGitHubPullRequestReadyForReview(env, 7, fetchImpl);
   assert.equal(calledMethod, "POST");
   assert.ok(calledUrl.endsWith("/repos/stassenaci-byte/ACI/pulls/7/ready_for_review"));
+  assert.equal(calledUserAgent, "ACI-Self-Improvement/1.0");
 });
 
 test("GitHubClient refuses automated merges into protected branches", async () => {
