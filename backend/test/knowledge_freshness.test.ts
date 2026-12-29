@@ -878,7 +878,7 @@ test("research retrieval records provider attempts and GDELT article discovery w
   assert.ok(requested.some((url) => url.includes("api.gdeltproject.org")));
   assert.ok(result.attempts.some((attempt) => attempt.sourceId === "gdelt_news" && attempt.status === "succeeded"));
   assert.ok(result.items.some((item) => item.sourceId === "gdelt_news" && item.sourceUrl === "https://news.example.org/namibia-renewables"));
-  assert.match(result.items.find((item) => item.sourceId === "gdelt_news")?.summary ?? "", /discovery record, not the full article text/i);
+  assert.match(result.items.find((item) => item.sourceId === "gdelt_news")?.summary ?? "", /Headline only; full article extraction unavailable/i);
 });
 
 
