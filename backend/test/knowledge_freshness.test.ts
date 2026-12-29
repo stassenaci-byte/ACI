@@ -985,3 +985,36 @@ test("publisher article extraction quarantines prompt injection found in readabl
   assert.ok(!result.items.some((item) => item.contentExtracted));
   assert.ok(result.attempts.some((attempt) => attempt.sourceId === "publisher_article_content" && attempt.status === "blocked_injection"));
 });
+
+
+test("persisting a publisher article stores the extracted text, not only its short display summary", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env, "article-memory@aci.local");
+  const articleText = Array.from({ length: 24 }, (_, index) =>
+    "Publisher paragraph " + (index + 1) + " describes the public research evidence, the project background, the documented findings and the source context."
+  ).join("\n\n");
+  const saved = await upsertFreshKnowledgeRecord(env.DB, ownerId, {
+    sourceId: "publisher_article_content",
+    sourceName: "Publisher article · news.example.org",
+    sourceTier: "public_news",
+    reliabilityScore: 72,
+    title: "Extracted research article",
+    summary: articleText.slice(0, 360),
+    articleText,
+    contentExtracted: true,
+    publisherDomain: "news.example.org",
+    articleWordCount: articleText.split(/\s+/).length,
+    sourceUrl: "https://news.example.org/research-article",
+    publishedAt: Date.parse("2026-12-27T10:00:00Z"),
+    retrievedAt: Date.now(),
+    lastVerifiedAt: 0,
+    expiresAt: Date.now() + 2 * 24 * 60 * 60 * 1000,
+    confidence: 68,
+    freshnessStatus: "unverified",
+    quarantined: false,
+  });
+  const stored = await env.DB.prepare(
+    "SELECT content FROM memory_items WHERE owner_id = ? AND id = ?"
+  ).bind(ownerId, saved.memoryItemId).first<{ content: string }>();
+  assert.equal(stored?.content, articleText);
+});
