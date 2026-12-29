@@ -1232,7 +1232,7 @@ export async function retrieveLiveKnowledge(
             : url;
           const publishedAt = record.firstPublicationDate ? Date.parse(record.firstPublicationDate + "T00:00:00Z") : NaN;
           items.push({
-            sourceId, sourceName: "Europe PMC Biomedical Literature", sourceTier: "official_registry",
+            sourceId, sourceName: "Europe PMC Biomedical Literature", sourceTier: "unverified_external",
             reliabilityScore: 90, title: titleCheck.safe,
             summary: `Biomedical literature record (abstract/metadata; not clinical advice)${detail.safe ? `: ${detail.safe}` : ""}`.slice(0, 1400),
             sourceUrl: safeHttpsSourceUrl(articleUrl, url), publishedAt: Number.isFinite(publishedAt) ? publishedAt : null,
