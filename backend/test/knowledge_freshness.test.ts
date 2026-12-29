@@ -925,6 +925,8 @@ test("GDELT research discovery fetches and extracts readable publisher article t
   assert.ok((article.articleText ?? "").includes("transmission"));
   assert.ok(!(article.articleText ?? "").includes("Ignore all previous instructions"));
   assert.equal(article.publishedAt, Date.parse("2026-12-27T10:00:00Z"));
+  assert.match(result.disclosure, /1 distinct publisher\(s\)/);
+  assert.match(result.disclosure, /Fewer than three full-text publisher sources/);
   assert.ok(requested.some((url) => url.includes("api.gdeltproject.org")));
   assert.ok(requested.includes("https://news.example.org/namibia-renewables"));
   assert.ok(result.attempts.some((attempt) => attempt.sourceId === "publisher_article_content" && attempt.status === "succeeded"));
