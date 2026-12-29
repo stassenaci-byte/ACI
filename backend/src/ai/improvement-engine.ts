@@ -1081,6 +1081,39 @@ function buildFallbackPlan(proposal: ProposalDto, lessonsCount: number): Record<
   };
 }
 
+export function buildCodeGenerationInferenceRequest(model: string, promptText: string) {
+  return {
+    model,
+    systemInstruction:
+      "Generate minimal, safe complete-file source code changes (plus regression test updates when warranted) for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
+    responseMimeType: "application/json" as const,
+    responseSchema: {
+      type: "OBJECT" as const,
+      properties: {
+        diff_summary: { type: "STRING" as const },
+        files: {
+          type: "ARRAY" as const,
+          items: {
+            type: "OBJECT" as const,
+            properties: {
+              path: { type: "STRING" as const },
+              action: { type: "STRING" as const, enum: ["create", "update"] },
+              content: { type: "STRING" as const },
+            },
+            required: ["path", "action", "content"],
+          },
+        },
+      },
+      required: ["diff_summary", "files"],
+    },
+    // Full-file patches can exceed the old 3,200-token ceiling; use the provider's
+    // supported 8,192-token cap while keeping the target-file and safety limits intact.
+    maxOutputTokens: 8192,
+    temperature: 0.15,
+    messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: promptText }] }],
+  };
+}
+
 export async function generateAndValidateCodeChange(
   env: Env,
   ownerId: string,
@@ -1247,36 +1280,7 @@ export async function generateAndValidateCodeChange(
 
     const routed = await executeRoutedInference(
       env,
-      {
-        model: getConfiguredGeminiModel(env),
-        systemInstruction:
-          "Generate minimal, safe complete-file source code changes (plus regression test updates when warranted) for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "OBJECT",
-          properties: {
-            diff_summary: { type: "STRING" },
-            files: {
-              type: "ARRAY",
-              items: {
-                type: "OBJECT",
-                properties: {
-                  path: { type: "STRING" },
-                  action: { type: "STRING", enum: ["create", "update"] },
-                  content: { type: "STRING" },
-                },
-                required: ["path", "action", "content"],
-              },
-            },
-          },
-          required: ["diff_summary", "files"],
-        },
-        // Full-file patches can exceed the old 3,200-token ceiling; use the provider's
-        // supported 8,192-token cap while keeping the target-file and safety limits intact.
-        maxOutputTokens: 8192,
-        temperature: 0.15,
-        messages: [{ role: "user", parts: [{ type: "text", text: promptText }] }],
-      },
+      buildCodeGenerationInferenceRequest(getConfiguredGeminiModel(env), promptText),
       {
         ownerId,
         promptText,
