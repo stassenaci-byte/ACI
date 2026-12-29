@@ -409,7 +409,7 @@ export async function upsertFreshKnowledgeRecord(
 }> {
   const now = options.nowMs ?? getTrustedSystemTime().epochMs;
   const safeTitle = sanitizeSecretText(item.title.trim(), options.extraSecrets).slice(0, 200);
-  const safeContent = sanitizeSecretText(item.summary.trim(), options.extraSecrets).slice(0, 8000);
+  const safeContent = sanitizeSecretText((item.articleText ?? item.summary).trim(), options.extraSecrets).slice(0, 8000);
   const safeSourceUrl = sanitizeSecretText(item.sourceUrl.trim(), options.extraSecrets).slice(0, 320);
 
   const existing = await db
