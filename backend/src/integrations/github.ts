@@ -354,8 +354,8 @@ export class GitHubClient {
     return { branch: label, commitSha, entries, truncated: Boolean(tree.truncated) };
   }
 
-  async findCommitByMessageMarker(branch: string, marker: string): Promise<{ sha: string; message: string } | null> {
-    const commits = await this.requestJson<Array<{ sha?: string; commit?: { message?: string } }>>(
+  async findCommitByMessageMarker(branch: string, marker: string): Promise<{ sha: string; message: string; parentSha: string | null } | null> {
+    const commits = await this.requestJson<Array<{ sha?: string; commit?: { message?: string }; parents?: Array<{ sha?: string }> }>>(
       this.repoPath(`/commits?sha=${encodeURIComponent(branch)}&per_page=100`)
     );
     const match = commits.find((item) =>
@@ -363,7 +363,11 @@ export class GitHubClient {
       typeof item.commit?.message === "string" &&
       item.commit.message.split("\n").includes(marker)
     );
-    return match?.sha ? { sha: match.sha, message: match.commit?.message ?? "" } : null;
+    return match?.sha ? {
+      sha: match.sha,
+      message: match.commit?.message ?? "",
+      parentSha: match.parents?.[0]?.sha ?? null,
+    } : null;
   }
 
   async findPullRequestForBranch(branch: string): Promise<GitHubPullRequestResult | null> {
