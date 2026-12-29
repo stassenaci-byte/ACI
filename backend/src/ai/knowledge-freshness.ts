@@ -1019,6 +1019,64 @@ export async function retrieveLiveKnowledge(
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
+      } else if (sourceId === "gdelt_news") {
+        const searchUrl = new URL("https://api.gdeltproject.org/api/v2/doc/doc");
+        searchUrl.searchParams.set("query", trimmedQuery.slice(0, 180));
+        searchUrl.searchParams.set("mode", "ArtList");
+        searchUrl.searchParams.set("format", "json");
+        searchUrl.searchParams.set("maxrecords", "5");
+        searchUrl.searchParams.set("sort", "HybridRel");
+        searchUrl.searchParams.set("timespan", isTimeSensitive ? "30d" : "1y");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const body = data as {
+          articles?: Array<{ title?: string; url?: string; seendate?: string; domain?: string; sourcecountry?: string }>;
+        } | null;
+        const articles = Array.isArray(body?.articles) ? body.articles : [];
+        let added = 0;
+        for (const article of articles) {
+          if (!article.title || !article.url) continue;
+          const titleCheck = extractSafeText(article.title, 220, extraSecrets);
+          if (titleCheck.blocked) {
+            quarantinedCount += 1;
+            continue;
+          }
+          const articleUrl = safeHttpsSourceUrl(article.url, "");
+          if (!articleUrl) continue;
+          const publishedAt = article.seendate && /^\d{14}$/.test(article.seendate)
+            ? Date.UTC(Number(article.seendate.slice(0, 4)), Number(article.seendate.slice(4, 6)) - 1,
+                Number(article.seendate.slice(6, 8)), Number(article.seendate.slice(8, 10)),
+                Number(article.seendate.slice(10, 12)), Number(article.seendate.slice(12, 14)))
+            : null;
+          const domain = typeof article.domain === "string" ? article.domain.slice(0, 100) : "publisher unknown";
+          items.push({
+            sourceId,
+            sourceName: "GDELT Global News Index",
+            sourceTier: "public_news",
+            reliabilityScore: 62,
+            title: titleCheck.safe,
+            summary: \`News discovery headline indexed from \${domain}\${article.sourcecountry ? \` (\${article.sourcecountry})\` : ""}. This is a discovery record, not the full article text.\`,
+            sourceUrl: articleUrl,
+            publishedAt,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: 0,
+            expiresAt: clock.epochMs + 2 * DAY_MS,
+            confidence: 55,
+            freshnessStatus: "unverified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching indexed news articles." : \`HTTP \${status}\`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
       } else if (sourceId === "hacker_news_algolia") {
         url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(trimmedQuery.slice(0, 120))}&tags=story&hitsPerPage=3`;
         const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
