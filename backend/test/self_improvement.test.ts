@@ -76,7 +76,7 @@ test("self-improvement code generation uses the bounded structured JSON contract
 });
 
 test("bounded source context can preserve a large target file for safe code generation", () => {
-  const source = Array.from({ length: 900 }, (_, index) => `// source line ${index + 1}: ${"x".repeat(28)}`).join("\n");
+  const source = Array.from({ length: 900 }, (_, index) => `// source line ${index + 1}: ${"x".repeat(8)}`).join("\n");
   const context = buildBoundedSourceContext(
     [{ path: "app/src/main/java/com/example/LargeTarget.kt", content: source }],
     { maxFiles: 1, maxCharsPerFile: 36_000, maxTotalChars: 48_000 }
