@@ -154,6 +154,15 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     reliabilityScore: 88,
   },
   {
+    id: "gdelt_news",
+    name: "GDELT Global News Index",
+    categories: ["research", "news", "current_events", "global"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "api.gdeltproject.org",
+    reliabilityScore: 62,
+  },
+  {
     id: "hacker_news_algolia",
     name: "Hacker News Algolia",
     categories: ["news", "tech", "current_events", "releases"],
@@ -268,6 +277,7 @@ export function buildKnowledgeAwareSystemInstruction(params: {
     "CRITICAL PROVENANCE RULE: Never invent, infer, substitute, or add a source name, URL, title, publication, reliability score, retrieval, or failure that is not explicitly present in the supplied live retrieval records. Cite a publisher only when that exact source appears as a retrieved item in this turn.",
     "Report three separate counts: retrieved item records, distinct source IDs represented among those items, and retrieval attempts. Never conflate them. Do not count sources mentioned in the user's question or known only from model training. Do not claim a source was attempted or failed unless a matching attempt record is supplied.",
     "A successful HTTP retrieval proves only that content was fetched. It does NOT independently verify factual accuracy. Treat encyclopedia summaries and public discussions as unverified unless independent source records support the same specific claim.",
+    "For explicit research, investigation, comparison, or report requests, use multiple relevant providers and seek at least three independent publisher sources when available. Wikipedia is background context only and must never be the sole evidence base. Crossref/OpenAlex records are scholarly discovery metadata, not proof of a claim; Wikidata is entity metadata, not independent narrative evidence. GDELT headlines are discovery leads, not full article evidence. If fewer than three independent publisher sources are actually retrieved, state that limitation clearly and do not pad the source count.",
     "Do not present internal reliability heuristics or confidence values as externally validated percentages or ratings. Do not manufacture numerical reliability scores.",
     "Compare supplied source text claim by claim. Call a claim corroborated only when at least two distinct retrieved sources explicitly support that same claim. Entity metadata, including Wikidata, is not narrative corroboration.",
     "Report failed, empty, and quarantined attempts only from explicit retrieval audit records. Distinguish failed requests from successful requests that returned no matching item.",
@@ -372,26 +382,28 @@ export function isEmploymentOpportunityQuery(query: string): boolean {
   return EMPLOYMENT_OPPORTUNITY_QUERY_RE.test(query.trim());
 }
 
+const RESEARCH_INTENT_RE = /\b(?:research|investigat(?:e|ion)|compare|comparison|analy[sz]e|analysis|report|survey|literature review|evidence|sources|deep dive|pros and cons|pros\s*&\s*cons)\b/i;
+
+export function isResearchIntentQuery(query: string): boolean {
+  return RESEARCH_INTENT_RE.test(query.trim());
+}
+
 function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
   if (sourceId === "npm_registry") return KNOWN_NPM_PACKAGES.some(([re]) => re.test(query));
   if (sourceId === "github_releases") return KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\brelease\b/i.test(query);
   if (sourceId === "frankfurter_fx") return parseCurrencyPair(query) !== null;
   if (sourceId === "hacker_news_algolia") return /\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query);
+  if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\b(?:news|today|latest|recent|current events)\b/i.test(query);
   return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"].includes(sourceId);
 }
 
 export function selectSourcesForQuery(query: string, requestedSources?: string[]): string[] {
-  // The current allowlist has no employment/job-board provider. Never route these
-  // requests into unrelated registries or scholarly metadata, even if a caller
-  // supplies an incompatible source ID.
   if (isEmploymentOpportunityQuery(query)) return [];
 
   const validIds = new Set(FREE_LIVE_SOURCES.map((s) => s.id));
-  if (requestedSources && requestedSources.length > 0) {
-    const filtered = requestedSources.filter((id) => validIds.has(id) && isSourceRelevantToQuery(id, query));
-    if (filtered.length > 0) return filtered.slice(0, FREE_LIVE_SOURCES.length);
-  }
-
+  const relevantRequested = (requestedSources ?? []).filter(
+    (id) => validIds.has(id) && isSourceRelevantToQuery(id, query)
+  );
   const chosen: string[] = [];
   if (parseCurrencyPair(query)) chosen.push("frankfurter_fx");
   if (KNOWN_NPM_PACKAGES.some(([re]) => re.test(query))) chosen.push("npm_registry");
@@ -401,16 +413,20 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   if (/\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query)) {
     chosen.push("hacker_news_algolia");
   }
+
+  const researchIntent = isResearchIntentQuery(query);
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
-  if (chosen.length === 0 || generalKnowledgeQuery) {
+  if (researchIntent) {
+    chosen.push("wikipedia_rest", "crossref_works", "openalex_works", "gdelt_news");
+  } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
-  if (generalKnowledgeQuery) chosen.push("crossref_works", "openalex_works");
+  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");
+  chosen.push(...relevantRequested);
   return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
-
 function extractSafeText(text: string, maxLen: number, extraSecrets: string[]): { safe: string; blocked: boolean } {
   const cleaned = sanitizeSecretText(text.replace(/[\r\n\t]+/g, " ").trim(), extraSecrets).slice(0, maxLen);
   if (!cleaned) return { safe: "", blocked: false };
@@ -1000,6 +1016,64 @@ export async function retrieveLiveKnowledge(
           resultCount: added,
           httpStatus: status,
           errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No scholarly records matched." : `HTTP ${status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
+      } else if (sourceId === "gdelt_news") {
+        const searchUrl = new URL("https://api.gdeltproject.org/api/v2/doc/doc");
+        searchUrl.searchParams.set("query", trimmedQuery.slice(0, 180));
+        searchUrl.searchParams.set("mode", "ArtList");
+        searchUrl.searchParams.set("format", "json");
+        searchUrl.searchParams.set("maxrecords", "5");
+        searchUrl.searchParams.set("sort", "HybridRel");
+        searchUrl.searchParams.set("timespan", isTimeSensitive ? "30d" : "3m");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const body = data as {
+          articles?: Array<{ title?: string; url?: string; seendate?: string; domain?: string; sourcecountry?: string }>;
+        } | null;
+        const articles = Array.isArray(body?.articles) ? body.articles : [];
+        let added = 0;
+        for (const article of articles) {
+          if (!article.title || !article.url) continue;
+          const titleCheck = extractSafeText(article.title, 220, extraSecrets);
+          if (titleCheck.blocked) {
+            quarantinedCount += 1;
+            continue;
+          }
+          const articleUrl = safeHttpsSourceUrl(article.url, "");
+          if (!articleUrl) continue;
+          const publishedAt = article.seendate && /^\d{14}$/.test(article.seendate)
+            ? Date.UTC(Number(article.seendate.slice(0, 4)), Number(article.seendate.slice(4, 6)) - 1,
+                Number(article.seendate.slice(6, 8)), Number(article.seendate.slice(8, 10)),
+                Number(article.seendate.slice(10, 12)), Number(article.seendate.slice(12, 14)))
+            : null;
+          const domain = typeof article.domain === "string" ? article.domain.slice(0, 100) : "publisher unknown";
+          items.push({
+            sourceId,
+            sourceName: "GDELT Global News Index",
+            sourceTier: "public_news",
+            reliabilityScore: 62,
+            title: titleCheck.safe,
+            summary: \`News discovery headline indexed from \${domain}\${article.sourcecountry ? \` (\${article.sourcecountry})\` : ""}. This is a discovery record, not the full article text.\`,
+            sourceUrl: articleUrl,
+            publishedAt,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: 0,
+            expiresAt: clock.epochMs + 2 * DAY_MS,
+            confidence: 55,
+            freshnessStatus: "unverified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No matching indexed news articles." : \`HTTP \${status}\`,
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });

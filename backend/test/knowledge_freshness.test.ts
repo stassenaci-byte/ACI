@@ -824,3 +824,51 @@ test("self-improvement engine detects hardcoded March 2026 cutoff, missing fresh
     `Expected degraded retrieval log proposal, got: ${titles.join(" | ")}`
   );
 });
+
+
+test("explicit research queries select multiple independent discovery providers", () => {
+  const selected = selectSourcesForQuery("Research renewable energy adoption in Namibia");
+  assert.deepEqual(selected, ["wikipedia_rest", "crossref_works", "openalex_works", "gdelt_news"]);
+});
+
+test("research retrieval records provider attempts and GDELT article discovery without overstating evidence", async () => {
+  const requested: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    requested.push(url);
+    if (url.includes("en.wikipedia.org/api/rest_v1/page/summary/")) {
+      return new Response(JSON.stringify({
+        title: "Renewable energy",
+        extract: "Renewable energy is energy from replenishable natural sources.",
+        content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Renewable_energy" } },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("api.crossref.org/works")) {
+      return new Response(JSON.stringify({ message: { items: [] } }), { status: 200 });
+    }
+    if (url.includes("api.openalex.org/works")) {
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }
+    if (url.includes("api.gdeltproject.org/api/v2/doc/doc")) {
+      return new Response(JSON.stringify({
+        articles: [{
+          title: "Namibia expands renewable energy planning",
+          url: "https://news.example.org/namibia-renewables",
+          seendate: "20261228090000",
+          domain: "news.example.org",
+          sourcecountry: "Namibia",
+        }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("unexpected provider", { status: 500 });
+  };
+
+  const result = await retrieveLiveKnowledge("Research renewable energy adoption in Namibia", { fetchImpl: mockFetch });
+  assert.ok(requested.some((url) => url.includes("en.wikipedia.org")));
+  assert.ok(requested.some((url) => url.includes("api.crossref.org")));
+  assert.ok(requested.some((url) => url.includes("api.openalex.org")));
+  assert.ok(requested.some((url) => url.includes("api.gdeltproject.org")));
+  assert.ok(result.attempts.some((attempt) => attempt.sourceId === "gdelt_news" && attempt.status === "succeeded"));
+  assert.ok(result.items.some((item) => item.sourceId === "gdelt_news" && item.sourceUrl === "https://news.example.org/namibia-renewables"));
+  assert.match(result.items.find((item) => item.sourceId === "gdelt_news")?.summary ?? "", /discovery record, not the full article text/i);
+});
