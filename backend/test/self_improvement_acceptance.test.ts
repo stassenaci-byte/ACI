@@ -575,7 +575,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
           {
             path: "backend/src/helper.ts",
             action: "update",
-            edits: [{ anchor: "return ms;", replacement: "return Math.max(0, ms);" }],
+            edits: [{ anchor: "return Math.max(0, ms);", replacement: "return ms < 0 ? 0 : ms;" }],
           },
         ],
       };
@@ -587,7 +587,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
           {
             path: "backend/src/helper.ts",
             action: "update",
-            edits: [{ anchor: "return Math.max(0, ms);", replacement: "return ms < 0 ? 0 : ms;" }],
+            edits: [{ anchor: "return ms;", replacement: "return Math.max(0, ms);" }],
           },
         ],
       };
