@@ -245,7 +245,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
       }
 
       // Promote a verified draft PR before the guarded merge.
-      const readyMatch = path.match(/^\\/pulls\\/(\\d+)\\/ready_for_review$/);
+      const readyMatch = path.match(/^\/pulls\/(\d+)\/ready_for_review$/);
       if (readyMatch && method === "POST") {
         const pr = state.pullRequests.get(Number(readyMatch[1]));
         if (!pr) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
@@ -265,7 +265,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
       }
 
       // Confirm the guarded squash merge.
-      const mergeMatch = path.match(/^\\/pulls\\/(\\d+)\\/merge$/);
+      const mergeMatch = path.match(/^\/pulls\/(\d+)\/merge$/);
       if (mergeMatch && method === "PUT") {
         const pr = state.pullRequests.get(Number(mergeMatch[1]));
         if (!pr || pr.draft || pr.state !== "open") return new Response(JSON.stringify({ message: "PR is not mergeable" }), { status: 409 });
