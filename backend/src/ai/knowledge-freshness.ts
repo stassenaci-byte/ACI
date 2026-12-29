@@ -191,7 +191,7 @@ export function detectTimeSensitiveQuery(query: string): boolean {
  * preference/opinion prompts on the low-latency model-knowledge path.
  */
 const EXPLICIT_EVIDENCE_QUERY_RE =
-  /\\b(?:who\\s+is|who\\s+was|what\\s+is|what\\s+are|what\\s+was|what\\s+were|explain|define|definition\\s+of|meaning\\s+of|history\\s+of|background\\s+of|overview\\s+of|tell\\s+me\\s+about|how\\s+does\\s+.{2,80}\\s+work|how\\s+do\\s+.{2,80}\\s+work|why\\s+does|why\\s+did|when\\s+was|where\\s+is|research\\s+(?:on|about)|compare\\s+.{2,80}\\s+(?:with|and|versus|vs\\.? )|difference\\s+between|facts\\s+about)\\b/i;
+  /\b(?:who\s+is|who\s+was|what\s+is|what\s+are|what\s+was|what\s+were|explain|define|definition\s+of|meaning\s+of|history\s+of|background\s+of|overview\s+of|tell\s+me\s+about|how\s+does\s+.{2,80}\s+work|how\s+do\s+.{2,80}\s+work|why\s+does|why\s+did|when\s+was|where\s+is|research\s+(?:on|about)|compare\s+.{2,80}\s+(?:with|and|versus|vs\.?)|difference\s+between|facts\s+about)\b/i;
 
 export function shouldRetrieveLiveKnowledgeForChat(query: string): boolean {
   const trimmed = query.trim();
