@@ -501,7 +501,6 @@ test("Autonomous task executor enforces approval gates, recovers stale leases, b
     },
   });
 
-  console.log("[ACI stale lease assertion diagnostic]", { ownerId, report });
   assert.equal(report.recovered_stale_leases, 1);
   assert.ok(report.completed_count >= 2);
   assert.ok(report.retry_scheduled_count >= 1);
