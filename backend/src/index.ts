@@ -557,14 +557,14 @@ export async function runScheduledTick(
           "scheduler_phase_completed_with_errors",
           `ACI scheduler phase '${name}' completed but reported failed work.`,
           "error",
-          { phase: name, outcome: "failed", report: result }
+          { phase: name, outcome: "failed", result_status: result && typeof result === "object" && "status" in result ? String((result as { status: unknown }).status).slice(0, 80) : null }
         );
       } else if (outcomes[name] === "attention") {
         await audit(
           "scheduler_phase_completed_with_attention",
           `ACI scheduler phase '${name}' completed but requires attention.`,
           "warning",
-          { phase: name, outcome: "attention", report: result }
+          { phase: name, outcome: "attention", result_status: result && typeof result === "object" && "status" in result ? String((result as { status: unknown }).status).slice(0, 80) : null }
         );
       } else {
         await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
