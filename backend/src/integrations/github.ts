@@ -361,7 +361,7 @@ export class GitHubClient {
     const match = commits.find((item) =>
       typeof item.sha === "string" &&
       typeof item.commit?.message === "string" &&
-      item.commit.message.split("\\n").includes(marker)
+      item.commit.message.split("\n").includes(marker)
     );
     return match?.sha ? { sha: match.sha, message: match.commit?.message ?? "" } : null;
   }
