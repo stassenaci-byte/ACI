@@ -214,6 +214,16 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         );
       }
 
+      // PR lookup used by idempotent submit/recovery before creating a new PR.
+      if (path === "/pulls" && method === "GET") {
+        const requestedHead = parsed.searchParams.get("head")?.split(":").pop();
+        const requestedBase = parsed.searchParams.get("base");
+        const matches = Array.from(state.pullRequests.values())
+          .filter((pr) => pr.head === requestedHead && pr.base === requestedBase)
+          .map((pr) => ({ ...pr, head: { ref: pr.head }, base: { ref: pr.base } }));
+        return new Response(JSON.stringify(matches), { status: 200 });
+      }
+
       // PR create
       if (path === "/pulls" && method === "POST") {
         const body = JSON.parse(rawBody ?? "{}") as { title: string; body: string; head: string; base: string; draft?: boolean };
@@ -565,7 +575,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
           {
             path: "backend/src/helper.ts",
             action: "update",
-            content: "export function computeTimeout(ms: number): number { return Math.max(0, ms); }\n",
+            edits: [{ anchor: "return ms;", replacement: "return Math.max(0, ms);" }],
           },
         ],
       };
@@ -577,7 +587,7 @@ test("13-step controlled-fixture end-to-end acceptance test: real fetch, caching
           {
             path: "backend/src/helper.ts",
             action: "update",
-            content: "export function computeTimeout(ms: number): number { return ms < 0 ? 0 : ms; }\n",
+            edits: [{ anchor: "return Math.max(0, ms);", replacement: "return ms < 0 ? 0 : ms;" }],
           },
         ],
       };
