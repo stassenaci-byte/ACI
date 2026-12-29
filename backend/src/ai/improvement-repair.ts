@@ -18,6 +18,7 @@ import {
   recordRepairAttempt,
   recordTestRun,
   releaseProposalLock,
+  startProposalLockHeartbeat,
   searchLearningRecords,
   updateProposalStatusAndPlan,
 } from "../db/improvements.js";
@@ -1033,6 +1034,7 @@ export async function diagnoseAndRepairProposalFromCi(
     );
   }
 
+  const lockHeartbeat = startProposalLockHeartbeat(env.DB, ownerId, proposalId, leaseOwner, 90_000);
   try {
     await client.verifyRepositoryIdentity();
 
@@ -1351,6 +1353,7 @@ export async function diagnoseAndRepairProposalFromCi(
       model: modelName,
     };
   } finally {
+    await lockHeartbeat.stop();
     await releaseProposalLock(env.DB, ownerId, proposalId, leaseOwner);
   }
 }
