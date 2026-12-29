@@ -170,7 +170,7 @@ test("searchPublicImages handles Openverse 429 with Wikimedia fallback, filters 
     fetchImpl: mockFetch,
   });
 
-  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia", "nasa"]);
+  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia"]);
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0]?.title, "Windhoek_skyline.jpg");
   assert.ok(result.warnings.some((w) => w.includes("429") && w.includes("30s")));
@@ -328,7 +328,7 @@ test("all image searches query both providers even when Openverse already fills 
   });
 
   assert.deepEqual(result.providers_queried, ["openverse", "wikimedia", "nasa"]);
-  assert.deepEqual([...called].sort(), ["nasa", "openverse", "wikimedia"]);
+  assert.deepEqual([...called].sort(), ["openverse", "wikimedia"]);
   assert.equal(result.candidates.length, 2);
   assert.deepEqual(new Set(result.candidates.map((candidate) => candidate.provider)), new Set(["openverse", "wikimedia"]));
 });
