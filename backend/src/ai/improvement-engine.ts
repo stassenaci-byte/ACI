@@ -15,6 +15,7 @@ import {
   completeMissionIfDone,
   computeAndPersistMetrics,
   createMission,
+  cancelMission,
   decrementMissionActiveCount,
   enqueueImprovementTask,
   getMissionById,
@@ -286,7 +287,12 @@ export async function markGitHubPullRequestReadyForReview(
       },
     }
   );
-  if (!response.ok) throw new Error(`GitHub could not mark PR #${prNumber} ready for review (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const detail = sanitizeSecretText((await response.text()).slice(0, 500), [token]);
+    throw new Error(
+      `GitHub could not mark PR #${prNumber} ready for review (HTTP ${response.status})${detail ? `: ${detail}` : ""}.`
+    );
+  }
 }
 
 function extraSecretsFromEnv(env: Env): string[] {
@@ -299,9 +305,9 @@ function extraSecretsFromEnv(env: Env): string[] {
   ].filter((s) => s.length >= 6);
 }
 
-function isDriveOutOfScopeImprovement(...parts: Array<string | string[]>): boolean {
+export function isDriveOutOfScopeImprovement(...parts: Array<string | string[]>): boolean {
   const text = parts.flatMap((part) => Array.isArray(part) ? part : [part]).join(" ").toLowerCase();
-  return /google\s*drive|\bdrive\s+(?:oauth|sync|download|upload|storage|account|token|folder)|\bdrive\.ts\b|\bdrivehub\b/.test(text);
+  return /google\s*drive|\bdrive\s+(?:oauth|sync|download|upload|storage|account|token|folder)|\bdrive[\w-]*\.(?:kt|ts|tsx|js)\b|\bgoogleconnectorcontroller\.kt\b|\bdrivehub\b/.test(text);
 }
 
 export function buildCapabilityInventoryFromPaths(
@@ -1924,6 +1930,37 @@ export async function runMissionSchedulerStep(
   const task = claimed.task;
   const now = Date.now();
   const mission = await getMissionById(env.DB, ownerId, missionId);
+  const scopeProposal = await getProposalById(env.DB, ownerId, task.proposal_id);
+  if (
+    scopeProposal &&
+    isDriveOutOfScopeImprovement(
+      scopeProposal.title,
+      scopeProposal.problem_description,
+      scopeProposal.proposed_solution,
+      scopeProposal.target_files
+    )
+  ) {
+    const reason = "Google Drive is explicitly excluded from ACI's required scope; this mission was safely cancelled.";
+    const cancelled = await cancelMission(env.DB, ownerId, missionId, reason, now);
+    await appendAuditEvent(env.DB, {
+      ownerId,
+      eventType: "mission_cancelled",
+      actor: "engine",
+      entityType: "mission",
+      entityId: missionId,
+      severity: "info",
+      summary: `Cancelled out-of-scope Google Drive mission "${scopeProposal.title}".`,
+      metadata: { proposal_id: task.proposal_id, cancelled_tasks: cancelled.cancelledTasks, reason },
+      extraSecrets: extraSecretsFromEnv(env),
+    });
+    return {
+      status: "cancelled_out_of_scope",
+      taskId: task.id,
+      proposalId: task.proposal_id,
+      conflictFiles: [],
+      message: reason,
+    };
+  }
   await enqueueJobIdempotent(env.DB, {
     ownerId,
     jobType: `self_improvement_${task.task_type}`,

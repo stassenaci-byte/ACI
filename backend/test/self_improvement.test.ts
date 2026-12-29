@@ -18,7 +18,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, markGitHubPullRequestReadyForReview, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
+import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, isDriveOutOfScopeImprovement, markGitHubPullRequestReadyForReview, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { buildBoundedSourceContext } from "../src/ai/improvement-analyzer.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
@@ -746,4 +746,25 @@ test("standing authorization allows routine low/medium code work but preserves c
   assert.equal(requiresOwnerApproval("production_migration", "low"), true);
   assert.equal(requiresOwnerApproval("paid_resource", "low"), true);
   assert.equal(requiresOwnerApproval("sensitive_permission", "low"), true);
+});
+
+test("self-improvement excludes Drive work by target path even when its title omits Drive", () => {
+  assert.equal(
+    isDriveOutOfScopeImprovement("Modularize oversized file GoogleConnectorController.kt", [
+      "app/src/main/java/com/example/ui/GoogleConnectorController.kt",
+    ]),
+    true
+  );
+  assert.equal(
+    isDriveOutOfScopeImprovement("Modularize oversized file DriveBrowserSection.kt", [
+      "app/src/main/java/com/example/ui/screens/DriveBrowserSection.kt",
+    ]),
+    true
+  );
+  assert.equal(
+    isDriveOutOfScopeImprovement("Improve local file indexing", [
+      "app/src/main/java/com/example/core/data/LocalFileRepository.kt",
+    ]),
+    false
+  );
 });
