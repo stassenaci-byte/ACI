@@ -120,8 +120,10 @@ export async function recoverExpiredTaskLeases(
         now,
       });
       recovered++;
+      console.log("[ACI lease recovery incremented]", { taskId, recovered });
     }
   }
+  console.log("[ACI lease recovery result]", { ownerId, recovered, expiredTaskIds });
   return recovered;
 }
 
