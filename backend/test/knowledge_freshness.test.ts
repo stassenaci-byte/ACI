@@ -60,6 +60,7 @@ test("dynamic UTC clock replaces any hardcoded March 2026 cutoff in /v1/ai/confi
   assert.ok(instruction.includes("Personal memory / project knowledge"));
   assert.ok(instruction.includes("General learned model knowledge"));
   assert.ok(instruction.includes("Unverified claims"));
+  assert.ok(instruction.includes("no live source was verified"));
 
   const { env } = createTestEnv({
     GEMINI_API_KEY: "AIzaSy-test-key-freshness-config-1234567890",
