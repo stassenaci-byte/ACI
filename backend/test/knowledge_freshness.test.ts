@@ -8,6 +8,7 @@ import {
   FREE_LIVE_SOURCES,
   formatLiveRetrievalContextBlock,
   getTrustedSystemTime,
+  isResearchIntentQuery,
   retrieveLiveKnowledge,
   selectSourcesForQuery,
   shouldAllowSourceOverwrite,
@@ -826,6 +827,12 @@ test("self-improvement engine detects hardcoded March 2026 cutoff, missing fresh
   );
 });
 
+
+test("ordinary research wording activates live multi-source retrieval", () => {
+  assert.equal(isResearchIntentQuery("Please do research on renewable energy in Namibia"), true);
+  assert.equal(isResearchIntentQuery("Compare solar and wind investment options"), true);
+  assert.equal(isResearchIntentQuery("What is renewable energy?"), false);
+});
 
 test("explicit research queries select multiple independent discovery providers", () => {
   const selected = selectSourcesForQuery("Research renewable energy adoption in Namibia");
