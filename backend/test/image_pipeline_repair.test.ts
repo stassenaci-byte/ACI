@@ -298,7 +298,21 @@ test("all image searches query both providers even when Openverse already fills 
     }
     if (url.includes("commons.wikimedia.org")) {
       called.add("wikimedia");
-      return new Response(JSON.stringify({ query: { pages: {} } }), {
+      return new Response(JSON.stringify({ query: { pages: {
+        "2": {
+          pageid: 2,
+          title: "File:Namibia_desert.jpg",
+          imageinfo: [{
+            url: "https://upload.wikimedia.org/wikipedia/commons/n/namibia-desert.jpg",
+            thumburl: "https://upload.wikimedia.org/wikipedia/commons/thumb/n/namibia-desert.jpg",
+            descriptionurl: "https://commons.wikimedia.org/wiki/File:Namibia_desert.jpg",
+            mime: "image/jpeg",
+            width: 1200,
+            height: 800,
+            extmetadata: { LicenseShortName: { value: "CC0" } },
+          }],
+        },
+      } }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -308,13 +322,13 @@ test("all image searches query both providers even when Openverse already fills 
 
   const result = await searchPublicImages(env.DB, {
     query: "Namibia desert landscape",
-    limit: 1,
+    limit: 2,
     source: "all",
     fetchImpl: mockFetch,
   });
 
   assert.deepEqual(result.providers_queried, ["openverse", "wikimedia"]);
   assert.deepEqual([...called].sort(), ["openverse", "wikimedia"]);
-  assert.equal(result.candidates.length, 1);
-  assert.equal(result.candidates[0]?.provider, "openverse");
+  assert.equal(result.candidates.length, 2);
+  assert.deepEqual(new Set(result.candidates.map((candidate) => candidate.provider)), new Set(["openverse", "wikimedia"]));
 });
