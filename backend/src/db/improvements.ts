@@ -2081,6 +2081,63 @@ export async function acquireProposalLock(
   return Number(res.meta?.changes ?? 0) === 1;
 }
 
+/**
+ * Renews an owned proposal lock while long-running AI/GitHub work is in progress.
+ * Renewal is fenced to the current owner and cannot resurrect an expired lock.
+ */
+export function startProposalLockHeartbeat(
+  db: D1Database,
+  ownerId: string,
+  proposalId: string,
+  leaseOwner: string,
+  ttlMs = 90_000,
+  intervalMs = Math.max(1_000, Math.floor(ttlMs / 3))
+): { stop: () => Promise<void> } {
+  const safeTtlMs = Math.max(5_000, Math.min(300_000, ttlMs));
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wakeTimer: (() => void) | undefined;
+  const heartbeat = (async () => {
+    while (!stopped) {
+      await new Promise<void>((resolve) => {
+        wakeTimer = () => {
+          if (timer !== undefined) clearTimeout(timer);
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        };
+        timer = setTimeout(() => {
+          timer = undefined;
+          wakeTimer = undefined;
+          resolve();
+        }, intervalMs);
+      });
+      if (stopped) break;
+      const now = Date.now();
+      try {
+        const renewed = await db
+          .prepare(
+            `UPDATE improvement_proposal_locks
+             SET locked_until = ?
+             WHERE owner_id = ? AND proposal_id = ? AND lease_owner = ? AND locked_until > ?`
+          )
+          .bind(now + safeTtlMs, ownerId, proposalId, leaseOwner, now)
+          .run();
+        if (Number(renewed.meta?.changes ?? 0) === 0) stopped = true;
+      } catch {
+        // Retry transient D1 errors on the next interval; never assume ownership.
+      }
+    }
+  })();
+  return {
+    stop: async () => {
+      stopped = true;
+      wakeTimer?.();
+      await heartbeat;
+    },
+  };
+}
+
 export async function releaseProposalLock(
   db: D1Database,
   ownerId: string,
