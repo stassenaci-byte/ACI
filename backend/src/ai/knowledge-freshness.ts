@@ -1283,7 +1283,7 @@ export async function retrieveLiveKnowledge(
         searchUrl.searchParams.set("sortOrder", "descending");
         url = searchUrl.toString();
         const { status, text: xml } = await fetchTextWithTimeout(url, fetchImpl, timeoutMs);
-        const entries = xml.match(/<entry(?:\\s[^>]*)?>[\\s\\S]*?<\\/entry>/gi) ?? [];
+        const entries = xml.match(/<entry(?:\s[^>]*)?>[\s\S]*?<\/entry>/gi) ?? [];
         let added = 0;
         for (const entry of entries) {
           const titleCheck = extractSafeText(xmlTag(entry, "title"), 180, extraSecrets);
@@ -1295,7 +1295,7 @@ export async function retrieveLiveKnowledge(
             continue;
           }
           const published = Date.parse(xmlTag(entry, "published"));
-          const authors = [...entry.matchAll(/<author>[\\s\\S]*?<name[^>]*>([\\s\\S]*?)<\\/name>[\\s\\S]*?<\\/author>/gi)]
+          const authors = [...entry.matchAll(/<author>[\s\S]*?<name[^>]*>([\s\S]*?)<\/name>[\s\S]*?<\/author>/gi)]
             .slice(0, 3).map((match) => decodeXmlEntities(match[1]!.replace(/<[^>]+>/g, " ").trim())).join(", ");
           const authorCheck = extractSafeText(authors, 160, extraSecrets);
           if (authorCheck.blocked) { quarantinedCount += 1; continue; }
