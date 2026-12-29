@@ -1120,3 +1120,7 @@ test("Europe PMC is selected as an independent biomedical research provider", ()
   assert.ok(selected.includes("openalex_works"));
   assert.ok(selected.includes("gdelt_news"));
 });
+
+test("ordinary medical questions select Europe PMC without requiring research wording", () => {
+  assert.ok(selectSourcesForQuery("What are current malaria treatment guidelines?").includes("europe_pmc"));
+});
