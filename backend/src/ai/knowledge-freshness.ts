@@ -158,6 +158,15 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     reliabilityScore: 88,
   },
   {
+    id: "europe_pmc",
+    name: "Europe PMC Biomedical Literature",
+    categories: ["medical", "health", "biomedical", "research", "academic"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "www.ebi.ac.uk",
+    reliabilityScore: 90,
+  },
+  {
     id: "gdelt_news",
     name: "GDELT Global News Index",
     categories: ["research", "news", "current_events", "global"],
@@ -398,7 +407,7 @@ function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
   if (sourceId === "frankfurter_fx") return parseCurrencyPair(query) !== null;
   if (sourceId === "hacker_news_algolia") return /\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query);
   if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\b(?:news|today|latest|recent|current events)\b/i.test(query);
-  return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"].includes(sourceId);
+  return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works", "europe_pmc"].includes(sourceId);
 }
 
 export function selectSourcesForQuery(query: string, requestedSources?: string[]): string[] {
@@ -422,7 +431,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
-    chosen.push("gdelt_news", "crossref_works", "openalex_works", "wikipedia_rest");
+    chosen.push("gdelt_news", "crossref_works", "openalex_works", "europe_pmc", "wikipedia_rest");
   } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
@@ -1200,6 +1209,41 @@ export async function retrieveLiveKnowledge(
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
+      } else if (sourceId === "europe_pmc") {
+        const searchUrl = new URL("https://www.ebi.ac.uk/europepmc/webservices/rest/search");
+        searchUrl.searchParams.set("query", trimmedQuery.slice(0, 160));
+        searchUrl.searchParams.set("format", "json");
+        searchUrl.searchParams.set("pageSize", "3");
+        searchUrl.searchParams.set("resultType", "core");
+        url = searchUrl.toString();
+        const { status, data } = await fetchJsonWithTimeout(url, fetchImpl, timeoutMs);
+        const body = data as { resultList?: { result?: Array<{ title?: string; authorString?: string; journalTitle?: string; firstPublicationDate?: string; doi?: string; pmid?: string; pmcid?: string; abstractText?: string }> } } | null;
+        const records = Array.isArray(body?.resultList?.result) ? body.resultList.result : [];
+        let added = 0;
+        for (const record of records) {
+          if (!record.title) continue;
+          const detail = extractSafeText([record.authorString, record.journalTitle, record.abstractText].filter(Boolean).join(". "), 1200, extraSecrets);
+          const titleCheck = extractSafeText(record.title, 180, extraSecrets);
+          if (titleCheck.blocked || detail.blocked) { quarantinedCount += 1; continue; }
+          const articleUrl = record.pmcid
+            ? `https://europepmc.org/articles/${encodeURIComponent(record.pmcid)}`
+            : record.doi ? `https://doi.org/${encodeURIComponent(record.doi)}`
+            : record.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(record.pmid)}/`
+            : url;
+          const publishedAt = record.firstPublicationDate ? Date.parse(record.firstPublicationDate + "T00:00:00Z") : NaN;
+          items.push({
+            sourceId, sourceName: "Europe PMC Biomedical Literature", sourceTier: "official_registry",
+            reliabilityScore: 90, title: titleCheck.safe,
+            summary: `Biomedical literature record (abstract/metadata; not clinical advice)${detail.safe ? `: ${detail.safe}` : ""}`.slice(0, 1400),
+            sourceUrl: safeHttpsSourceUrl(articleUrl, url), publishedAt: Number.isFinite(publishedAt) ? publishedAt : null,
+            retrievedAt: clock.epochMs, lastVerifiedAt: 0, expiresAt: clock.epochMs + 90 * DAY_MS,
+            confidence: 65, freshnessStatus: "unverified", quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({ sourceId, sourceUrl: url, status: added ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added, httpStatus: status, errorMessage: added ? null : status >= 200 && status < 300 ? "No biomedical records matched." : `HTTP ${status}`,
+          latencyMs: Date.now() - start, retrievedAt: clock.epochMs });
       } else if (sourceId === "gdelt_news") {
         const searchUrl = new URL("https://api.gdeltproject.org/api/v2/doc/doc");
         searchUrl.searchParams.set("query", trimmedQuery.slice(0, 180));
