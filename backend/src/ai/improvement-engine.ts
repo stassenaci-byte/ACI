@@ -2196,7 +2196,7 @@ export async function runAutonomousAssessmentCycle(
   }
 ): Promise<AutonomousAssessmentCycleResult> {
   const now = options?.nowMs ?? Date.now();
-  const cooldownMs = Math.max(60_000, options?.cooldownMs ?? 30 * 60_000);
+  const cooldownMs = Math.max(60_000, options?.cooldownMs ?? 5 * 60_000);
   const limits = getSelfImprovementLimits(env);
 
   const existingMissions = await listMissions(env.DB, ownerId);
