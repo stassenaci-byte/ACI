@@ -1,11 +1,13 @@
 package com.example.core.update
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.os.StatFs
 import com.example.BuildConfig
 import com.example.core.model.AciSettings
 import com.example.core.network.BackendApiException
 import com.example.core.network.BackendGateway
+import com.example.core.network.UpdateManifestDto
 import com.example.core.network.checkForAppUpdate
 import com.example.core.network.downloadAppUpdateApk
 import com.example.core.security.OwnerSessionStore
