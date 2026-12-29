@@ -539,7 +539,7 @@ test("Transient provider throttling preserves the task retry budget and honors R
     maxRetries: 1,
     now,
   });
-  const report = await runDueTasksBatch(env, {
+  const report = await runDueTasksBatch(env, ownerId, {
     maxTasks: 1,
     maxConcurrency: 1,
     now,
