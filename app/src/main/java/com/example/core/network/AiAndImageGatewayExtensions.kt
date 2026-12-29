@@ -10,6 +10,7 @@ import com.example.core.model.ImageSearchResponseModel
 import com.example.core.model.VisionAnalysisData
 import com.example.core.model.VisionAnalysisResult
 import com.squareup.moshi.Json
+import com.squareup.moshi.Moshi
 import com.squareup.moshi.JsonClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -118,6 +119,18 @@ data class ImageSearchResponseDto(
     val warnings: List<String> = emptyList(),
     val candidates: List<ImageSearchCandidateDto> = emptyList(),
     @Json(name = "fetched_at") val fetchedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class ImageProviderStreamEventDto(
+    val provider: String = "",
+    val candidates: List<ImageSearchCandidateDto> = emptyList(),
+    val error: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ImageStreamErrorDto(
+    val message: String = "Image search failed."
 )
 
 @JsonClass(generateAdapter = true)
@@ -262,6 +275,37 @@ suspend fun BackendGateway.updateAiSettings(
     res.usage?.toModel() ?: AiUsageSummary(settings = res.settings.toModel())
 }
 
+private fun ImageSearchCandidateDto.toModel() = ImageSearchCandidate(
+    id = id,
+    title = title,
+    thumbnailUrl = thumbnailUrl,
+    originalUrl = originalUrl,
+    sourcePageUrl = sourcePageUrl,
+    sourceName = sourceName,
+    provider = provider,
+    creator = creator,
+    license = license,
+    licenseUrl = licenseUrl,
+    attribution = attribution,
+    width = width,
+    height = height,
+    tags = tags,
+    commercialFriendly = commercialFriendly,
+    relevanceScore = relevanceScore
+)
+
+private fun ImageSearchResponseDto.toModel() = ImageSearchResponseModel(
+    query = query,
+    licenseFilter = licenseFilter,
+    sourceFilter = sourceFilter,
+    cached = cached,
+    cacheAgeSeconds = cacheAgeSeconds,
+    providersQueried = providersQueried,
+    warnings = warnings,
+    candidates = candidates.map { it.toModel() },
+    fetchedAt = fetchedAt
+)
+
 suspend fun BackendGateway.searchPublicImages(
     rawUrl: String,
     timeoutSeconds: Int,
@@ -278,37 +322,69 @@ suspend fun BackendGateway.searchPublicImages(
         source = source,
         noCache = if (bypassCache) true else null
     )
-}.map { res ->
-    ImageSearchResponseModel(
-        query = res.query,
-        licenseFilter = res.licenseFilter,
-        sourceFilter = res.sourceFilter,
-        cached = res.cached,
-        cacheAgeSeconds = res.cacheAgeSeconds,
-        providersQueried = res.providersQueried,
-        warnings = res.warnings,
-        candidates = res.candidates.map { c ->
-            ImageSearchCandidate(
-                id = c.id,
-                title = c.title,
-                thumbnailUrl = c.thumbnailUrl,
-                originalUrl = c.originalUrl,
-                sourcePageUrl = c.sourcePageUrl,
-                sourceName = c.sourceName,
-                provider = c.provider,
-                creator = c.creator,
-                license = c.license,
-                licenseUrl = c.licenseUrl,
-                attribution = c.attribution,
-                width = c.width,
-                height = c.height,
-                tags = c.tags,
-                commercialFriendly = c.commercialFriendly,
-                relevanceScore = c.relevanceScore
-            )
-        },
-        fetchedAt = res.fetchedAt
-    )
+}.map { res -> res.toModel() }
+
+suspend fun BackendGateway.searchPublicImagesProgressive(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    query: String,
+    license: String = "all",
+    source: String = "all",
+    limit: Int = 8,
+    bypassCache: Boolean = false,
+    onProviderResults: (provider: String, candidates: List<ImageSearchCandidate>, error: String?) -> Unit
+): Result<ImageSearchResponseModel> {
+    val streamResult = executeAiImageProtected(rawUrl, timeoutSeconds.coerceAtLeast(30)) { api ->
+        api.streamSearchImages(
+            query = query,
+            limit = limit,
+            license = license,
+            source = source,
+            noCache = if (bypassCache) true else null
+        )
+    }
+    val body = streamResult.getOrElse { return Result.failure(it) }
+    return withContext(ioDispatcher) {
+        try {
+            val moshi = Moshi.Builder().build()
+            val providerAdapter = moshi.adapter(ImageProviderStreamEventDto::class.java)
+            val completeAdapter = moshi.adapter(ImageSearchResponseDto::class.java)
+            val errorAdapter = moshi.adapter(ImageStreamErrorDto::class.java)
+            val buffered = body.source()
+            var eventName = ""
+            var completed: ImageSearchResponseDto? = null
+            while (!buffered.exhausted()) {
+                val line = buffered.readUtf8Line() ?: break
+                when {
+                    line.startsWith("event:") -> eventName = line.substringAfter("event:").trim()
+                    line.startsWith("data:") -> {
+                        val payload = line.substringAfter("data:").trim()
+                        when (eventName) {
+                            "provider" -> {
+                                val event = providerAdapter.fromJson(payload) ?: continue
+                                onProviderResults(
+                                    event.provider,
+                                    event.candidates.map { it.toModel() },
+                                    event.error
+                                )
+                            }
+                            "complete" -> completed = completeAdapter.fromJson(payload)
+                            "error" -> throw IOException(errorAdapter.fromJson(payload)?.message ?: "Image search failed.")
+                        }
+                    }
+                    line.isBlank() -> eventName = ""
+                }
+            }
+            val finalResponse = completed ?: throw IOException("Image search stream ended before completion.")
+            Result.success(finalResponse.toModel())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Exception) {
+            Result.failure(error)
+        } finally {
+            body.close()
+        }
+    }
 }
 
 suspend fun BackendGateway.assessImageRequirement(
