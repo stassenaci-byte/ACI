@@ -8,6 +8,7 @@ import {
   isSafeHttpsUrl,
   searchPublicImages,
 } from "../src/integrations/image-search.js";
+import { handleWorkerRequest } from "../src/index.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
 test("isSafeHttpsUrl blocks extended SSRF vectors and non-443 ports", () => {
@@ -503,4 +504,33 @@ test("image deduplication ignores tracking parameters and fragments", async () =
     fetchImpl: mockFetch
   });
   assert.equal(result.candidates.filter((candidate) => candidate.original_url.includes("namibia.jpg")).length, 1);
+});
+
+
+test("authenticated progressive image search endpoint streams provider and completion events", async () => {
+  const { env } = createTestEnv();
+  const bootstrap = await handleWorkerRequest(new Request("https://aci.example.workers.dev/v1/owner/bootstrap", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "image-stream@aci.local",
+      password: "strong-owner-passphrase-123",
+      bootstrap_secret: env.ACI_BOOTSTRAP_SECRET
+    })
+  }), env);
+  assert.equal(bootstrap.status, 201);
+  const session = await bootstrap.json() as { session_token: string };
+  const response = await handleWorkerRequest(new Request(
+    "https://aci.example.workers.dev/v1/images/search/stream?q=Namibia%20landscape&source=loc",
+    { headers: { Authorization: "Bearer " + session.session_token } }
+  ), env, async (input) => {
+    assert.ok(String(input).includes("www.loc.gov/photos/"));
+    return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+  const streamText = await response.text();
+  assert.match(streamText, /event: provider/);
+  assert.match(streamText, /"provider":"loc"/);
+  assert.match(streamText, /event: complete/);
 });
