@@ -6,6 +6,7 @@ import {
   detectPromptInjection,
   validateIsolatedBranchName,
   sanitizeSecretText,
+  requiresOwnerApproval,
 } from "../src/ai/improvement-safety.js";
 import {
   appendAuditEvent,
@@ -688,4 +689,16 @@ test("end-to-end flow: analyze -> plan -> isolated PR (mock GitHub) -> fail CI -
   const auditText = await auditRes.text();
   assert.ok(!auditText.includes("mock-gh-token-value-12345"));
   assert.ok(!auditText.includes("mock-gemini-key-value-12345"));
+});
+
+test("standing authorization allows routine low/medium code work but preserves consequential approval gates", () => {
+  assert.equal(requiresOwnerApproval("code_proposal", "low"), false);
+  assert.equal(requiresOwnerApproval("code_proposal", "medium"), false);
+  assert.equal(requiresOwnerApproval("code_proposal", "high"), true);
+  assert.equal(requiresOwnerApproval("code_proposal", "critical"), true);
+  assert.equal(requiresOwnerApproval("merge_to_protected", "low"), true);
+  assert.equal(requiresOwnerApproval("production_deploy", "low"), true);
+  assert.equal(requiresOwnerApproval("production_migration", "low"), true);
+  assert.equal(requiresOwnerApproval("paid_resource", "low"), true);
+  assert.equal(requiresOwnerApproval("sensitive_permission", "low"), true);
 });
