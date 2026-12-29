@@ -1386,10 +1386,7 @@ export async function generateAndValidateCodeChange(
         if (Array.isArray(file.edits) && file.edits.length > 0) {
           return { path, action, content: applyAnchoredTextEdits(original, file.edits) };
         }
-        const originalBytes = new TextEncoder().encode(original).byteLength;
-        if (originalBytes > 6_000) {
-          throw new Error(`PATCH_FORMAT_REQUIRED: ${path} is ${originalBytes} bytes; existing files over 6000 bytes require exact anchored edits, not a whole-file replacement.`);
-        }
+        throw new Error(`PATCH_FORMAT_REQUIRED: ${path} is an existing file; exact anchored edits are required instead of a whole-file replacement.`);
       }
       return {
         path,
