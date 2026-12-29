@@ -428,12 +428,14 @@ test("runRemoteSqliteMasterVerification rejects cross-environment config and dat
   );
 });
 
-test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated to aci-test, and free of production references", () => {
+test(".github/workflows/aci-test-deploy.yml is branch-scoped for test pushes, guarded, isolated to aci-test, and free of production references", () => {
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-test-deploy.yml");
   const workflow = readFileSync(workflowPath, "utf8");
 
   assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
-  assert.doesNotMatch(workflow, /^\s*(push|pull_request|schedule):/m);
+  assert.match(workflow, /^\s*push:\s*$/m);
+  assert.match(workflow, /branches:\s*\n\s*- aci\/self-development-cycle-001-20261229/);
+  assert.doesNotMatch(workflow, /^\s*(pull_request|schedule):/m);
 
   // Required YES/NO choice input defaulting safely to NO
   const inputSectionMatch = workflow.match(
@@ -462,7 +464,7 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
   assert.ok(guardIdx > 0 && migrateIdx > guardIdx && deployIdx > migrateIdx);
   assert.match(
     workflow,
-    /CONFIRM_TEST_DEPLOYMENT:\s*\$\{\{\s*inputs\.confirm_test_deployment\s*\}\}/
+    /CONFIRM_TEST_DEPLOYMENT:\s*\$\{\{[\s\S]*github\.event_name\s*==\s*'push'[\s\S]*inputs\.confirm_test_deployment[\s\S]*\}\}/
   );
   assert.match(
     workflow,
@@ -483,7 +485,7 @@ test(".github/workflows/aci-test-deploy.yml is dispatch-only, guarded, isolated 
   for (const stepChunk of postGuardExecutionSteps) {
     assert.match(
       stepChunk,
-      /if:\s*\$\{\{\s*success\(\)\s*&&\s*inputs\.confirm_test_deployment\s*==\s*'YES'\s*\}\}/,
+      /if:\s*\$\{\{\s*success\(\)\s*&&\s*\(github\.event_name\s*==\s*'push'\s*\|\|\s*inputs\.confirm_test_deployment\s*==\s*'YES'\)\s*\}\}/,
       `Post-guard step missing exact YES condition:\n${stepChunk.slice(0, 120)}`
     );
   }
