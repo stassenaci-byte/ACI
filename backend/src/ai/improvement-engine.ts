@@ -1085,7 +1085,7 @@ export function buildCodeGenerationInferenceRequest(model: string, promptText: s
   return {
     model,
     systemInstruction:
-      "Generate minimal, safe complete-file source code changes (plus regression test updates when warranted) for ACI in strict JSON. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
+      "Generate minimal, safe source-preserving changes for ACI in strict JSON. Prefer unique anchored patches for existing files; use complete-file replacements only for small files when necessary. Never rewrite or truncate large existing files or test suites. Never modify wrangler configs, .env, keystores, workflows, signingConfigs, auth modules, or improvement-safety.ts. Never delete/rename/skip tests or weaken assertions. Never include secrets, eval(), DROP TABLE, or disabled assertions.",
     responseMimeType: "application/json" as const,
     responseSchema: {
       type: "OBJECT" as const,
@@ -1363,7 +1363,7 @@ export async function generateAndValidateCodeChange(
       }
       candidateChanges = applied.changes;
       patchSummaries = applied.summaries;
-      providerName = "model_anchored_patch";
+      providerName = routed.routing.selected_provider;
     } else {
       candidateChanges = (parsed?.files ?? [])
         .filter((f) => typeof f.path === "string" && (f.action === "create" || f.action === "update" || f.action === "delete" || f.action === "rename"))
