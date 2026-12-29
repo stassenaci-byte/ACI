@@ -605,7 +605,7 @@ test("retired model strings in test fixtures do not create runtime migration pro
   const result = await analyzeRepositoryAndDiscover(env, ownerId, {
     files: [{
       path: "backend/test/model-compatibility.test.ts",
-      content: 'const rejectedLegacyModel = "gemini-2.5-flash";\\n',
+      content: 'const rejectedLegacyModel = "gemini-2.5-flash";\n',
     }],
     useAi: false,
   });
