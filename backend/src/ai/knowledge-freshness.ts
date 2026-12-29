@@ -158,6 +158,15 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     reliabilityScore: 88,
   },
   {
+    id: "arxiv_papers",
+    name: "arXiv Open Research Archive",
+    categories: ["research", "academic", "science", "technology", "physics", "mathematics", "computer science"],
+    zeroCost: true,
+    requiresKey: false,
+    host: "export.arxiv.org",
+    reliabilityScore: 91,
+  },
+  {
     id: "openalex_works",
     name: "OpenAlex Scholarly Works",
     categories: ["reference", "general", "facts", "history", "research", "academic"],
@@ -446,7 +455,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
-    chosen.push("gdelt_news", "crossref_works", "openalex_works", "semantic_scholar", "wikipedia_rest");
+    chosen.push("gdelt_news", "crossref_works", "openalex_works", "semantic_scholar", "arxiv_papers", "wikipedia_rest");
   } else if (chosen.length === 0 || generalKnowledgeQuery) {
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
@@ -504,6 +513,38 @@ function extractWikiTitle(query: string): string {
     .trim();
   const words = cleaned.split(" ").filter(Boolean).slice(0, 4);
   return words.length > 0 ? words.join("_") : "Artificial_intelligence";
+}
+
+async function fetchTextWithTimeout(
+  urlStr: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number
+): Promise<{ status: number; text: string }> {
+  const url = assertAllowedHost(urlStr);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url.toString(), {
+      method: "GET",
+      headers: { Accept: "application/atom+xml, application/xml, text/xml", "User-Agent": DEFAULT_USER_AGENT },
+      signal: controller.signal,
+    });
+    return { status: response.status, text: response.ok ? await response.text() : "" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function decodeXmlEntities(value: string): string {
+  return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&amp;/g, "&")
+    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => String.fromCodePoint(parseInt(code, 16)));
+}
+
+function xmlTag(block: string, tag: string): string {
+  const match = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
+  return match ? decodeXmlEntities(match[1]!.replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ").trim()) : "";
 }
 
 async function fetchJsonWithTimeout(
@@ -1226,6 +1267,60 @@ export async function retrieveLiveKnowledge(
           resultCount: added,
           httpStatus: status,
           errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No scholarly records matched." : `HTTP ${status}`,
+          latencyMs: Date.now() - start,
+          retrievedAt: clock.epochMs,
+        });
+      } else if (sourceId === "arxiv_papers") {
+        const terms = trimmedQuery.replace(/[^a-z0-9\s-]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+        const searchUrl = new URL("https://export.arxiv.org/api/query");
+        searchUrl.searchParams.set("search_query", `all:${terms}`);
+        searchUrl.searchParams.set("start", "0");
+        searchUrl.searchParams.set("max_results", "3");
+        searchUrl.searchParams.set("sortBy", "relevance");
+        searchUrl.searchParams.set("sortOrder", "descending");
+        url = searchUrl.toString();
+        const { status, text: xml } = await fetchTextWithTimeout(url, fetchImpl, timeoutMs);
+        const entries = xml.match(/<entry(?:\\s[^>]*)?>[\\s\\S]*?<\\/entry>/gi) ?? [];
+        let added = 0;
+        for (const entry of entries) {
+          const titleCheck = extractSafeText(xmlTag(entry, "title"), 180, extraSecrets);
+          const summaryCheck = extractSafeText(xmlTag(entry, "summary"), 1000, extraSecrets);
+          const id = xmlTag(entry, "id");
+          const sourceUrl = safeHttpsSourceUrl(id, url, "arxiv.org");
+          if (!titleCheck.safe || titleCheck.blocked || summaryCheck.blocked) {
+            if (titleCheck.blocked || summaryCheck.blocked) quarantinedCount += 1;
+            continue;
+          }
+          const published = Date.parse(xmlTag(entry, "published"));
+          const authors = [...entry.matchAll(/<author>[\\s\\S]*?<name[^>]*>([\\s\\S]*?)<\\/name>[\\s\\S]*?<\\/author>/gi)]
+            .slice(0, 3).map((match) => decodeXmlEntities(match[1]!.replace(/<[^>]+>/g, " ").trim())).join(", ");
+          const authorCheck = extractSafeText(authors, 160, extraSecrets);
+          if (authorCheck.blocked) { quarantinedCount += 1; continue; }
+          items.push({
+            sourceId,
+            sourceName: "arXiv Open Research Archive",
+            sourceTier: "unverified_external",
+            reliabilityScore: 91,
+            title: titleCheck.safe,
+            summary: `Preprint discovery record (not peer-review verification)${authorCheck.safe ? `; authors: ${authorCheck.safe}` : ""}${summaryCheck.safe ? `; abstract: ${summaryCheck.safe}` : ""}`.slice(0, 1500),
+            sourceUrl,
+            publishedAt: Number.isFinite(published) ? published : null,
+            retrievedAt: clock.epochMs,
+            lastVerifiedAt: 0,
+            expiresAt: clock.epochMs + 90 * DAY_MS,
+            confidence: 58,
+            freshnessStatus: "unverified",
+            quarantined: false,
+          });
+          added += 1;
+        }
+        attempts.push({
+          sourceId,
+          sourceUrl: url,
+          status: added > 0 ? "succeeded" : status >= 200 && status < 300 ? "empty" : "failed",
+          resultCount: added,
+          httpStatus: status,
+          errorMessage: added > 0 ? null : status >= 200 && status < 300 ? "No arXiv records matched." : `HTTP ${status}`,
           latencyMs: Date.now() - start,
           retrievedAt: clock.epochMs,
         });
