@@ -166,6 +166,8 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     host: "www.ebi.ac.uk",
     reliabilityScore: 90,
   },
+  { id: "world_bank_indicators", name: "World Bank Open Data", categories: ["economics", "finance", "development", "statistics", "population", "poverty"], zeroCost: true, requiresKey: false, host: "api.worldbank.org", reliabilityScore: 96 },
+  { id: "pubmed", name: "PubMed / NCBI", categories: ["medical", "health", "biomedical", "clinical", "research"], zeroCost: true, requiresKey: false, host: "eutils.ncbi.nlm.nih.gov", reliabilityScore: 94 },
   {
     id: "gdelt_news",
     name: "GDELT Global News Index",
@@ -408,7 +410,8 @@ function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
   if (sourceId === "frankfurter_fx") return parseCurrencyPair(query) !== null;
   if (sourceId === "hacker_news_algolia") return /\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query);
   if (sourceId === "gdelt_news") return isResearchIntentQuery(query) || /\b(?:news|today|latest|recent|current events)\b/i.test(query);
-  if (sourceId === "europe_pmc") return BIOMEDICAL_QUERY_RE.test(query);
+  if (sourceId === "europe_pmc" || sourceId === "pubmed") return BIOMEDICAL_QUERY_RE.test(query);
+  if (sourceId === "world_bank_indicators") return /\b(?:gdp|gross domestic|inflation|poverty|population|unemployment|economic|economy|development|national income|life expectancy|literacy|exports|imports)\b/i.test(query);
   return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works", "europe_pmc"].includes(sourceId);
 }
 
@@ -429,7 +432,8 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     chosen.push("hacker_news_algolia");
   }
 
-  const researchIntent = isResearchIntentQuery(query);\n  const biomedicalIntent = BIOMEDICAL_QUERY_RE.test(query);
+  const researchIntent = isResearchIntentQuery(query);
+  const biomedicalIntent = BIOMEDICAL_QUERY_RE.test(query);
   const generalKnowledgeQuery =
     /\b(?:who|what|explain|history|define|overview|tell me about|background)\b/i.test(query);
   if (researchIntent) {
@@ -438,7 +442,9 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
     chosen.push("wikipedia_rest");
     if (generalKnowledgeQuery) chosen.push("wikidata_entities");
   }
-  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");\n  if (biomedicalIntent) chosen.push("europe_pmc");
+  if (generalKnowledgeQuery && !researchIntent) chosen.push("crossref_works", "openalex_works");
+  if (biomedicalIntent) chosen.push("europe_pmc", "pubmed");
+  if (/\b(?:gdp|gross domestic|inflation|poverty|population|unemployment|economic|economy|development|national income|life expectancy|literacy|exports|imports)\b/i.test(query)) chosen.push("world_bank_indicators");
   chosen.push(...relevantRequested);
   return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
