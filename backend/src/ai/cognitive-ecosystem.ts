@@ -213,7 +213,7 @@ export type CognitiveObjectiveDomain =
 const OBJECTIVE_DOMAIN_SIGNALS: Record<CognitiveObjectiveDomain, RegExp> = {
   business: /\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation)|customers?|marketplace)\b/i,
   research: /\b(?:research|study|investigate|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|explain|learn|what is|who is|sources?|literature review)\b/i,
-  visual: /\b(?:image|images|photo|photos|photograph|photographs|picture|pictures|illustration|artwork|visual|visualize|visualization|diagram|logo|thumbnail|wallpaper|draw|painting)\b/i,
+  visual: /\b(?:image|images|photo|photos|photograph|photographs|picture|pictures|illustration|artwork|visual|diagram|logo|thumbnail|wallpaper|draw|painting)\b/i,
   mathematics: /\b(?:calculate|compute|equation|integral|derivative|algebra|geometry|statistics|resonance|vibration|spectrum|dft|fft|convert|\d+(?:\.\d+)?\s*hz)\b/i,
   video: /\b(?:video|film|storyboard|scene breakdown|shot list|animation|motion graphics|clip|movie)\b/i,
   music: /\b(?:music|compose|composition|chord progression|melody|harmony|bpm|soundtrack|audio|song|instrument)\b/i,
