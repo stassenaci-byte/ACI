@@ -2354,6 +2354,57 @@ export async function runMissionSchedulerStep(
       err instanceof Error ? err.message : "Task execution error.",
       extraSecretsFromEnv(env)
     );
+    const staleBaseSubmission =
+      task.task_type === "submit_pr" &&
+      err instanceof GitHubIntegrationError &&
+      err.code === "GITHUB_STALE_BASE_CONFLICT" &&
+      safeError.startsWith('Base branch "');
+
+    // A moving main branch is a recoverable concurrency conflict: regenerate from the
+    // latest base instead of exhausting the submit task with a patch that can never land.
+    // Isolated-branch head conflicts are deliberately excluded and remain fail-closed.
+    if (staleBaseSubmission) {
+      await enqueueNext("generate_code", task.target_files);
+      await env.DB
+        .prepare(
+          `UPDATE improvement_tasks
+           SET status = 'completed', lease_owner = NULL, locked_until = NULL,
+               completed_at = ?, checkpoint_json = ?, updated_at = ?
+           WHERE id = ? AND owner_id = ?`
+        )
+        .bind(
+          now,
+          JSON.stringify({
+            stage: "submit_pr",
+            recovery: "regenerate_against_latest_base",
+            previous_error: safeError.slice(0, 240),
+          }),
+          now,
+          task.id,
+          ownerId
+        )
+        .run();
+      await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+      await appendAuditEvent(env.DB, {
+        ownerId,
+        eventType: "stale_base_auto_recovery_queued",
+        actor: "scheduler",
+        entityType: "proposal",
+        entityId: task.proposal_id,
+        severity: "warning",
+        summary: "Git base branch moved during PR submission; queued fresh code generation against the latest base.",
+        metadata: { task_id: task.id, recovery: "regenerate_against_latest_base" },
+        extraSecrets: extraSecretsFromEnv(env),
+      });
+      return {
+        status: "requeued",
+        taskId: task.id,
+        proposalId: task.proposal_id,
+        conflictFiles: [],
+        message: "Base branch changed; safely queued regeneration against the latest main branch.",
+      };
+    }
+
     const providerQuotaLimited =
       err instanceof ProviderError &&
       (err.code === "AI_RATE_LIMITED" || err.code === "AI_QUOTA_EXHAUSTED");
