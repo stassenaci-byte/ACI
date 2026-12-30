@@ -73,7 +73,7 @@ async function persistTaskOutcomeMemory(
         `Observed result: ${cleanSummary}`,
         evidence ? `Verification evidence: ${evidence.slice(0, 700)}` : "",
         "Learning status: unverified experience; do not treat this record as authoritative fact or guaranteed procedure.",
-      ].filter(Boolean).join("\\n"),
+      ].filter(Boolean).join("\n"),
       sourceType: "task_outcome",
       sourceRef: task.id,
       confidence: outcome === "completed" ? 65 : 45,
