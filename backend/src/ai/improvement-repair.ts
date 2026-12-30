@@ -83,6 +83,25 @@ export type CheckClassification =
  * Fail-closed classification of a GitHub check run, workflow run, or job.
  * ONLY explicit `status === "completed" && conclusion === "success"` counts as passed.
  */
+const NON_BLOCKING_DEPLOY_JOB_NAME =
+  "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)";
+
+/**
+ * The production-deploy job is intentionally skipped for pull requests.
+ * Its workflow run has a different name, so compare the job/check name rather
+ * than the enclosing workflow-run name. Backend CI remains mandatory.
+ */
+export function isExpectedNonBlockingDeploySkip(
+  name: string | null | undefined,
+  status: string | null | undefined,
+  conclusion: string | null | undefined
+): boolean {
+  return (
+    (name ?? "").trim().toLowerCase() === NON_BLOCKING_DEPLOY_JOB_NAME.toLowerCase() &&
+    classifyCheckConclusion(status, conclusion) === "skipped"
+  );
+}
+
 export function classifyCheckConclusion(
   status: string | null | undefined,
   conclusion: string | null | undefined
@@ -384,7 +403,6 @@ export async function fetchCiFailureDiagnostics(
   // ALWAYS inspect workflow runs & jobs for this head SHA so failures/cancels/skips are never hidden
   const failedJobs: CiDiagnosticsResult["failedJobs"] = [];
   const nonPassWorkflowClasses: CheckClassification[] = [];
-  const expectedPullRequestDeploySkips = new Set<string>();
   let workflowJobsChecked = 0;
 
   try {
@@ -392,10 +410,10 @@ export async function fetchCiFailureDiagnostics(
     if (runsResult.incomplete) incomplete = true;
 
     for (const run of runsResult.runs.slice(0, 6)) {
-      const expectedDeploySkip = run.event === "pull_request" && run.name === "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)" && run.status === "completed" && run.conclusion === "skipped";
-      if (expectedDeploySkip) expectedPullRequestDeploySkips.add(run.name);
+      // The workflow run and its deploy job have different names. A skipped
+      // deploy-only job is expected on PRs; the backend-ci-checks job still must pass.
       const runClass = classifyCheckConclusion(run.status, run.conclusion);
-      if (runClass !== "passed" && !expectedDeploySkip) nonPassWorkflowClasses.push(runClass);
+      if (runClass !== "passed") nonPassWorkflowClasses.push(runClass);
 
       try {
         const jobsResult = await client.listJobsForRunDetailed(run.id);
@@ -404,7 +422,7 @@ export async function fetchCiFailureDiagnostics(
 
         for (const job of jobsResult.jobs) {
           const jobClass = classifyCheckConclusion(job.status, job.conclusion);
-          const expectedDeploySkipJob = expectedDeploySkip && jobClass === "skipped";
+          const expectedDeploySkipJob = isExpectedNonBlockingDeploySkip(job.name, job.status, job.conclusion);
           if (jobClass !== "passed" && !expectedDeploySkipJob) {
             nonPassWorkflowClasses.push(jobClass);
             if (jobClass === "failed" || jobClass === "blocked") {
@@ -464,7 +482,9 @@ export async function fetchCiFailureDiagnostics(
     breakdown[r.classification] = (breakdown[r.classification] ?? 0) + 1;
   }
 
-  const effectiveCheckRuns = classifiedCheckRuns.filter((c) => !(expectedPullRequestDeploySkips.has(c.name) && c.classification === "skipped"));
+  const effectiveCheckRuns = classifiedCheckRuns.filter(
+    (c) => !isExpectedNonBlockingDeploySkip(c.name, c.status, c.conclusion)
+  );
   const allClasses: CheckClassification[] = [
     ...effectiveCheckRuns.map((c) => c.classification),
     ...nonPassWorkflowClasses,

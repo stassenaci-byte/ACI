@@ -214,12 +214,12 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       expectedStatus: "skipped",
     },
     {
-      name: "expected PR deployment workflow skip",
+      name: "expected PR deployment job skip",
       checkRuns: [{ id: 1, name: "unit", status: "completed", conclusion: "success" }, { id: 2, name: "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)", status: "completed", conclusion: "skipped" }],
-      workflowRunName: "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)",
+      workflowRunName: "ACI Backend Verify & Deploy",
       workflowEvent: "pull_request",
-      workflowConclusion: "skipped",
-      jobs: [{ id: 10, name: "deploy", status: "completed", conclusion: "skipped" }],
+      workflowConclusion: "success",
+      jobs: [{ id: 10, name: "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)", status: "completed", conclusion: "skipped" }],
       expectedStatus: "passed",
     },
   ];
