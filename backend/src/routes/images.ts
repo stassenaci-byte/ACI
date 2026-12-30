@@ -43,7 +43,7 @@ export async function handleSearchImages(ctx: RouteContext): Promise<Response> {
 
   const rawSource = (ctx.url.searchParams.get("source") ?? "all").trim().toLowerCase();
   const source: ImageSourceFilter =
-    rawSource === "openverse" || rawSource === "wikimedia" || rawSource === "nasa" || rawSource === "loc"
+    rawSource === "non_wikipedia" || rawSource === "openverse" || rawSource === "wikimedia" || rawSource === "nasa" || rawSource === "loc"
       ? rawSource
       : "all";
 

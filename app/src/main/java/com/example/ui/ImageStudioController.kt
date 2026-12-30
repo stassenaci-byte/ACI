@@ -93,7 +93,7 @@ class ImageStudioController(
     }
 
     fun updateSourceFilter(source: String) {
-        val normalized = if (source in setOf("all", "openverse", "wikimedia")) source else "all"
+        val normalized = if (source in setOf("all", "non_wikipedia", "openverse", "wikimedia", "nasa", "loc")) source else "all"
         _state.update { it.copy(sourceFilter = normalized) }
     }
 

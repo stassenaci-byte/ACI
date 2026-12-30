@@ -160,6 +160,9 @@ test("searchPublicImages handles Openverse 429 with Wikimedia fallback, filters 
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     }
+    if (u.includes("www.loc.gov/photos/")) {
+      return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     return new Response("Not Found", { status: 404 });
   };
 
@@ -170,7 +173,7 @@ test("searchPublicImages handles Openverse 429 with Wikimedia fallback, filters 
     fetchImpl: mockFetch,
   });
 
-  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia"]);
+  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia", "loc"]);
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0]?.title, "Windhoek_skyline.jpg");
   assert.ok(result.warnings.some((w) => w.includes("429") && w.includes("30s")));
@@ -272,4 +275,88 @@ test("chat tool router handles verb-less photo queries, capability+subject queri
       (t) => t.tool === "images.search" && t.error_code === "IMAGE_QUERY_MISSING"
     )
   );
+});
+
+
+test("non_wikipedia image search skips Wikimedia and falls back to NASA and Library of Congress", async () => {
+  const { env } = createTestEnv();
+  const providers: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const u = String(input);
+    if (u.includes("api.openverse.org")) {
+      providers.push("openverse");
+      return new Response(JSON.stringify({ results: [{
+        id: "wm-mirror-1", title: "Wikimedia mirrored nebula",
+        url: "https://upload.wikimedia.org/wikipedia/commons/nebula.jpg",
+        thumbnail: "https://upload.wikimedia.org/wikipedia/commons/thumb/nebula.jpg",
+        foreign_landing_url: "https://commons.wikimedia.org/wiki/File:Nebula.jpg",
+        source: "Wikimedia Commons", license: "cc0", license_version: "1.0"
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("images-api.nasa.gov")) {
+      providers.push("nasa");
+      return new Response(JSON.stringify({ collection: { items: [{
+        data: [{ nasa_id: "nebula-1", title: "Nebula from NASA", center: "NASA" }],
+        links: [{ rel: "preview", href: "https://images-assets.nasa.gov/image/nebula-1/nebula.jpg" }]
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("www.loc.gov/photos/")) {
+      providers.push("loc");
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/nebula-2/", title: "Nebula archive image",
+        image_url: ["https://tile.loc.gov/storage-services/nebula-small.jpg", "https://tile.loc.gov/storage-services/nebula-large.jpg"]
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("commons.wikimedia.org")) throw new Error("Wikimedia must not be queried");
+    return new Response("Not found", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "space nebula", limit: 6, source: "non_wikipedia", fetchImpl: mockFetch,
+  });
+  assert.deepEqual(result.providers_queried, ["openverse", "nasa", "loc"]);
+  assert.equal(result.candidates.length, 2);
+  assert.ok(result.candidates.every((item) => item.provider !== "wikimedia"));
+  assert.ok(providers.includes("nasa") && providers.includes("loc"));
+});
+
+
+test("chat image retrieval honors a request to exclude Wikipedia and removes exclusion words from the search query", async () => {
+  const { env } = createTestEnv();
+  const snapshot = await buildDynamicCapabilitySnapshot(env, "owner-1");
+  const providers: string[] = [];
+  let searchedQuery = "";
+  const mockFetch: typeof fetch = async (input) => {
+    const u = String(input);
+    const parsed = new URL(u);
+    if (u.includes("api.openverse.org")) {
+      providers.push("openverse");
+      searchedQuery = parsed.searchParams.get("q") ?? "";
+      return new Response("Rate limited", { status: 429 });
+    }
+    if (u.includes("images-api.nasa.gov")) {
+      providers.push("nasa");
+      return new Response(JSON.stringify({ collection: { items: [{
+        data: [{ nasa_id: "nebula-chat-1", title: "NASA Nebula" }],
+        links: [{ rel: "preview", href: "https://images-assets.nasa.gov/image/nebula-chat-1/nebula.jpg" }]
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("www.loc.gov/photos/")) {
+      providers.push("loc");
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/nebula-chat-2/", title: "Archive Nebula",
+        image_url: ["https://tile.loc.gov/storage-services/nebula-chat-small.jpg", "https://tile.loc.gov/storage-services/nebula-chat-large.jpg"]
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("commons.wikimedia.org")) throw new Error("Wikimedia must not be queried");
+    return new Response("Not found", { status: 404 });
+  };
+  const result = await routeAndExecuteChatTools({
+    env, ownerId: "owner-1",
+    prompt: "Find me a photo of space nebula, not from Wikipedia",
+    snapshot, fetchImpl: mockFetch,
+  });
+  assert.equal(result.retrievedImages.length, 2);
+  assert.deepEqual(providers, ["openverse", "nasa", "loc"]);
+  assert.equal(searchedQuery, "space nebula");
+  assert.ok(result.retrievedImages.every((image) => image.provider !== "wikimedia"));
 });

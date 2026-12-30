@@ -1,5 +1,5 @@
 export type ImageLicenseFilter = "all" | "commercial" | "public_domain";
-export type ImageSourceFilter = "all" | "openverse" | "wikimedia" | "nasa" | "loc";
+export type ImageSourceFilter = "all" | "non_wikipedia" | "openverse" | "wikimedia" | "nasa" | "loc";
 
 export interface ImageSearchCandidate {
   id: string;
@@ -177,6 +177,22 @@ function computeRelevanceScore(
   else if (isCommercialLicense(license)) score += 6;
 
   return score;
+}
+
+function isWikimediaHostedUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase();
+    return host === "wikipedia.org" || host.endsWith(".wikipedia.org") ||
+      host === "wikimedia.org" || host.endsWith(".wikimedia.org");
+  } catch {
+    return false;
+  }
+}
+
+function isExcludedWikipediaCandidate(candidate: ImageSearchCandidate): boolean {
+  return candidate.provider === "wikimedia" ||
+    /wikipedia|wikimedia/i.test(candidate.source_name) ||
+    [candidate.original_url, candidate.thumbnail_url, candidate.source_page_url].some(isWikimediaHostedUrl);
 }
 
 function computeAspectRatioLabel(width: number | null, height: number | null): string | null {
@@ -710,14 +726,15 @@ export async function searchPublicImages(
   const providersQueried: string[] = [];
   let candidates: ImageSearchCandidate[] = [];
 
-  const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "openverse";
+  const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "non_wikipedia" || sourceFilter === "openverse";
+  // "non_wikipedia" deliberately excludes Wikimedia Commons as well as Wikipedia-hosted results.
   const shouldTryWikimedia = sourceFilter === "all" || sourceFilter === "wikimedia";
   const isSpaceOrScienceQuery =
     /\b(?:nasa|space|planet|mars|moon|galaxy|nebula|star|asteroid|comet|orbit|rocket|launch|satellite|astronaut|telescope|cosmos|universe|solar|eclipse|earth from space|iss)\b/i.test(
       query
     );
-  const shouldTryNasa = sourceFilter === "nasa" || (sourceFilter === "all" && isSpaceOrScienceQuery && candidates.length < limit);
-  const shouldTryLoc = sourceFilter === "loc";
+  const shouldTryNasa = sourceFilter === "nasa" || sourceFilter === "non_wikipedia" || (sourceFilter === "all" && isSpaceOrScienceQuery && candidates.length < limit);
+  const shouldTryLoc = sourceFilter === "loc" || sourceFilter === "non_wikipedia";
 
   if (shouldTryOpenverse) {
     providersQueried.push("openverse");
@@ -756,7 +773,7 @@ export async function searchPublicImages(
     }
   }
 
-  if (shouldTryLoc) {
+  if (shouldTryLoc || (sourceFilter === "all" && candidates.length < limit)) {
     providersQueried.push("loc");
     try {
       const loc = await searchLibraryOfCongress(query, limit, page, licenseFilter, fetchImpl);
@@ -772,6 +789,7 @@ export async function searchPublicImages(
   const seen = new Set<string>();
   const deduped: ImageSearchCandidate[] = [];
   for (const c of candidates) {
+    if (sourceFilter === "non_wikipedia" && isExcludedWikipediaCandidate(c)) continue;
     const key = c.original_url.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
