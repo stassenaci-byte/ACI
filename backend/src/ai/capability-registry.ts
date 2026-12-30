@@ -353,7 +353,7 @@ export async function buildDynamicCapabilitySnapshot(
     configured: false,
     connected: false,
     summary:
-      "NOT implemented yet: ACI has no text-to-image diffusion backend (e.g., Imagen / DALL-E / Workers AI SDXL) wired. ACI can retrieve real licensed images via Openverse/Wikimedia or generate procedural SVG vector artwork and HTML visuals instead.",
+      "NOT implemented yet: ACI has no text-to-image diffusion backend (e.g., Imagen / DALL-E / Workers AI SDXL) wired. ACI retrieves existing licensed images via Openverse, NASA Images, Library of Congress, and Wikimedia Commons. Procedural SVG/vector creation is a separate capability and must never be presented as a retrieved image.",
     limitations: [
       "Cannot generate new photorealistic raster images from prompts.",
       "Do not fabricate or claim generated raster images exist.",
