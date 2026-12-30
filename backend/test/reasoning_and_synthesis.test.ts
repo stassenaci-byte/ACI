@@ -241,7 +241,7 @@ test("HTTP routes /v1/reasoning/analyze, /v1/research/synthesize, and ecosystem 
 
 test("multi-domain objective routing discovers research, visual, mathematics, media, and ordinary engineering engines", () => {
   const mixedDomains = classifyCognitiveObjectiveDomains(
-    "Research the latest evidence and build an Android app to visualize the findings"
+    "Research the latest evidence and build an Android app that displays relevant images"
   );
   assert.ok(mixedDomains.includes("research"));
   assert.ok(mixedDomains.includes("engineering"));
