@@ -114,6 +114,7 @@ function extractImageQuery(prompt: string): string {
       /\b(an?|the|some|me|my|new|more|real|actual|public|photorealistic|realistic|ai|generated|image|images|photo|photos|photograph|photographs|picture|pictures|pic|pics|snapshot|snapshots|visual|visuals|illustration|illustrations|artwork|art|drawing|wallpaper|wallpapers|stock|free|licensed)\b/gi,
       " "
     )
+    .replace(/\b(?:which are |that are )?not from wikipedia\b|\bwithout wikipedia\b|\bexclude wikipedia\b|\bno wikipedia\b|\bnot wikipedia\b/gi, " ")
     .replace(/\b(of|about|for|with|depicting|showing|featuring)\b/gi, " ")
     .replace(/\b\d+\b/g, " ")
     .replace(/[^\p{L}\p{N}\s-]/gu, " ")
@@ -297,9 +298,9 @@ export async function routeAndExecuteChatTools(params: {
         "TOOL RESULT — neural_image_generation (status: unavailable):",
         "ACI does NOT currently have a neural text-to-image diffusion model (e.g., Imagen / DALL-E / SDXL) wired.",
         "Do NOT pretend to have generated a raster AI image. Explain this plainly and offer:",
-        "1) Retrieved real licensed images (Openverse/Wikimedia) if attached below,",
-        "2) Procedural SVG vector artwork or HTML visual via ACI Creations (/v1/creations), or",
-        "3) Android native drawing/annotation canvas with PNG export.",
+        "1) If the user requested retrieval, use the image-search tool and return only verified external results.",
+        "2) If the user explicitly requested generation, state that neural image generation is unavailable; do not pretend a procedural SVG is a generated photograph.",
+        "3) Never substitute a drawing, SVG, placeholder, or invented image URL for a requested external image.",
       ].join("\n")
     );
   }
@@ -319,11 +320,12 @@ export async function routeAndExecuteChatTools(params: {
       contextSections.push(`TOOL RESULT — images.search (status: unavailable): ${missingQueryMsg}`);
     } else {
       try {
+        const excludeWikipedia = /\b(?:not from wikipedia|without wikipedia|exclude wikipedia|no wikipedia|not wikipedia)\b/i.test(prompt);
         const res = await searchPublicImages(env.DB, {
           query,
           limit: 6,
           license: "all",
-          source: "all",
+          source: excludeWikipedia ? "non_wikipedia" : "all",
           nowMs,
           fetchImpl,
         });
