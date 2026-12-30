@@ -1,5 +1,5 @@
 export type ImageLicenseFilter = "all" | "commercial" | "public_domain";
-export type ImageSourceFilter = "all" | "openverse" | "wikimedia" | "nasa" | "loc";
+export type ImageSourceFilter = "all" | "non_wikipedia" | "openverse" | "wikimedia" | "nasa" | "loc";
 
 export interface ImageSearchCandidate {
   id: string;
@@ -710,14 +710,15 @@ export async function searchPublicImages(
   const providersQueried: string[] = [];
   let candidates: ImageSearchCandidate[] = [];
 
-  const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "openverse";
+  const shouldTryOpenverse = sourceFilter === "all" || sourceFilter === "non_wikipedia" || sourceFilter === "openverse";
+  // "non_wikipedia" deliberately excludes Wikimedia Commons as well as Wikipedia-hosted results.
   const shouldTryWikimedia = sourceFilter === "all" || sourceFilter === "wikimedia";
   const isSpaceOrScienceQuery =
     /\b(?:nasa|space|planet|mars|moon|galaxy|nebula|star|asteroid|comet|orbit|rocket|launch|satellite|astronaut|telescope|cosmos|universe|solar|eclipse|earth from space|iss)\b/i.test(
       query
     );
-  const shouldTryNasa = sourceFilter === "nasa" || (sourceFilter === "all" && isSpaceOrScienceQuery && candidates.length < limit);
-  const shouldTryLoc = sourceFilter === "loc";
+  const shouldTryNasa = sourceFilter === "nasa" || sourceFilter === "non_wikipedia" || (sourceFilter === "all" && isSpaceOrScienceQuery && candidates.length < limit);
+  const shouldTryLoc = sourceFilter === "loc" || sourceFilter === "non_wikipedia" || (sourceFilter === "all" && candidates.length < limit);
 
   if (shouldTryOpenverse) {
     providersQueried.push("openverse");
