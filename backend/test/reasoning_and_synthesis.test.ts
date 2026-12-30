@@ -293,3 +293,19 @@ test("multi-domain objective routing discovers research, visual, mathematics, me
   });
   assert.ok(musicPlan.steps.some((step) => step.engineId === "media.studio_plan"));
 });
+
+
+test("multi-domain specialist steps explicitly depend on the memory-grounded reasoning pass", () => {
+  const plan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-dependency-graph",
+    objective: "Research solar evidence, build an Android app with images, calculate 12 * 14, and create a video storyboard",
+    now: 1_798_700_000_000,
+  });
+  const byId = new Map(plan.steps.map((step) => [step.id, step]));
+  assert.deepEqual(byId.get("reasoning")?.dependsOn, ["memory"]);
+  for (const step of plan.steps.filter((candidate) => !["memory", "reasoning"].includes(candidate.id))) {
+    assert.ok(step.dependsOn?.includes("reasoning"), `${step.id} must consume the reasoning checkpoint`);
+  }
+  const scaffold = byId.get("project_scaffold");
+  if (scaffold) assert.ok(scaffold.dependsOn?.includes("specialists"));
+});
