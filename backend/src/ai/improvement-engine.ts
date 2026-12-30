@@ -2443,6 +2443,71 @@ export async function runAutonomousAssessmentCycle(
   const cooldownMs = Math.max(60_000, options?.cooldownMs ?? 5 * 60_000);
   const limits = getSelfImprovementLimits(env);
 
+  // Recover only legacy verification tasks paused solely because a deploy-only
+  // workflow job was skipped. Re-check live CI before making them runnable;
+  // never revive safety, source-integrity, auth, or actual test failures.
+  const legacyPaused = await env.DB.prepare(
+    `SELECT t.id, t.mission_id, t.proposal_id, t.checkpoint_json
+     FROM improvement_tasks t
+     JOIN improvement_proposals p
+       ON p.id = t.proposal_id AND p.owner_id = t.owner_id
+     WHERE t.owner_id = ? AND t.status = 'awaiting_approval'
+       AND t.task_type = 'verify'
+       AND p.requires_owner_approval = 0
+       AND p.risk_level IN ('low', 'medium')
+       AND (
+         t.checkpoint_json LIKE '%CI verification returned%skipped%CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)%'
+         OR t.checkpoint_json LIKE '%CI verification returned%skipped%Manual Deploy & Post-Deploy Verification (with Safe Rollback)%'
+       )
+     ORDER BY t.updated_at ASC LIMIT 10`
+  ).bind(ownerId).all<{
+    id: string;
+    mission_id: string;
+    proposal_id: string;
+    checkpoint_json: string;
+  }>();
+
+  for (const paused of legacyPaused.results) {
+    const liveCi = await fetchCiFailureDiagnostics(env, ownerId, paused.proposal_id, {
+      fetchImpl: options?.fetchImpl,
+    });
+    if (liveCi.overallStatus !== "passed") continue;
+
+    const recoveredCheckpoint = JSON.stringify({
+      stage: "verify",
+      recovered_from_legacy_deploy_skip: true,
+      recovered_at: now,
+      previous_checkpoint: JSON.parse(paused.checkpoint_json),
+      live_ci_status: liveCi.overallStatus,
+    });
+    const changed = await env.DB.prepare(
+      `UPDATE improvement_tasks
+       SET status = 'retry_scheduled', next_retry_at = ?, lease_owner = NULL,
+           locked_until = NULL, checkpoint_json = ?, updated_at = ?, last_error = NULL
+       WHERE id = ? AND owner_id = ? AND status = 'awaiting_approval'
+         AND checkpoint_json = ?`
+    ).bind(now, recoveredCheckpoint, now, paused.id, ownerId, paused.checkpoint_json).run();
+
+    if ((changed.meta?.changes ?? 0) > 0) {
+      await setMissionStatus(
+        env.DB, ownerId, paused.mission_id, "active",
+        "Resumed legacy CI verification after live CI passed; skipped deploy-only job was not a required verification check.",
+        now
+      );
+      await appendAuditEvent(env.DB, {
+        ownerId,
+        eventType: "legacy_verification_task_recovered",
+        actor: "engine",
+        entityType: "improvement_task",
+        entityId: paused.id,
+        severity: "info",
+        summary: "Resumed a legacy verification task after fresh live CI passed.",
+        metadata: { proposal_id: paused.proposal_id, mission_id: paused.mission_id, ci_checks: liveCi.checkRuns.length },
+        extraSecrets: extraSecretsFromEnv(env),
+      });
+    }
+  }
+
   const existingMissions = await listMissions(env.DB, ownerId);
   const activeMissionCount = existingMissions.filter((m) => m.status === "active").length;
 
