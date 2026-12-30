@@ -20,6 +20,7 @@ import {
 import { GitHubClient } from "../src/integrations/github.js";
 import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, isAutonomousMissionEligible, isDriveOutOfScopeImprovement, markGitHubPullRequestReadyForReview, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { buildBoundedSourceContext } from "../src/ai/improvement-analyzer.js";
+import { classifyCheckConclusion, isExpectedNonBlockingDeploySkip } from "../src/ai/improvement-repair.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
   EXPECTED_ACI_0004_INDEXES,
@@ -74,6 +75,30 @@ test("self-improvement code generation uses the bounded structured JSON contract
     "update",
   ]);
   assert.equal(request.messages[0]?.parts[0]?.text, "make a safe change");
+});
+
+test("expected skipped production-deploy job does not block PR verification", () => {
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "skipped"
+    ),
+    true
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip("Typecheck, Unit Tests & Wrangler Dry-Run", "completed", "skipped"),
+    false
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "failure"
+    ),
+    false
+  );
+  assert.equal(classifyCheckConclusion("completed", "success"), "passed");
 });
 
 test("bounded source context can preserve a large target file for safe code generation", () => {
