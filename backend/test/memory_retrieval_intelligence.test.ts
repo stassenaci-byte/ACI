@@ -26,7 +26,7 @@ function memory(overrides: Partial<MemoryItemDto> = {}): MemoryItemDto {
 
 test("retrieval tokenization normalizes common inflections and removes conversational filler", () => {
   assert.deepEqual(tokenizeForRetrieval("Please find applications, copied replies and deployments"), [
-    "application", "copi", "repli", "deployment",
+    "application", "copy", "reply", "deployment",
   ]);
 });
 
