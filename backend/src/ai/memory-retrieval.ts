@@ -1,8 +1,9 @@
 /**
  * Bounded, injection-safe cross-session memory retrieval for ACI.
- * Ranks active owner memories by lexical relevance, verification quality, and recency,
- * excludes disputed/deprecated records, quarantines prompt-injection attempts, and stays
- * strictly within a character/token budget so context never wastes tokens.
+ * Ranks active owner memories by semantic-lite lexical relevance, verification quality,
+ * and recency. Query concepts are normalized and expanded through a small, explicit
+ * synonym map; title and tags receive more weight than body text. This is a free,
+ * deterministic retrieval layer, not a claim of embedding-based semantic search.
  */
 
 import { detectPromptInjection, sanitizeSecretText } from "./improvement-safety.js";
@@ -13,7 +14,27 @@ const STOP_WORDS = new Set([
   "when", "where", "which", "about", "into", "will", "would", "could", "should",
   "there", "their", "they", "them", "been", "being", "were", "does", "done",
   "just", "more", "some", "also", "very", "than", "then", "only", "make", "like",
+  "please", "help", "need", "want", "remember", "find", "show", "tell",
 ]);
+
+const CONCEPT_GROUPS: readonly string[][] = [
+  ["android", "mobile", "phone", "handset"],
+  ["app", "application", "software"],
+  ["copy", "clipboard", "paste"],
+  ["deploy", "deployment", "release", "publish"],
+  ["learn", "learning", "study", "training"],
+  ["income", "revenue", "earnings", "money"],
+  ["memory", "remember", "recall", "knowledge"],
+  ["image", "photo", "picture", "photograph"],
+  ["error", "failure", "fault", "issue", "bug"],
+  ["fix", "repair", "resolve", "correct"],
+  ["research", "investigate", "study", "analysis"],
+];
+
+const CONCEPT_LOOKUP = new Map<string, readonly string[]>();
+for (const group of CONCEPT_GROUPS) {
+  for (const word of group) CONCEPT_LOOKUP.set(word, group);
+}
 
 const VERIFICATION_WEIGHT: Record<MemoryItemDto["verification_status"], number> = {
   verified: 18,
@@ -37,14 +58,53 @@ export interface RetrievedMemoryResult {
   charCount: number;
 }
 
-export function tokenizeForRetrieval(text: string): string[] {
-  const raw = text
+function normalizeWord(word: string): string {
+  let value = word.toLowerCase();
+  if (value.length > 4 && value.endsWith("ied")) value = value.slice(0, -3) + "y";
+  else if (value.length > 5 && value.endsWith("ies")) value = value.slice(0, -3) + "y";
+  else if (value.length > 5 && value.endsWith("ing")) value = value.slice(0, -3);
+  else if (value.length > 4 && value.endsWith("ed")) value = value.slice(0, -2);
+  else if (value.length > 4 && value.endsWith("es")) value = value.slice(0, -2);
+  else if (value.length > 3 && value.endsWith("s") && !value.endsWith("ss")) value = value.slice(0, -1);
+  return value;
+}
+
+function rawTokens(text: string): string[] {
+  return text
     .toLowerCase()
     .replace(/[^a-z0-9_/-]+/g, " ")
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 3 && !STOP_WORDS.has(t));
-  return Array.from(new Set(raw)).slice(0, 40);
+    .split(/[\s_/-]+/)
+    .map((token) => normalizeWord(token.trim()))
+    .filter((token) => token.length >= 3 && !STOP_WORDS.has(token));
+}
+
+export function tokenizeForRetrieval(text: string): string[] {
+  return Array.from(new Set(rawTokens(text))).slice(0, 40);
+}
+
+function queryConcepts(query: string): Array<{ key: string; variants: Set<string> }> {
+  const tokens = tokenizeForRetrieval(query);
+  const seen = new Set<string>();
+  const concepts: Array<{ key: string; variants: Set<string> }> = [];
+  for (const token of tokens) {
+    const group = CONCEPT_LOOKUP.get(token) ?? [token];
+    const variants = new Set(group.map(normalizeWord));
+    const key = [...variants].sort()[0] ?? token;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    concepts.push({ key, variants });
+  }
+  return concepts.slice(0, 40);
+}
+
+function fieldCoverage(concepts: Array<{ key: string; variants: Set<string> }>, value: string): number {
+  if (concepts.length === 0) return 0;
+  const tokens = new Set(rawTokens(value));
+  let hits = 0;
+  for (const concept of concepts) {
+    if ([...concept.variants].some((variant) => tokens.has(variant))) hits++;
+  }
+  return hits / concepts.length;
 }
 
 export function rankMemoriesForQuery(
@@ -58,7 +118,7 @@ export function rankMemoriesForQuery(
 ): RetrievedMemoryResult {
   const maxItems = Math.min(12, Math.max(1, options.maxItems ?? 6));
   const maxChars = Math.min(4000, Math.max(200, options.maxChars ?? 1800));
-  const queryTokens = tokenizeForRetrieval(query);
+  const concepts = queryConcepts(query);
   const now = Date.now();
 
   let quarantinedCount = 0;
@@ -66,49 +126,46 @@ export function rankMemoriesForQuery(
 
   for (const item of candidates) {
     if (item.archived_at !== null) continue;
-    if (item.verification_status === "disputed" || item.verification_status === "deprecated") {
-      continue;
-    }
+    if (item.verification_status === "disputed" || item.verification_status === "deprecated") continue;
 
-    // Never inject memory records containing prompt-injection / guardrail-override text
     const injectionHits = detectPromptInjection(`${item.title}\n${item.content}`);
     if (injectionHits.length > 0) {
       quarantinedCount++;
       continue;
     }
 
-    const haystack = `${item.title} ${item.content} ${item.tags.join(" ")}`.toLowerCase();
-    let lexicalHits = 0;
-    for (const token of queryTokens) {
-      if (haystack.includes(token)) lexicalHits++;
-    }
+    const titleCoverage = fieldCoverage(concepts, item.title);
+    const tagCoverage = fieldCoverage(concepts, item.tags.join(" "));
+    const contentCoverage = fieldCoverage(concepts, item.content);
+    const matchedConcepts = concepts.filter((concept) =>
+      [item.title, item.content, item.tags.join(" ")].some((field) =>
+        [...concept.variants].some((variant) => new Set(rawTokens(field)).has(variant))
+      )
+    ).length;
+    const lexicalCoverage = concepts.length > 0 ? matchedConcepts / concepts.length : 0;
 
-    // Only auto-include personal memory without lexical match; other layers require relevance
-    if (queryTokens.length > 0 && lexicalHits === 0 && item.memory_type !== "personal_memory") {
-      continue;
-    }
+    // Non-personal memories must match at least one normalized query concept.
+    if (concepts.length > 0 && matchedConcepts === 0 && item.memory_type !== "personal_memory") continue;
 
-    const lexicalScore =
-      queryTokens.length > 0 ? Math.round((lexicalHits / queryTokens.length) * 60) : 10;
+    const lexicalScore = concepts.length > 0
+      ? Math.round((titleCoverage * 32) + (tagCoverage * 18) + (contentCoverage * 30) + (lexicalCoverage * 20))
+      : 10;
     const confidenceScore = Math.round((item.confidence / 100) * 15);
     const verificationScore = VERIFICATION_WEIGHT[item.verification_status] ?? 0;
     const typeScore = TYPE_BONUS[item.memory_type] ?? 0;
     const ageDays = Math.max(0, (now - item.updated_at) / (1000 * 60 * 60 * 24));
     const recencyScore = Math.max(0, Math.round(10 - Math.min(10, ageDays / 7)));
     const freshnessScore =
-      item.freshness_status === "current_verified"
-        ? 12
-        : item.freshness_status === "valid_older"
-          ? 4
-          : item.freshness_status === "potentially_outdated"
-            ? -8
-            : item.freshness_status === "superseded" || item.freshness_status === "contradicted"
-              ? -20
+      item.freshness_status === "current_verified" ? 12
+        : item.freshness_status === "valid_older" ? 4
+          : item.freshness_status === "potentially_outdated" ? -8
+            : item.freshness_status === "superseded" || item.freshness_status === "contradicted" ? -20
               : 0;
 
-    const totalScore =
-      lexicalScore + confidenceScore + verificationScore + typeScore + recencyScore + freshnessScore;
-    scored.push({ item, score: totalScore });
+    scored.push({
+      item,
+      score: lexicalScore + confidenceScore + verificationScore + typeScore + recencyScore + freshnessScore,
+    });
   }
 
   scored.sort((a, b) => b.score - a.score || b.item.updated_at - a.item.updated_at);
@@ -126,21 +183,14 @@ export function rankMemoriesForQuery(
       ? `|verified=${new Date(item.last_verified_at).toISOString().slice(0, 10)}`
       : "";
     const line = `- [${item.memory_type}|${item.verification_status}|fresh=${freshTag}${verifiedTag}|conf=${item.confidence}] ${safeTitle}: ${safeContent}`;
-    if (usedChars + line.length + 1 > maxChars && selected.length > 0) {
-      break;
-    }
+    if (usedChars + line.length + 1 > maxChars && selected.length > 0) break;
     selected.push(item);
     lines.push(line);
     usedChars += line.length + 1;
   }
 
   if (selected.length === 0) {
-    return {
-      items: [],
-      quarantinedCount,
-      contextBlock: "",
-      charCount: 0,
-    };
+    return { items: [], quarantinedCount, contextBlock: "", charCount: 0 };
   }
 
   const contextBlock = [
@@ -150,27 +200,15 @@ export function rankMemoriesForQuery(
     "</untrusted_memory_context>",
   ].join("\n");
 
-  return {
-    items: selected,
-    quarantinedCount,
-    contextBlock,
-    charCount: contextBlock.length,
-  };
+  return { items: selected, quarantinedCount, contextBlock, charCount: contextBlock.length };
 }
 
 export async function retrieveRelevantMemoryContext(
   db: D1Database,
   ownerId: string,
   query: string,
-  options: {
-    maxItems?: number;
-    maxChars?: number;
-    extraSecrets?: string[];
-  } = {}
+  options: { maxItems?: number; maxChars?: number; extraSecrets?: string[] } = {}
 ): Promise<RetrievedMemoryResult> {
-  const candidates = await listMemoryItems(db, ownerId, {
-    includeArchived: false,
-    limit: 120,
-  });
+  const candidates = await listMemoryItems(db, ownerId, { includeArchived: false, limit: 120 });
   return rankMemoriesForQuery(candidates, query, options);
 }
