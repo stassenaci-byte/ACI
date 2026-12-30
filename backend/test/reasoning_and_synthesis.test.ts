@@ -17,7 +17,7 @@ import {
   minimizeGoldenSection,
   solveLinearSystem,
 } from "../src/ai/science-math-engine.js";
-import { decomposeGoalIntoCognitivePlan, listEcosystemEngineDescriptors } from "../src/ai/cognitive-ecosystem.js";
+import { classifyCognitiveObjectiveDomains, decomposeGoalIntoCognitivePlan, listEcosystemEngineDescriptors } from "../src/ai/cognitive-ecosystem.js";
 import { handleWorkerRequest } from "../src/index.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
@@ -236,4 +236,48 @@ test("HTTP routes /v1/reasoning/analyze, /v1/research/synthesize, and ecosystem 
   const synthBody = (await synthRes.json()) as { corroborated_entity_count: number; evidence_consensus_score: number };
   assert.ok(synthBody.corroborated_entity_count >= 1);
   assert.ok(synthBody.evidence_consensus_score >= 70);
+});
+
+
+test("multi-domain objective routing discovers research, visual, mathematics, media, and ordinary engineering engines", () => {
+  const mixedDomains = classifyCognitiveObjectiveDomains(
+    "Research the latest evidence and build an Android app to visualize the findings"
+  );
+  assert.ok(mixedDomains.includes("research"));
+  assert.ok(mixedDomains.includes("engineering"));
+  assert.ok(mixedDomains.includes("creation"));
+  assert.ok(mixedDomains.includes("visual"));
+
+  const codingPlan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-engineering",
+    objective: "Build an Android app for tracking daily tasks",
+  });
+  const codingEngines = codingPlan.steps.map((step) => step.engineId);
+  assert.ok(codingEngines.includes("engineering.specialists"));
+  assert.ok(codingEngines.includes("creation.project_scaffold"));
+  assert.ok(codingPlan.steps.find((step) => step.id === "specialists")?.dependsOn?.includes("reasoning"));
+
+  const researchPlan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-research",
+    objective: "Investigate the latest evidence about solar energy efficiency",
+  });
+  assert.ok(researchPlan.steps.some((step) => step.engineId === "research.multi_source"));
+
+  const imagePlan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-visual",
+    objective: "Find photographs of the Namib desert",
+  });
+  assert.ok(imagePlan.steps.some((step) => step.engineId === "images.public_search"));
+
+  const mathPlan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-math",
+    objective: "Calculate 12 * 14",
+  });
+  assert.ok(mathPlan.steps.some((step) => step.engineId === "science.math_vibration"));
+
+  const videoPlan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-video",
+    objective: "Create a short video storyboard about ocean conservation",
+  });
+  assert.ok(videoPlan.steps.some((step) => step.engineId === "media.studio_plan"));
 });
