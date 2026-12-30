@@ -312,6 +312,29 @@ export function isDriveOutOfScopeImprovement(...parts: Array<string | string[]>)
   return /google\s*drive|\bdrive\s+(?:oauth|sync|download|upload|storage|account|token|folder)|\bdrive[\w-]*\.(?:kt|ts|tsx|js)\b|\bgoogleconnectorcontroller\.kt\b|\bdrivehub\b/.test(text);
 }
 
+/**
+ * Select only work within ACI's active scope. Filtering Drive here prevents
+ * the scheduler from recreating the same mission every cron tick after the
+ * execution guard correctly cancels it as out of scope.
+ */
+export function isAutonomousMissionEligible(
+  proposal: Pick<ProposalDto, "id" | "title" | "problem_description" | "proposed_solution" | "target_files" | "priority_score" | "severity">,
+  busyProposalIds: ReadonlySet<string>
+): boolean {
+  return (
+    !busyProposalIds.has(proposal.id) &&
+    !isDriveOutOfScopeImprovement(
+      proposal.title,
+      proposal.problem_description,
+      proposal.proposed_solution,
+      proposal.target_files
+    ) &&
+    (proposal.priority_score >= DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD ||
+      proposal.severity === "high" ||
+      proposal.severity === "critical")
+  );
+}
+
 export function buildCapabilityInventoryFromPaths(
   filePaths: Set<string>,
   options: { githubConfigured: boolean; geminiConfigured: boolean }
@@ -2441,11 +2464,7 @@ export async function runAutonomousAssessmentCycle(
       limit: 25,
     });
     const topEligible = discovered.find(
-      (p) =>
-        !busyProposalIds.has(p.id) &&
-        (p.priority_score >= DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD ||
-          p.severity === "high" ||
-          p.severity === "critical")
+      (p) => isAutonomousMissionEligible(p, busyProposalIds)
     );
     if (!topEligible) {
       return { missionCreatedId: null, missionProposalId: null };
@@ -2564,11 +2583,7 @@ export async function runAutonomousAssessmentCycle(
       limit: 25,
     });
     const topEligible = discovered.find(
-      (p) =>
-        !busyProposalIds.has(p.id) &&
-        (p.priority_score >= DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD ||
-          p.severity === "high" ||
-          p.severity === "critical")
+      (p) => isAutonomousMissionEligible(p, busyProposalIds)
     );
     if (topEligible) {
       const mission = await createMission(env.DB, {
