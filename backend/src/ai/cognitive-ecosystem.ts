@@ -194,6 +194,40 @@ export function listEcosystemEngineDescriptors(env: Env): CognitiveEngineDescrip
  * Deterministic goal-to-plan decomposer that routes natural-language objectives
  * across specialist engines inside one unified CognitivePlan.
  */
+export type CognitiveObjectiveDomain =
+  | "business"
+  | "research"
+  | "visual"
+  | "mathematics"
+  | "video"
+  | "music"
+  | "engineering"
+  | "creation";
+
+/**
+ * Broad, deterministic first-pass domain detection. This is deliberately
+ * multi-label: a goal can require research + engineering + creation rather
+ * than being forced into one narrow task category. Specialist execution still
+ * validates its own inputs and permissions.
+ */
+const OBJECTIVE_DOMAIN_SIGNALS: Record<CognitiveObjectiveDomain, RegExp> = {
+  business: /\\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation)|customers?|marketplace)\\b/i,
+  research: /\\b(?:research|study|investigate|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|explain|learn|what is|who is|sources?|literature review)\\b/i,
+  visual: /\\b(?:image|images|photo|photos|picture|pictures|illustration|artwork|visual|diagram|logo|thumbnail|wallpaper|draw|painting)\\b/i,
+  mathematics: /\\b(?:calculate|compute|equation|integral|derivative|algebra|geometry|statistics|resonance|vibration|spectrum|dft|fft|convert|\\d+(?:\\.\\d+)?\\s*hz)\\b/i,
+  video: /\\b(?:video|film|storyboard|scene breakdown|shot list|animation|motion graphics|clip|movie)\\b/i,
+  music: /\\b(?:music|compose|composition|chord progression|melody|harmony|bpm|soundtrack|audio|song|instrument)\\b/i,
+  engineering: /\\b(?:code|coding|program|software|android|mobile app|website|web app|api|backend|database|debug|bug|compile|refactor|deploy|repository|function|typescript|kotlin|python|sql|build an app|develop an app)\\b/i,
+  creation: /\\b(?:build|create|develop|launch|prototype|write|draft|design|compose|generate|produce|make)\\b/i,
+};
+
+export function classifyCognitiveObjectiveDomains(objective: string): CognitiveObjectiveDomain[] {
+  const clean = objective.trim();
+  if (!clean) return [];
+  return (Object.keys(OBJECTIVE_DOMAIN_SIGNALS) as CognitiveObjectiveDomain[])
+    .filter((domain) => OBJECTIVE_DOMAIN_SIGNALS[domain].test(clean));
+}
+
 export function decomposeGoalIntoCognitivePlan(params: {
   ownerId: string;
   objective: string;
@@ -218,6 +252,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
     });
 
     const lower = objective.toLowerCase();
+    const domains = new Set(classifyCognitiveObjectiveDomains(objective));
 
     // Every objective receives a structured reasoning pass, not only objectives
     // that happen to match a specialist keyword. Domain-specific engines below
@@ -326,6 +361,34 @@ export function decomposeGoalIntoCognitivePlan(params: {
           bars: 4,
         },
       });
+    }
+
+    // Engineering is a first-class domain, not a side effect of self-employment.
+    // Route ordinary software goals to the specialist panel and scaffold only
+    // when the owner explicitly asks to build/create/develop a software artifact.
+    if (!selfEmploymentGoal && domains.has("engineering")) {
+      steps.push({
+        id: "specialists",
+        engineId: "engineering.specialists",
+        input: { goal: objective },
+        dependsOn: ["reasoning"],
+      });
+      if (domains.has("creation") && /\\b(?:build|create|develop|prototype|launch)\\b/.test(lower)) {
+        steps.push({
+          id: "project_scaffold",
+          engineId: "creation.project_scaffold",
+          input: {
+            name: objective.slice(0, 72),
+            goal: objective,
+            template: /\\b(?:android|mobile)\\b/.test(lower)
+              ? "android_compose"
+              : /\\b(?:website|web app|web platform)\\b/.test(lower)
+                ? "web_ts"
+                : "cloudflare_worker_api",
+          },
+          dependsOn: ["specialists"],
+        });
+      }
     }
   }
 
