@@ -3,6 +3,7 @@ import test from "node:test";
 import { handleWorkerRequest } from "../src/index.js";
 import {
   classifyCheckConclusion,
+  isExpectedNonBlockingDeploySkip,
   diagnoseAndRepairProposalFromCi,
   fetchCiFailureDiagnostics,
   saveCodePatches,
@@ -87,6 +88,38 @@ test("classifyCheckConclusion strictly fails closed for every non-success state"
   assert.equal(classifyCheckConclusion("in_progress", "success"), "pending");
   assert.equal(classifyCheckConclusion("queued", null), "pending");
   assert.equal(classifyCheckConclusion("", "success"), "indeterminate");
+});
+
+test("only exact current and historical deploy-only skips are non-blocking", () => {
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "skipped"
+    ),
+    true
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "Manual Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "skipped"
+    ),
+    true
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip("Typecheck, Unit Tests & Wrangler Dry-Run", "completed", "skipped"),
+    false
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "Manual Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "failure"
+    ),
+    false
+  );
+  assert.equal(isExpectedNonBlockingDeploySkip("Some other deploy job", "completed", "skipped"), false);
 });
 
 test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, missing-required, incomplete, or API-error CI as passed", async () => {
