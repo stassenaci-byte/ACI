@@ -400,6 +400,9 @@ export function decomposeGoalIntoCognitivePlan(params: {
       if (step.id === "memory" || step.id === "reasoning") continue;
       const dependencies = new Set(step.dependsOn ?? []);
       dependencies.add("reasoning");
+      if (step.id === "specialists" && steps.some((candidate) => candidate.id === "research")) {
+        dependencies.add("research");
+      }
       if (step.id === "project_scaffold" && steps.some((candidate) => candidate.id === "specialists")) {
         dependencies.add("specialists");
       }
