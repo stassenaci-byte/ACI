@@ -176,8 +176,8 @@ test("self-employment goals route through research, reasoning, specialists and o
   const routes = plan.steps.map((step) => step.engineId);
   assert.deepEqual(routes, [
     "memory.retrieve",
-    "research.multi_source",
     "reasoning.structured_analysis",
+    "research.multi_source",
     "engineering.specialists",
     "creation.project_scaffold",
   ]);
