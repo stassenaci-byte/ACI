@@ -17,7 +17,7 @@ import {
   minimizeGoldenSection,
   solveLinearSystem,
 } from "../src/ai/science-math-engine.js";
-import { listEcosystemEngineDescriptors } from "../src/ai/cognitive-ecosystem.js";
+import { decomposeGoalIntoCognitivePlan, listEcosystemEngineDescriptors } from "../src/ai/cognitive-ecosystem.js";
 import { handleWorkerRequest } from "../src/index.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 
@@ -165,6 +165,24 @@ test("Numerical solvers solve linear systems, find roots, and minimize functions
   const min = minimizeGoldenSection("(x - 3)^2 + 5", -2, 10);
   assert.ok(Math.abs(min.x_min - 3) < 1e-5);
   assert.ok(Math.abs(min.f_min - 5) < 1e-5);
+});
+
+test("self-employment goals route through research, reasoning, specialists and optional creation in the Cognitive Core", () => {
+  const plan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-self-employment",
+    objective: "Research self-employment opportunities and build a mobile app to sell services",
+    now: 1_798_700_000_000,
+  });
+  const routes = plan.steps.map((step) => step.engineId);
+  assert.deepEqual(routes, [
+    "memory.retrieve",
+    "research.multi_source",
+    "reasoning.structured_analysis",
+    "engineering.specialists",
+    "creation.project_scaffold",
+  ]);
+  assert.ok(plan.goal.constraints.includes("free_first"));
+  assert.ok(plan.goal.constraints.includes("owner_approval_for_mutations"));
 });
 
 test("HTTP routes /v1/reasoning/analyze, /v1/research/synthesize, and ecosystem registry enforce auth and work end-to-end", async () => {

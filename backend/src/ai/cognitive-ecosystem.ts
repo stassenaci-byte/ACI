@@ -219,7 +219,45 @@ export function decomposeGoalIntoCognitivePlan(params: {
 
     const lower = objective.toLowerCase();
 
-    if (/\b(?:research|study|paper|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|what is|who is)\b/.test(lower)) {
+    // Self-employment goals are first-class cognitive workflows: ground the
+    // opportunity, decompose the work, and obtain an engineering feasibility
+    // review before any optional product build. These steps are analysis-only;
+    // publishing, spending, contracts, and external submissions remain gated.
+    const selfEmploymentGoal = /\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation))\b/.test(lower);
+    if (selfEmploymentGoal) {
+      steps.push({
+        id: "research",
+        engineId: "research.multi_source",
+        input: { query: objective, maxItems: 12 },
+      });
+      steps.push({
+        id: "reasoning",
+        engineId: "reasoning.structured_analysis",
+        input: { operation: "decompose", goal: objective },
+      });
+      steps.push({
+        id: "specialists",
+        engineId: "engineering.specialists",
+        input: { goal: objective },
+      });
+      if (/\b(?:build|create|develop|launch|prototype|website|app|tool|platform)\b/.test(lower)) {
+        steps.push({
+          id: "project_scaffold",
+          engineId: "creation.project_scaffold",
+          input: {
+            name: objective.slice(0, 72),
+            goal: objective,
+            template: /\b(?:android|mobile)\b/.test(lower)
+              ? "android_compose"
+              : /\b(?:website|web app|web platform)\b/.test(lower)
+                ? "web_ts"
+                : "cloudflare_worker_api",
+          },
+        });
+      }
+    }
+
+    if (!selfEmploymentGoal && /\b(?:research|study|paper|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|what is|who is)\b/.test(lower)) {
       steps.push({
         id: "research",
         engineId: "research.multi_source",
