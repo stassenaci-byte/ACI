@@ -217,7 +217,7 @@ const OBJECTIVE_DOMAIN_SIGNALS: Record<CognitiveObjectiveDomain, RegExp> = {
   mathematics: /\b(?:calculate|compute|equation|integral|derivative|algebra|geometry|statistics|resonance|vibration|spectrum|dft|fft|convert|\d+(?:\.\d+)?\s*hz)\b/i,
   video: /\b(?:video|film|storyboard|scene breakdown|shot list|animation|motion graphics|clip|movie)\b/i,
   music: /\b(?:music|compose|composition|chord progression|melody|harmony|bpm|soundtrack|audio|song|instrument)\b/i,
-  engineering: /\b(?:code|coding|program|software|android|mobile app|website|web app|api|backend|database|debug|bug|compile|refactor|deploy|repository|function|typescript|kotlin|python|sql|build an app|develop an app)\b/i,
+  engineering: /\b(?:code|coding|program|software|app|android|website|api|backend|database|debug|bug|fix|repair|error|crash|broken|issue|compile|refactor|deploy|repository|function|typescript|kotlin|python|sql)\b/i,
   creation: /\b(?:build|create|develop|launch|prototype|write|draft|design|compose|generate|produce|make)\b/i,
 };
 
