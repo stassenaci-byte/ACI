@@ -238,7 +238,14 @@ fun ImageStudioScreen(
                                 .testTag("image_search_input")
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        val sourceFilters = listOf("all" to "All Sources", "openverse" to "Openverse", "wikimedia" to "Wikimedia")
+                        val sourceFilters = listOf(
+                            "all" to "All Sources",
+                            "non_wikipedia" to "Exclude Wikipedia",
+                            "openverse" to "Openverse",
+                            "nasa" to "NASA",
+                            "loc" to "Library of Congress",
+                            "wikimedia" to "Wikimedia Commons"
+                        )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
