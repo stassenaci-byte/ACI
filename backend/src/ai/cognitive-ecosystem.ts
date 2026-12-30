@@ -211,14 +211,14 @@ export type CognitiveObjectiveDomain =
  * validates its own inputs and permissions.
  */
 const OBJECTIVE_DOMAIN_SIGNALS: Record<CognitiveObjectiveDomain, RegExp> = {
-  business: /\\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation)|customers?|marketplace)\\b/i,
-  research: /\\b(?:research|study|investigate|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|explain|learn|what is|who is|sources?|literature review)\\b/i,
-  visual: /\\b(?:image|images|photo|photos|picture|pictures|illustration|artwork|visual|diagram|logo|thumbnail|wallpaper|draw|painting)\\b/i,
-  mathematics: /\\b(?:calculate|compute|equation|integral|derivative|algebra|geometry|statistics|resonance|vibration|spectrum|dft|fft|convert|\\d+(?:\\.\\d+)?\\s*hz)\\b/i,
-  video: /\\b(?:video|film|storyboard|scene breakdown|shot list|animation|motion graphics|clip|movie)\\b/i,
-  music: /\\b(?:music|compose|composition|chord progression|melody|harmony|bpm|soundtrack|audio|song|instrument)\\b/i,
-  engineering: /\\b(?:code|coding|program|software|android|mobile app|website|web app|api|backend|database|debug|bug|compile|refactor|deploy|repository|function|typescript|kotlin|python|sql|build an app|develop an app)\\b/i,
-  creation: /\\b(?:build|create|develop|launch|prototype|write|draft|design|compose|generate|produce|make)\\b/i,
+  business: /\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation)|customers?|marketplace)\b/i,
+  research: /\b(?:research|study|investigate|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|explain|learn|what is|who is|sources?|literature review)\b/i,
+  visual: /\b(?:image|images|photo|photos|picture|pictures|illustration|artwork|visual|diagram|logo|thumbnail|wallpaper|draw|painting)\b/i,
+  mathematics: /\b(?:calculate|compute|equation|integral|derivative|algebra|geometry|statistics|resonance|vibration|spectrum|dft|fft|convert|\d+(?:\.\d+)?\s*hz)\b/i,
+  video: /\b(?:video|film|storyboard|scene breakdown|shot list|animation|motion graphics|clip|movie)\b/i,
+  music: /\b(?:music|compose|composition|chord progression|melody|harmony|bpm|soundtrack|audio|song|instrument)\b/i,
+  engineering: /\b(?:code|coding|program|software|android|mobile app|website|web app|api|backend|database|debug|bug|compile|refactor|deploy|repository|function|typescript|kotlin|python|sql|build an app|develop an app)\b/i,
+  creation: /\b(?:build|create|develop|launch|prototype|write|draft|design|compose|generate|produce|make)\b/i,
 };
 
 export function classifyCognitiveObjectiveDomains(objective: string): CognitiveObjectiveDomain[] {
@@ -268,7 +268,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
     // opportunity, decompose the work, and obtain an engineering feasibility
     // review before any optional product build. These steps are analysis-only;
     // publishing, spending, contracts, and external submissions remain gated.
-    const selfEmploymentGoal = /\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation))\b/.test(lower);
+    const selfEmploymentGoal = domains.has("business");
     if (selfEmploymentGoal) {
       steps.push({
         id: "research",
