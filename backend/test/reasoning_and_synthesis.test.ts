@@ -257,6 +257,12 @@ test("multi-domain objective routing discovers research, visual, mathematics, me
   assert.ok(codingEngines.includes("creation.project_scaffold"));
   assert.ok(codingPlan.steps.find((step) => step.id === "specialists")?.dependsOn?.includes("reasoning"));
 
+  const troubleshootingPlan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-troubleshooting",
+    objective: "Fix the app crash when opening the settings screen",
+  });
+  assert.ok(troubleshootingPlan.steps.some((step) => step.engineId === "engineering.specialists"));
+
   const researchPlan = decomposeGoalIntoCognitivePlan({
     ownerId: "owner-research",
     objective: "Investigate the latest evidence about solar energy efficiency",
@@ -280,4 +286,10 @@ test("multi-domain objective routing discovers research, visual, mathematics, me
     objective: "Create a short video storyboard about ocean conservation",
   });
   assert.ok(videoPlan.steps.some((step) => step.engineId === "media.studio_plan"));
+
+  const musicPlan = decomposeGoalIntoCognitivePlan({
+    ownerId: "owner-music",
+    objective: "Compose an original melody in a minor scale",
+  });
+  assert.ok(musicPlan.steps.some((step) => step.engineId === "media.studio_plan"));
 });
