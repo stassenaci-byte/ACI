@@ -18,7 +18,7 @@ import {
   verifyAuditChainIntegrity,
 } from "../src/db/improvements.js";
 import { GitHubClient } from "../src/integrations/github.js";
-import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, isDriveOutOfScopeImprovement, markGitHubPullRequestReadyForReview, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
+import { buildCapabilityInventoryFromPaths, buildCodeGenerationInferenceRequest, isAutonomousMissionEligible, isDriveOutOfScopeImprovement, markGitHubPullRequestReadyForReview, runDeterministicDetectors } from "../src/ai/improvement-engine.js";
 import { buildBoundedSourceContext } from "../src/ai/improvement-analyzer.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import {
@@ -749,6 +749,30 @@ test("standing authorization allows routine low/medium code work but preserves c
   assert.equal(requiresOwnerApproval("production_migration", "low"), true);
   assert.equal(requiresOwnerApproval("paid_resource", "low"), true);
   assert.equal(requiresOwnerApproval("sensitive_permission", "low"), true);
+});
+
+test("autonomous scheduler skips out-of-scope Google Drive findings and selects eligible work", () => {
+  const busy = new Set<string>();
+  const drive = {
+    id: "drive-proposal",
+    title: "Modularize oversized file drive.ts",
+    problem_description: "Large source file",
+    proposed_solution: "Split helpers",
+    target_files: ["backend/src/routes/drive.ts"],
+    priority_score: 99,
+    severity: "high" as const,
+  };
+  const eligible = {
+    ...drive,
+    id: "memory-proposal",
+    title: "Improve memory retrieval reliability",
+    target_files: ["backend/src/ai/memory-retrieval.ts"],
+    priority_score: 70,
+    severity: "medium" as const,
+  };
+  assert.equal(isAutonomousMissionEligible(drive, busy), false);
+  assert.equal(isAutonomousMissionEligible(eligible, busy), true);
+  assert.equal(isAutonomousMissionEligible(eligible, new Set(["memory-proposal"])), false);
 });
 
 test("self-improvement excludes Drive work by target path even when its title omits Drive", () => {
