@@ -7,6 +7,7 @@ import {
 import { saveCreationArtifactD1 } from "../db/creation-artifacts.js";
 import { createCreationWithVersion } from "../db/creations.js";
 import { assessIncomeOpportunityRisk } from "../db/income.js";
+import { createMemoryItem } from "../db/memory.js";
 import {
   getTaskById,
   recordTaskEvent,
@@ -42,6 +43,47 @@ export interface DueTasksBatchReport {
   retry_scheduled_count: number;
   skipped_count: number;
   results: TaskExecutionResult[];
+}
+
+
+
+async function persistTaskOutcomeMemory(
+  env: Env,
+  task: AciTaskRecord,
+  outcome: "completed" | "failed",
+  summary: string,
+  evidence: string | null,
+  now: number
+): Promise<void> {
+  // Outcome memories are owner-scoped, deduplicated by the memory store, and
+  // deliberately unverified: task completion is not proof that its content is true.
+  // A later retrieval/evaluation pass can use these records as experience signals.
+  const cleanSummary = summary.trim().slice(0, 1400);
+  if (!cleanSummary) return;
+  try {
+    await createMemoryItem(env.DB, {
+      ownerId: task.owner_id,
+      memoryType: "project_knowledge",
+      title: `Task outcome: ${task.title} [${outcome}]`,
+      content: [
+        `Outcome: ${outcome}`,
+        `Task type: ${task.task_type}`,
+        `Objective: ${task.title}`,
+        task.description ? `Context: ${task.description.slice(0, 1200)}` : "",
+        `Observed result: ${cleanSummary}`,
+        evidence ? `Verification evidence: ${evidence.slice(0, 700)}` : "",
+        "Learning status: unverified experience; do not treat this record as authoritative fact or guaranteed procedure.",
+      ].filter(Boolean).join("\\n"),
+      sourceType: "task_outcome",
+      sourceRef: task.id,
+      confidence: outcome === "completed" ? 65 : 45,
+      verificationStatus: "unverified",
+      tags: ["task-outcome", outcome, task.task_type, "experience-learning"],
+      now,
+    });
+  } catch {
+    // Learning persistence must never turn a successfully executed task into failure.
+  }
 }
 
 function parseMetadata(raw: string): Record<string, unknown> {
@@ -385,6 +427,8 @@ export async function executeTaskById(
       .bind(summary.slice(0, 1500), evidence, linkedCreationId, doneAt, doneAt, task.id, ownerId)
       .run();
 
+    await persistTaskOutcomeMemory(env, task, "completed", summary, evidence, doneAt);
+
     await recordTaskEvent(env.DB, {
       ownerId,
       taskId: task.id,
@@ -467,6 +511,8 @@ export async function executeTaskById(
       )
       .bind(errMsg.slice(0, 1000), failAt, task.id, ownerId)
       .run();
+
+    await persistTaskOutcomeMemory(env, task, "failed", errMsg, null, failAt);
 
     await recordTaskEvent(env.DB, {
       ownerId,
