@@ -46,10 +46,10 @@ async function bootstrapSession() {
   return { env, sessionToken: body.session_token, ownerId: body.owner.id };
 }
 
-test("research engine exposes 12 zero-cost sources, deduplicates DOI matches, detects conflicts, and caches responsibly", async () => {
+test("research engine exposes 40 zero-cost sources, deduplicates DOI matches, detects conflicts, and caches responsibly", async () => {
   clearResearchCache();
   const sources = listRegisteredResearchSources();
-  assert.equal(sources.length, 12);
+  assert.equal(sources.length, 40);
   assert.ok(sources.some((s) => s.id === "europe_pmc"));
   assert.ok(sources.some((s) => s.id === "pubmed_esearch"));
   assert.ok(sources.some((s) => s.id === "arxiv_preprints"));
@@ -329,7 +329,7 @@ test("unified Cognitive Core coordinates specialist engines end-to-end and mount
   );
   assert.equal(srcRes.status, 200);
   const srcBody = (await srcRes.json()) as { total_sources: number };
-  assert.equal(srcBody.total_sources, 12);
+  assert.equal(srcBody.total_sources, 40);
 
   const mediaRes = await handleWorkerRequest(
     new Request("https://aci.example.workers.dev/v1/media/plan", {

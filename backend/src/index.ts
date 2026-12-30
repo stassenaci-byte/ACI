@@ -197,7 +197,12 @@ import {
   handleUpdateOpportunity,
   handleUpdateOpportunityPlatform,
 } from "./routes/opportunities.js";
-import { handleConductResearch, handleListResearchSources } from "./routes/research.js";
+import {
+  handleConductResearch,
+  handleListResearchSources,
+  handleSynthesizeKnowledge,
+} from "./routes/research.js";
+import { handleReasoningAnalyze } from "./routes/reasoning.js";
 import { handleScienceAnalyze } from "./routes/science.js";
 import { handleCompileSubtitles, handleMediaPlan } from "./routes/media.js";
 import { handleExecuteCognitiveGoal, handleListCognitiveEngines } from "./routes/cognitive.js";
@@ -433,6 +438,8 @@ export function createWorkerRouter(): Router {
   // Unified Intelligence Ecosystem Specialist Endpoints (all owner-authenticated, zero-cost)
   router.get("/v1/research/sources", withDatabase(handleListResearchSources));
   router.post("/v1/research/query", withDatabase(handleConductResearch));
+  router.post("/v1/research/synthesize", withDatabase(handleSynthesizeKnowledge));
+  router.post("/v1/reasoning/analyze", withDatabase(handleReasoningAnalyze));
   router.post("/v1/science/analyze", withDatabase(handleScienceAnalyze));
   router.post("/v1/media/plan", withDatabase(handleMediaPlan));
   router.post("/v1/media/subtitles/compile", withDatabase(handleCompileSubtitles));

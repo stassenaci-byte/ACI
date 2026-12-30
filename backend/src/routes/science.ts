@@ -15,6 +15,9 @@ const VALID_OPS = new Set<ScienceOperation>([
   "spectrum",
   "statistics",
   "convert",
+  "solve_linear",
+  "find_root",
+  "minimize",
 ]);
 
 export async function handleScienceAnalyze(ctx: RouteContext): Promise<Response> {
@@ -29,7 +32,7 @@ export async function handleScienceAnalyze(ctx: RouteContext): Promise<Response>
     return jsonError(
       400,
       "INVALID_OPERATION",
-      "operation must be one of: evaluate, integrate, frequency, resonance, spectrum, statistics, convert."
+      "operation must be one of: evaluate, integrate, frequency, resonance, spectrum, statistics, convert, solve_linear, find_root, minimize."
     );
   }
 

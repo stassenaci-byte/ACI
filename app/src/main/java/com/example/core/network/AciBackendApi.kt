@@ -1363,6 +1363,42 @@ interface AciBackendApi {
     suspend fun cancelMicroworkerMcpAction(
         @Path("confirmationId") confirmationId: String
     ): Response<ResponseBody>
+
+    @GET("v1/research/sources")
+    suspend fun getResearchSources(): Response<ResearchSourcesResponseDto>
+
+    @POST("v1/research/query")
+    suspend fun runResearchQuery(
+        @Body request: ResearchQueryRequestDto
+    ): Response<ResearchQueryResponseDto>
+
+    @POST("v1/science/analyze")
+    suspend fun runScienceAnalyze(
+        @Body request: ScienceEvaluateRequestDto
+    ): Response<ResponseBody>
+
+    @POST("v1/media/plan")
+    suspend fun runMediaPlan(
+        @Body request: MediaPlanRequestDto
+    ): Response<ResponseBody>
+
+    @GET("v1/improvements/specialists")
+    suspend fun getEngineeringSpecialists(): Response<EngineeringSpecialistsListResponseDto>
+
+    @POST("v1/improvements/specialists")
+    suspend fun runEngineeringSpecialists(
+        @Body request: EngineeringSpecialistsRunRequestDto
+    ): Response<EngineeringSpecialistsRunResponseDto>
+
+    @POST("v1/creations/scaffold")
+    suspend fun scaffoldProject(
+        @Body request: ProjectScaffoldRequestDto
+    ): Response<ProjectScaffoldResponseDto>
+
+    @POST("v1/reasoning/analyze")
+    suspend fun runReasoningAnalyze(
+        @Body request: ReasoningAnalyzeRequestDto
+    ): Response<ResponseBody>
 }
 
 

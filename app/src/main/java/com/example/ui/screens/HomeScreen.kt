@@ -194,6 +194,7 @@ fun HomeScreen(
     onNavigateToImages: () -> Unit = {},
     onNavigateToMicroworker: () -> Unit = {},
     onNavigateToOpportunities: () -> Unit = {},
+    onNavigateToIntelligence: () -> Unit = {},
     selectedProvider: String = "auto",
     onSelectProvider: (String) -> Unit = {},
     openaiAllowedModels: List<String> = emptyList(),
@@ -438,6 +439,16 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .testTag("home_quick_access_row")
                     ) {
+                        item(key = "chip_intelligence") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onNavigateToIntelligence,
+                                label = { Text("Intelligence", maxLines = 1) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_chip_intelligence")
+                            )
+                        }
                         item(key = "chip_integrations") {
                             FilterChip(
                                 selected = false,

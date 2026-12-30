@@ -13,6 +13,10 @@ import {
   type LiveRetrievalAttempt,
   type LiveRetrievedItem,
 } from "./knowledge-freshness.js";
+import {
+  synthesizeKnowledgeGraph,
+  type KnowledgeSynthesisReport,
+} from "./knowledge-synthesis-engine.js";
 
 export type EvidenceClass =
   | "verified_primary"
@@ -57,6 +61,7 @@ export interface DeepResearchReport {
   attempts: LiveRetrievalAttempt[];
   deduplicated_count: number;
   quarantined_count: number;
+  synthesis: KnowledgeSynthesisReport;
   disclosure: string;
 }
 
@@ -72,20 +77,47 @@ export function clearResearchCache(): void {
 export function classifyEvidenceClass(sourceId: string): EvidenceClass {
   switch (sourceId) {
     case "github_releases":
+    case "github_repos":
     case "npm_registry":
+    case "pypi_registry":
+    case "crates_io":
+    case "maven_central":
+    case "osv_vulnerabilities":
+    case "nvd_cves":
+    case "deps_dev":
+    case "rubygems_org":
+    case "packagist_php":
+    case "mdn_docs":
+    case "rfc_editor":
     case "frankfurter_fx":
+    case "pubchem_compounds":
+    case "clinicaltrials_gov":
+    case "open_fda":
+    case "federal_register":
       return "verified_primary";
     case "world_bank_indicators":
+    case "open_meteo":
+    case "nominatim_osm":
+    case "usgs_earthquakes":
+    case "nasa_eonet":
+    case "gbif_biodiversity":
       return "official_statistics";
     case "europe_pmc":
     case "pubmed_esearch":
     case "crossref_works":
     case "openalex_works":
+    case "semantic_scholar":
+    case "doaj_journals":
+    case "zenodo_records":
       return "peer_reviewed_literature";
     case "arxiv_preprints":
       return "preprint_unreviewed";
     case "wikipedia_rest":
     case "wikidata_entities":
+    case "open_library":
+    case "rest_countries":
+    case "internet_archive":
+    case "open_food_facts":
       return "encyclopedic_reference";
     default:
       return "public_discussion";
@@ -203,7 +235,7 @@ export async function conductDeepResearch(
 ): Promise<DeepResearchReport> {
   const trimmed = query.trim().slice(0, 400);
   const nowMs = options.nowMs ?? Date.now();
-  const maxItems = Math.min(10, Math.max(1, options.maxItems ?? 10));
+  const maxItems = Math.min(20, Math.max(1, options.maxItems ?? 10));
   const cacheKey = `${trimmed.toLowerCase()}|${(options.requestedSources ?? []).slice().sort().join(",")}|${maxItems}`;
 
   if (!options.bypassCache) {
@@ -219,7 +251,7 @@ export async function conductDeepResearch(
 
   const raw = await retrieveLiveKnowledge(trimmed, {
     requestedSources: options.requestedSources,
-    maxItems: 10,
+    maxItems: Math.max(10, maxItems),
     fetchImpl: options.fetchImpl,
     nowMs,
     extraSecrets: options.extraSecrets,
@@ -293,6 +325,17 @@ export async function conductDeepResearch(
     );
   }
 
+  const synthesis = synthesizeKnowledgeGraph(
+    findings.map((f) => ({
+      id: f.id,
+      title: f.title,
+      summary: f.summary,
+      source_id: f.source_id,
+      evidence_class: f.evidence_class,
+      reliability_score: f.reliability_score,
+    }))
+  );
+
   const report: DeepResearchReport = {
     query: trimmed,
     generated_at: raw.currentUtcTime,
@@ -305,6 +348,7 @@ export async function conductDeepResearch(
     attempts: raw.attempts,
     deduplicated_count: deduplicatedCount,
     quarantined_count: raw.quarantinedCount,
+    synthesis,
     disclosure: raw.disclosure,
   };
 

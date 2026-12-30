@@ -301,6 +301,18 @@ class AciViewModel(
         }
     )
 
+    private val intelligenceHubController = IntelligenceHubController(
+        gateway = gateway,
+        scope = viewModelScope,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     private val _selectedChatProvider = MutableStateFlow("auto")
     val selectedChatProvider: StateFlow<String> = _selectedChatProvider.asStateFlow()
 
@@ -327,6 +339,7 @@ class AciViewModel(
     val microworkerMcpState = microworkerMcpController.state
     val imageStudioState = imageStudioController.state
     val opportunityState = opportunityController.state
+    val intelligenceHubState: StateFlow<IntelligenceHubState> = intelligenceHubController.state
     val aiUsage = imageStudioController.aiUsage
     val isLoadingAiUsage = imageStudioController.isLoadingAiUsage
     val isSavingAiSettings = imageStudioController.isSavingAiSettings
@@ -1718,6 +1731,33 @@ class AciViewModel(
     fun confirmMcpPendingAction(secondConfirmed: Boolean) =
         microworkerMcpController.confirmAndExecutePendingAction(secondConfirmed)
     fun dismissMcpPendingConfirmation() = microworkerMcpController.dismissPendingConfirmation()
+
+    fun selectIntelligenceHubTab(tab: IntelligenceHubTab) = intelligenceHubController.selectTab(tab)
+    fun refreshIntelligenceSources() = intelligenceHubController.refreshSources()
+    fun updateResearchQuery(value: String) = intelligenceHubController.updateResearchQuery(value)
+    fun runHubResearch() = intelligenceHubController.runResearch()
+    fun updateReasoningInput(value: String) = intelligenceHubController.updateReasoningInput(value)
+    fun updateBayesPrior(value: String) = intelligenceHubController.updateBayesPrior(value)
+    fun updateBayesSensitivity(value: String) = intelligenceHubController.updateBayesSensitivity(value)
+    fun updateBayesFalsePositive(value: String) = intelligenceHubController.updateBayesFalsePositive(value)
+    fun scanHubFallacies() = intelligenceHubController.scanFallacies()
+    fun decomposeHubGoal() = intelligenceHubController.decomposeReasoningGoal()
+    fun runHubBayes() = intelligenceHubController.runBayesianUpdate()
+    fun updateScienceExpression(value: String) = intelligenceHubController.updateScienceExpression(value)
+    fun updateScienceFrequency(value: String) = intelligenceHubController.updateScienceFrequency(value)
+    fun evaluateHubMath() = intelligenceHubController.evaluateMath()
+    fun analyzeHubFrequency() = intelligenceHubController.analyzeFrequency()
+    fun updateMediaTitle(value: String) = intelligenceHubController.updateMediaTitle(value)
+    fun updateMediaConcept(value: String) = intelligenceHubController.updateMediaConcept(value)
+    fun generateHubVideoPlan() = intelligenceHubController.generateVideoPlan()
+    fun generateHubMusicPlan() = intelligenceHubController.generateMusicPlan()
+    fun refreshHubSpecialists() = intelligenceHubController.refreshSpecialists()
+    fun updateSpecialistGoal(value: String) = intelligenceHubController.updateSpecialistGoal(value)
+    fun runHubSpecialists() = intelligenceHubController.runSpecialists()
+    fun updateScaffoldName(value: String) = intelligenceHubController.updateScaffoldName(value)
+    fun updateScaffoldGoal(value: String) = intelligenceHubController.updateScaffoldGoal(value)
+    fun updateScaffoldTemplate(template: String) = intelligenceHubController.updateScaffoldTemplate(template)
+    fun runHubScaffold() = intelligenceHubController.scaffold()
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

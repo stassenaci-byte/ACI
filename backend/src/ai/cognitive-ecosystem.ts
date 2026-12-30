@@ -3,12 +3,14 @@
  *
  * Brings every specialist engine in ACI under ONE versioned CognitiveEngine
  * contract coordinated by executeCognitivePlan():
- * - research.multi_source     (12 zero-cost public sources, ranking, conflict & gap analysis)
- * - images.public_search      (Openverse, Wikimedia Commons, NASA Images, Library of Congress)
- * - science.math_vibration    (Safe parser, integration, harmonics, resonance, DFT, stats, units)
- * - media.studio_plan         (Video storyboard/continuity bible, SRT/VTT, music theory)
- * - memory.retrieve           (Persistent D1 memory retrieval with injection quarantine)
- * - self_dev.*                (Existing 7 self-improvement adapters from cognitive-improvement.ts)
+ * - research.multi_source         (40 zero-cost public sources, ranking, conflict, gap & graph synthesis)
+ * - knowledge.graph_synthesis     (Entity extraction, BFS multi-hop paths, consensus, entropy)
+ * - reasoning.structured_analysis (Decomposition, 12-rule fallacy scan, Bayes, MCDA, Fermi, premortem)
+ * - images.public_search          (Openverse, Wikimedia Commons, NASA Images, Library of Congress)
+ * - science.math_vibration        (Safe parser, integration, harmonics, resonance, DFT, stats, linear/root/opt)
+ * - media.studio_plan             (Video storyboard/continuity bible, SRT/VTT, music theory)
+ * - memory.retrieve               (Persistent D1 memory retrieval with injection quarantine)
+ * - self_dev.*                    (Existing 7 self-improvement adapters from cognitive-improvement.ts)
  */
 import type { Env } from "../env.js";
 import { appendAuditEvent } from "../db/improvements.js";
@@ -28,6 +30,8 @@ import { createMediaStudioCognitiveEngine } from "./media-studio.js";
 import { retrieveRelevantMemoryContext } from "./memory-retrieval.js";
 import { createResearchCognitiveEngine } from "./research-engine.js";
 import { createScienceMathCognitiveEngine } from "./science-math-engine.js";
+import { createReasoningCognitiveEngine } from "./reasoning-engine.js";
+import { createKnowledgeSynthesisCognitiveEngine } from "./knowledge-synthesis-engine.js";
 import { analyzeArchitectureQuality } from "./architecture-analyzer.js";
 import { evaluateCodeQuality } from "./code-quality-analyzer.js";
 import { runEngineeringSpecialistPanel } from "./engineering-specialists.js";
@@ -168,6 +172,8 @@ export function createEcosystemCognitiveEngines(
 
   return [
     createResearchCognitiveEngine(fetchImpl),
+    createKnowledgeSynthesisCognitiveEngine(),
+    createReasoningCognitiveEngine(),
     imageSearchEngine,
     createScienceMathCognitiveEngine(),
     createMediaStudioCognitiveEngine(),

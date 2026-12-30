@@ -17,6 +17,7 @@
     <string name="nav_drawing">Drawing Studio</string>
     <string name="nav_images">Images</string>
     <string name="nav_opportunities">Earnings &amp; Tasks</string>
+    <string name="nav_intelligence">Intelligence</string>
 
     <!-- Content descriptions -->
     <string name="cd_settings">Open settings and backend controls</string>

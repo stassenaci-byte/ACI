@@ -7,6 +7,12 @@
  * current UTC time dynamically from the system clock.
  */
 import { detectPromptInjection, sanitizeSecretText } from "./improvement-safety.js";
+import {
+  EXTRA_FREE_OPEN_SOURCES,
+  EXTRA_OPEN_SOURCE_IDS,
+  runExtraOpenSourceConnector,
+  selectExtraSourcesForQuery,
+} from "./open-source-connectors.js";
 
 export type FreshnessStatus =
   | "current_verified"
@@ -198,6 +204,7 @@ export const FREE_LIVE_SOURCES: ReadonlyArray<LiveSourceDescriptor> = [
     host: "api.worldbank.org",
     reliabilityScore: 94,
   },
+  ...EXTRA_FREE_OPEN_SOURCES,
 ];
 
 const ALLOWED_HOSTS = new Set(FREE_LIVE_SOURCES.map((s) => s.host));
@@ -433,6 +440,7 @@ export function selectSourcesForQuery(query: string, requestedSources?: string[]
   if (/\b(?:gdp|population|inflation|world bank|economy|economic|unemployment|poverty|life expectancy|country statistics|development indicator)\b/i.test(query)) {
     chosen.push("world_bank_indicators");
   }
+  chosen.push(...selectExtraSourcesForQuery(query));
   return Array.from(new Set(chosen)).slice(0, FREE_LIVE_SOURCES.length);
 }
 
@@ -581,7 +589,7 @@ export async function retrieveLiveKnowledge(
   const clock = getTrustedSystemTime(options.nowMs);
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxItems = Math.min(10, Math.max(1, options.maxItems ?? 10));
+  const maxItems = Math.min(20, Math.max(1, options.maxItems ?? 10));
   const extraSecrets = options.extraSecrets ?? [];
   const trimmedQuery = query.trim();
   const isTimeSensitive = detectTimeSensitiveQuery(trimmedQuery);
@@ -1380,6 +1388,18 @@ export async function retrieveLiveKnowledge(
             retrievedAt: clock.epochMs,
           });
         }
+      } else if (EXTRA_OPEN_SOURCE_IDS.has(sourceId)) {
+        const extra = await runExtraOpenSourceConnector(sourceId, trimmedQuery, {
+          fetchImpl,
+          timeoutMs,
+          clock,
+          extraSecrets,
+          extractSafeText,
+          safeHttpsSourceUrl,
+        });
+        items.push(...extra.items);
+        quarantinedCount += extra.quarantined;
+        attempts.push(extra.attempt);
       }
     } catch (err) {
       const message = sanitizeSecretText(err instanceof Error ? err.message : String(err), extraSecrets).slice(0, 240);

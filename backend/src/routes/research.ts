@@ -47,3 +47,43 @@ export async function handleConductResearch(ctx: RouteContext): Promise<Response
 
   return jsonOk(report);
 }
+
+export async function handleSynthesizeKnowledge(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const parsed = await readJsonBody<{
+    documents?: Array<{
+      id?: string;
+      title?: string;
+      summary?: string;
+      source_id?: string;
+      evidence_class?: string;
+      reliability_score?: number;
+    }>;
+    concept_pairs?: Array<{ from: string; to: string }>;
+  }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const docs = Array.isArray(parsed.data.documents) ? parsed.data.documents : [];
+  if (docs.length === 0) {
+    return jsonError(400, "INVALID_DOCUMENTS", "documents must be a non-empty array.");
+  }
+
+  const { synthesizeKnowledgeGraph } = await import("../ai/knowledge-synthesis-engine.js");
+  const normalized = docs.slice(0, 60).map((d, i) => ({
+    id: String(d.id ?? `doc_${i + 1}`),
+    title: String(d.title ?? "").slice(0, 300),
+    summary: String(d.summary ?? "").slice(0, 2000),
+    source_id: String(d.source_id ?? `source_${i + 1}`).slice(0, 80),
+    evidence_class: typeof d.evidence_class === "string" ? d.evidence_class : undefined,
+    reliability_score: typeof d.reliability_score === "number" ? d.reliability_score : undefined,
+  }));
+  const pairs = Array.isArray(parsed.data.concept_pairs)
+    ? parsed.data.concept_pairs
+        .filter((p) => typeof p?.from === "string" && typeof p?.to === "string")
+        .slice(0, 8)
+    : undefined;
+
+  return jsonOk(synthesizeKnowledgeGraph(normalized, { conceptPairs: pairs }));
+}

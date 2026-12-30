@@ -614,6 +614,196 @@ export function convertScientificUnit(
   };
 }
 
+export function solveLinearSystem(matrixA: number[][], vectorB: number[]): {
+  solution: number[];
+  dimension: number;
+  max_residual: number;
+  method: "gaussian_elimination_partial_pivot";
+} {
+  const n = matrixA.length;
+  if (n < 1 || n > 32) {
+    throw new Error("Matrix dimension must be between 1 and 32.");
+  }
+  if (vectorB.length !== n) {
+    throw new Error("Vector b length must match matrix A row count.");
+  }
+  const aug = matrixA.map((row, i) => {
+    if (!Array.isArray(row) || row.length !== n) {
+      throw new Error(`Row ${i} must have exactly ${n} numeric entries.`);
+    }
+    return [...row.map(Number), Number(vectorB[i])];
+  });
+  for (const r of aug) {
+    if (r.some((v) => !Number.isFinite(v))) {
+      throw new Error("Matrix A and vector b must contain only finite numbers.");
+    }
+  }
+
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    for (let row = col + 1; row < n; row++) {
+      if (Math.abs(aug[row]![col]!) > Math.abs(aug[pivotRow]![col]!)) {
+        pivotRow = row;
+      }
+    }
+    if (Math.abs(aug[pivotRow]![col]!) < 1e-12) {
+      throw new Error("Matrix is singular or nearly singular; no unique solution exists.");
+    }
+    if (pivotRow !== col) {
+      const tmp = aug[col]!;
+      aug[col] = aug[pivotRow]!;
+      aug[pivotRow] = tmp;
+    }
+    const pivot = aug[col]![col]!;
+    for (let row = col + 1; row < n; row++) {
+      const factor = aug[row]![col]! / pivot;
+      for (let j = col; j <= n; j++) {
+        aug[row]![j] = aug[row]![j]! - factor * aug[col]![j]!;
+      }
+    }
+  }
+
+  const x = new Array<number>(n).fill(0);
+  for (let row = n - 1; row >= 0; row--) {
+    let sum = aug[row]![n]!;
+    for (let col = row + 1; col < n; col++) {
+      sum -= aug[row]![col]! * x[col]!;
+    }
+    x[row] = sum / aug[row]![row]!;
+  }
+
+  let maxResidual = 0;
+  for (let i = 0; i < n; i++) {
+    let ax = 0;
+    for (let j = 0; j < n; j++) ax += Number(matrixA[i]![j]) * x[j]!;
+    maxResidual = Math.max(maxResidual, Math.abs(ax - Number(vectorB[i])));
+  }
+
+  return {
+    solution: x.map((v) => Math.round(v * 1e9) / 1e9),
+    dimension: n,
+    max_residual: Math.round(maxResidual * 1e12) / 1e12,
+    method: "gaussian_elimination_partial_pivot",
+  };
+}
+
+export function findRootBisection(
+  expression: string,
+  a: number,
+  b: number,
+  tolerance = 1e-9,
+  maxIterations = 100
+): {
+  root: number;
+  residual: number;
+  iterations: number;
+  interval: [number, number];
+  converged: boolean;
+} {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a >= b) {
+    throw new Error("Bracket must satisfy finite a < b.");
+  }
+  const tol = Math.max(1e-12, Math.min(1e-2, tolerance));
+  const maxIter = Math.max(5, Math.min(200, Math.round(maxIterations)));
+  let lo = a;
+  let hi = b;
+  let flo = evaluateMathExpression(expression, { x: lo });
+  const fhi = evaluateMathExpression(expression, { x: hi });
+  if (Math.abs(flo) <= tol) {
+    return { root: lo, residual: flo, iterations: 0, interval: [lo, hi], converged: true };
+  }
+  if (Math.abs(fhi) <= tol) {
+    return { root: hi, residual: fhi, iterations: 0, interval: [lo, hi], converged: true };
+  }
+  if (flo * fhi > 0) {
+    throw new Error("Function values at bracket endpoints must have opposite signs (f(a) * f(b) < 0).");
+  }
+
+  let mid = lo;
+  let fmid = flo;
+  let iter = 0;
+  for (iter = 1; iter <= maxIter; iter++) {
+    mid = (lo + hi) / 2;
+    fmid = evaluateMathExpression(expression, { x: mid });
+    if (Math.abs(fmid) <= tol || (hi - lo) / 2 <= tol) {
+      return {
+        root: Math.round(mid * 1e9) / 1e9,
+        residual: Math.round(fmid * 1e12) / 1e12,
+        iterations: iter,
+        interval: [lo, hi],
+        converged: true,
+      };
+    }
+    if (flo * fmid < 0) {
+      hi = mid;
+    } else {
+      lo = mid;
+      flo = fmid;
+    }
+  }
+  return {
+    root: Math.round(mid * 1e9) / 1e9,
+    residual: Math.round(fmid * 1e12) / 1e12,
+    iterations: iter - 1,
+    interval: [lo, hi],
+    converged: false,
+  };
+}
+
+export function minimizeGoldenSection(
+  expression: string,
+  a: number,
+  b: number,
+  tolerance = 1e-7,
+  maxIterations = 120
+): {
+  x_min: number;
+  f_min: number;
+  iterations: number;
+  interval_width: number;
+  method: "golden_section_search";
+} {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a >= b) {
+    throw new Error("Search interval must satisfy finite a < b.");
+  }
+  const tol = Math.max(1e-10, Math.min(1e-2, tolerance));
+  const maxIter = Math.max(5, Math.min(250, Math.round(maxIterations)));
+  const invPhi = (Math.sqrt(5) - 1) / 2;
+  let lo = a;
+  let hi = b;
+  let c = hi - invPhi * (hi - lo);
+  let d = lo + invPhi * (hi - lo);
+  let fc = evaluateMathExpression(expression, { x: c });
+  let fd = evaluateMathExpression(expression, { x: d });
+  let iter = 0;
+
+  while (Math.abs(hi - lo) > tol && iter < maxIter) {
+    iter += 1;
+    if (fc < fd) {
+      hi = d;
+      d = c;
+      fd = fc;
+      c = hi - invPhi * (hi - lo);
+      fc = evaluateMathExpression(expression, { x: c });
+    } else {
+      lo = c;
+      c = d;
+      fc = fd;
+      d = lo + invPhi * (hi - lo);
+      fd = evaluateMathExpression(expression, { x: d });
+    }
+  }
+  const xMin = (lo + hi) / 2;
+  const fMin = evaluateMathExpression(expression, { x: xMin });
+  return {
+    x_min: Math.round(xMin * 1e8) / 1e8,
+    f_min: Math.round(fMin * 1e8) / 1e8,
+    iterations: iter,
+    interval_width: Math.round((hi - lo) * 1e10) / 1e10,
+    method: "golden_section_search",
+  };
+}
+
 export type ScienceOperation =
   | "evaluate"
   | "integrate"
@@ -621,7 +811,10 @@ export type ScienceOperation =
   | "resonance"
   | "spectrum"
   | "statistics"
-  | "convert";
+  | "convert"
+  | "solve_linear"
+  | "find_root"
+  | "minimize";
 
 export function runScienceMathOperation(
   operation: ScienceOperation,
@@ -712,6 +905,42 @@ export function runScienceMathOperation(
         ),
       };
     }
+    case "solve_linear": {
+      const matrix = Array.isArray(payload.matrix_a ?? payload.matrixA)
+        ? ((payload.matrix_a ?? payload.matrixA) as number[][])
+        : [];
+      const vector = Array.isArray(payload.vector_b ?? payload.vectorB)
+        ? ((payload.vector_b ?? payload.vectorB) as number[])
+        : [];
+      return {
+        operation,
+        ...solveLinearSystem(matrix, vector),
+      };
+    }
+    case "find_root": {
+      return {
+        operation,
+        ...findRootBisection(
+          String(payload.expression ?? ""),
+          Number(payload.a),
+          Number(payload.b),
+          typeof payload.tolerance === "number" ? payload.tolerance : undefined,
+          typeof payload.max_iterations === "number" ? payload.max_iterations : undefined
+        ),
+      };
+    }
+    case "minimize": {
+      return {
+        operation,
+        ...minimizeGoldenSection(
+          String(payload.expression ?? ""),
+          Number(payload.a),
+          Number(payload.b),
+          typeof payload.tolerance === "number" ? payload.tolerance : undefined,
+          typeof payload.max_iterations === "number" ? payload.max_iterations : undefined
+        ),
+      };
+    }
     default:
       throw new Error(`Unsupported science/math operation: "${String(operation)}".`);
   }
@@ -721,7 +950,7 @@ export function createScienceMathCognitiveEngine(): CognitiveEngine<Record<strin
   return {
     descriptor: {
       id: "science.math_vibration",
-      version: "1.0.0",
+      version: "1.2.0",
       capabilities: [
         "math_evaluation",
         "numerical_integration",
@@ -730,6 +959,9 @@ export function createScienceMathCognitiveEngine(): CognitiveEngine<Record<strin
         "dft_spectral_analysis",
         "statistics_regression",
         "unit_conversion",
+        "linear_system_solver",
+        "root_finding",
+        "numerical_optimization",
       ],
       status: "ready",
     },

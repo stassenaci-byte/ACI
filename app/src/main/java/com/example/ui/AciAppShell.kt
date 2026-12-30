@@ -73,6 +73,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ImageStudioScreen
 import com.example.ui.screens.IncomeScreen
 import com.example.ui.screens.IntegrationsScreen
+import com.example.ui.screens.IntelligenceHubScreen
 import com.example.ui.screens.KnowledgeScreen
 import com.example.ui.screens.MicroworkerScreen
 import com.example.ui.screens.OpportunityDashboardScreen
@@ -101,6 +102,7 @@ object AciRoutes {
     const val ROUTE_DRAWING = "drawing"
     const val ROUTE_IMAGES = "images"
     const val ROUTE_OPPORTUNITIES = "opportunities"
+    const val ROUTE_INTELLIGENCE = "intelligence"
 }
 
 private data class TopLevelDestination(
@@ -164,7 +166,8 @@ fun AciAppShell(viewModel: AciViewModel) {
         currentRoute == AciRoutes.ROUTE_MICROWORKER ||
         currentRoute == AciRoutes.ROUTE_DRAWING ||
         currentRoute == AciRoutes.ROUTE_IMAGES ||
-        currentRoute == AciRoutes.ROUTE_OPPORTUNITIES
+        currentRoute == AciRoutes.ROUTE_OPPORTUNITIES ||
+        currentRoute == AciRoutes.ROUTE_INTELLIGENCE
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -206,6 +209,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val microworkerMcpState by viewModel.microworkerMcpState.collectAsStateWithLifecycle()
     val imageStudioState by viewModel.imageStudioState.collectAsStateWithLifecycle()
     val opportunityState by viewModel.opportunityState.collectAsStateWithLifecycle()
+    val intelligenceHubState by viewModel.intelligenceHubState.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(opportunityState.alerts) {
         if (opportunityState.alerts.any { !it.isRead }) {
             com.example.core.notifications.OpportunityNotifier.dispatchNewAlerts(context, opportunityState.alerts)
@@ -274,6 +278,12 @@ fun AciAppShell(viewModel: AciViewModel) {
         viewModel.refreshOpportunities()
     }
 
+    fun openIntelligenceHub() {
+        navController.navigate(AciRoutes.ROUTE_INTELLIGENCE) { launchSingleTop = true }
+        viewModel.refreshIntelligenceSources()
+        viewModel.refreshHubSpecialists()
+    }
+
     val topTitle = when (currentRoute) {
         AciRoutes.ROUTE_HOME -> "ACI"
         AciRoutes.ROUTE_FILES -> stringResource(R.string.nav_files)
@@ -289,6 +299,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_DRAWING -> stringResource(R.string.nav_drawing)
         AciRoutes.ROUTE_IMAGES -> stringResource(R.string.nav_images)
         AciRoutes.ROUTE_OPPORTUNITIES -> stringResource(R.string.nav_opportunities)
+        AciRoutes.ROUTE_INTELLIGENCE -> stringResource(R.string.nav_intelligence)
         else -> "ACI"
     }
 
@@ -476,6 +487,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 },
                                 onNavigateToMicroworker = { openMicroworker() },
                                 onNavigateToOpportunities = { openOpportunities() },
+                                onNavigateToIntelligence = { openIntelligenceHub() },
                                 selectedProvider = selectedChatProvider,
                                 onSelectProvider = viewModel::selectChatProvider,
                                 openaiAllowedModels = aiUsage.openaiAllowedModels,
@@ -853,6 +865,40 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     viewModel.attachImageCandidateToPrompt(candidate)
                                     navigateTopLevel(AciRoutes.ROUTE_HOME)
                                 },
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_INTELLIGENCE) {
+                            IntelligenceHubScreen(
+                                connectionState = connectionState,
+                                state = intelligenceHubState,
+                                onSelectTab = viewModel::selectIntelligenceHubTab,
+                                onRefreshSources = viewModel::refreshIntelligenceSources,
+                                onResearchQueryChange = viewModel::updateResearchQuery,
+                                onRunResearch = viewModel::runHubResearch,
+                                onReasoningInputChange = viewModel::updateReasoningInput,
+                                onBayesPriorChange = viewModel::updateBayesPrior,
+                                onBayesSensitivityChange = viewModel::updateBayesSensitivity,
+                                onBayesFalsePositiveChange = viewModel::updateBayesFalsePositive,
+                                onScanFallacies = viewModel::scanHubFallacies,
+                                onDecomposeGoal = viewModel::decomposeHubGoal,
+                                onRunBayes = viewModel::runHubBayes,
+                                onScienceExpressionChange = viewModel::updateScienceExpression,
+                                onScienceFrequencyChange = viewModel::updateScienceFrequency,
+                                onEvaluateMath = viewModel::evaluateHubMath,
+                                onAnalyzeFrequency = viewModel::analyzeHubFrequency,
+                                onMediaTitleChange = viewModel::updateMediaTitle,
+                                onMediaConceptChange = viewModel::updateMediaConcept,
+                                onGenerateVideoPlan = viewModel::generateHubVideoPlan,
+                                onGenerateMusicPlan = viewModel::generateHubMusicPlan,
+                                onRefreshSpecialists = viewModel::refreshHubSpecialists,
+                                onSpecialistGoalChange = viewModel::updateSpecialistGoal,
+                                onRunSpecialists = viewModel::runHubSpecialists,
+                                onScaffoldNameChange = viewModel::updateScaffoldName,
+                                onScaffoldGoalChange = viewModel::updateScaffoldGoal,
+                                onScaffoldTemplateChange = viewModel::updateScaffoldTemplate,
+                                onScaffoldProject = viewModel::runHubScaffold,
                                 onNavigateToSettings = { openSettings() }
                             )
                         }
