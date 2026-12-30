@@ -285,7 +285,13 @@ test("non_wikipedia image search skips Wikimedia and falls back to NASA and Libr
     const u = String(input);
     if (u.includes("api.openverse.org")) {
       providers.push("openverse");
-      return new Response("Rate limited", { status: 429 });
+      return new Response(JSON.stringify({ results: [{
+        id: "wm-mirror-1", title: "Wikimedia mirrored nebula",
+        url: "https://upload.wikimedia.org/wikipedia/commons/nebula.jpg",
+        thumbnail: "https://upload.wikimedia.org/wikipedia/commons/thumb/nebula.jpg",
+        foreign_landing_url: "https://commons.wikimedia.org/wiki/File:Nebula.jpg",
+        source: "Wikimedia Commons", license: "cc0", license_version: "1.0"
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (u.includes("images-api.nasa.gov")) {
       providers.push("nasa");
