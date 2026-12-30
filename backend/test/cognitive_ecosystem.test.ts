@@ -343,3 +343,15 @@ test("unified Cognitive Core coordinates specialist engines end-to-end and mount
   const mediaBody = (await mediaRes.json()) as { rendered_video_included: boolean };
   assert.equal(mediaBody.rendered_video_included, false);
 });
+
+
+test("every general objective receives a structured reasoning pass", async () => {
+  const { env, ownerId } = await bootstrapSession();
+  const result = await executeEcosystemGoal(env, ownerId, {
+    objective: "Help me organize a practical learning plan for a new subject",
+  });
+  assert.equal(result.report.status, "completed");
+  assert.ok(result.plan.steps.some((step) => step.id === "reasoning" && step.engineId === "reasoning.structured_analysis"));
+  assert.ok(result.report.completedStepIds.includes("reasoning"));
+  assert.ok(result.report.completedStepIds.includes("memory"));
+});

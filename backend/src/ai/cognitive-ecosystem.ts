@@ -194,6 +194,40 @@ export function listEcosystemEngineDescriptors(env: Env): CognitiveEngineDescrip
  * Deterministic goal-to-plan decomposer that routes natural-language objectives
  * across specialist engines inside one unified CognitivePlan.
  */
+export type CognitiveObjectiveDomain =
+  | "business"
+  | "research"
+  | "visual"
+  | "mathematics"
+  | "video"
+  | "music"
+  | "engineering"
+  | "creation";
+
+/**
+ * Broad, deterministic first-pass domain detection. This is deliberately
+ * multi-label: a goal can require research + engineering + creation rather
+ * than being forced into one narrow task category. Specialist execution still
+ * validates its own inputs and permissions.
+ */
+const OBJECTIVE_DOMAIN_SIGNALS: Record<CognitiveObjectiveDomain, RegExp> = {
+  business: /\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation)|customers?|marketplace)\b/i,
+  research: /\b(?:research|study|investigate|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|explain|learn|what is|who is|sources?|literature review)\b/i,
+  visual: /\b(?:image|images|photo|photos|photograph|photographs|picture|pictures|illustration|artwork|visual|diagram|logo|thumbnail|wallpaper|draw|painting)\b/i,
+  mathematics: /\b(?:calculate|compute|equation|integral|derivative|algebra|geometry|statistics|resonance|vibration|spectrum|dft|fft|convert|\d+(?:\.\d+)?\s*hz)\b/i,
+  video: /\b(?:video|film|storyboard|scene breakdown|shot list|animation|motion graphics|clip|movie)\b/i,
+  music: /\b(?:music|compose|composition|chord progression|melody|harmony|bpm|soundtrack|audio|song|instrument)\b/i,
+  engineering: /\b(?:code|coding|program|software|app|android|website|api|backend|database|debug|bug|fix|repair|error|crash|broken|issue|compile|refactor|deploy|repository|function|typescript|kotlin|python|sql)\b/i,
+  creation: /\b(?:build|create|develop|launch|prototype|write|draft|design|compose|generate|produce|make)\b/i,
+};
+
+export function classifyCognitiveObjectiveDomains(objective: string): CognitiveObjectiveDomain[] {
+  const clean = objective.trim();
+  if (!clean) return [];
+  return (Object.keys(OBJECTIVE_DOMAIN_SIGNALS) as CognitiveObjectiveDomain[])
+    .filter((domain) => OBJECTIVE_DOMAIN_SIGNALS[domain].test(clean));
+}
+
 export function decomposeGoalIntoCognitivePlan(params: {
   ownerId: string;
   objective: string;
@@ -218,23 +252,30 @@ export function decomposeGoalIntoCognitivePlan(params: {
     });
 
     const lower = objective.toLowerCase();
+    const domains = new Set(classifyCognitiveObjectiveDomains(objective));
+
+    // Every objective receives a structured reasoning pass, not only objectives
+    // that happen to match a specialist keyword. Domain-specific engines below
+    // add evidence or creation work when their capabilities are relevant.
+    steps.push({
+      id: "reasoning",
+      engineId: "reasoning.structured_analysis",
+      input: { operation: "decompose", goal: objective },
+      dependsOn: ["memory"],
+    });
 
     // Self-employment goals are first-class cognitive workflows: ground the
     // opportunity, decompose the work, and obtain an engineering feasibility
     // review before any optional product build. These steps are analysis-only;
     // publishing, spending, contracts, and external submissions remain gated.
-    const selfEmploymentGoal = /\b(?:self[- ]employment|freelanc(?:e|ing|er)|earn(?:ing)? income|make money|business opportunity|side hustle|client work|microtask|gig work|sell services|monetiz(?:e|ation))\b/.test(lower);
+    const selfEmploymentGoal = domains.has("business");
     if (selfEmploymentGoal) {
       steps.push({
         id: "research",
         engineId: "research.multi_source",
         input: { query: objective, maxItems: 12 },
       });
-      steps.push({
-        id: "reasoning",
-        engineId: "reasoning.structured_analysis",
-        input: { operation: "decompose", goal: objective },
-      });
+
       steps.push({
         id: "specialists",
         engineId: "engineering.specialists",
@@ -257,7 +298,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
       }
     }
 
-    if (!selfEmploymentGoal && /\b(?:research|study|paper|evidence|compare|statistics|gdp|population|pubmed|arxiv|latest|history|what is|who is)\b/.test(lower)) {
+    if (!selfEmploymentGoal && domains.has("research")) {
       steps.push({
         id: "research",
         engineId: "research.multi_source",
@@ -265,7 +306,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
       });
     }
 
-    if (/\b(?:image|photo|picture|visual|nasa|commons|gallery)\b/.test(lower)) {
+    if (domains.has("visual")) {
       steps.push({
         id: "images",
         engineId: "images.public_search",
@@ -283,7 +324,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
           frequency_hz: Number.parseFloat(hzMatch[1]!),
         },
       });
-    } else if (/\b(?:calculate|compute|equation|integral|resonance|vibration|spectrum|dft|convert)\b/.test(lower)) {
+    } else if (domains.has("mathematics")) {
       const exprMatch = objective.match(/(?:calculate|compute)\s+([0-9+\-*/^().\s]+)$/i);
       if (exprMatch?.[1]) {
         steps.push({
@@ -297,7 +338,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
       }
     }
 
-    if (/\b(?:storyboard|video plan|film script|scene breakdown|shot list)\b/.test(lower)) {
+    if (domains.has("video")) {
       steps.push({
         id: "media_video",
         engineId: "media.studio_plan",
@@ -308,7 +349,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
           sceneCount: 4,
         },
       });
-    } else if (/\b(?:chord progression|music theory|compose|bpm|scale notes)\b/.test(lower)) {
+    } else if (domains.has("music")) {
       steps.push({
         id: "media_music",
         engineId: "media.studio_plan",
@@ -320,6 +361,34 @@ export function decomposeGoalIntoCognitivePlan(params: {
           bars: 4,
         },
       });
+    }
+
+    // Engineering is a first-class domain, not a side effect of self-employment.
+    // Route ordinary software goals to the specialist panel and scaffold only
+    // when the owner explicitly asks to build/create/develop a software artifact.
+    if (!selfEmploymentGoal && domains.has("engineering")) {
+      steps.push({
+        id: "specialists",
+        engineId: "engineering.specialists",
+        input: { goal: objective },
+        dependsOn: ["reasoning"],
+      });
+      if (domains.has("creation") && /\b(?:build|create|develop|prototype|launch)\b/.test(lower)) {
+        steps.push({
+          id: "project_scaffold",
+          engineId: "creation.project_scaffold",
+          input: {
+            name: objective.slice(0, 72),
+            goal: objective,
+            template: /\b(?:android|mobile)\b/.test(lower)
+              ? "android_compose"
+              : /\b(?:website|web app|web platform)\b/.test(lower)
+                ? "web_ts"
+                : "cloudflare_worker_api",
+          },
+          dependsOn: ["specialists"],
+        });
+      }
     }
   }
 
