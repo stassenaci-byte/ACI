@@ -4,6 +4,7 @@ import {
   type ArtifactFormat,
   type ArtifactGenerationSpec,
 } from "../creations/generators.js";
+import { scaffoldSoftwareProject, type ProjectTemplateKind } from "../ai/project-scaffolder.js";
 import {
   getCreationArtifactD1,
   listCreationArtifactsMetaD1,
@@ -585,3 +586,53 @@ export async function handleDeleteCreation(ctx: RouteContext): Promise<Response>
     throw err;
   }
 }
+
+const VALID_PROJECT_TEMPLATES = new Set<ProjectTemplateKind>([
+  "cloudflare_worker_api",
+  "web_ts",
+  "android_compose",
+  "cli_library",
+]);
+
+export async function handleScaffoldProject(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const parsed = await readJsonBody(ctx.request);
+    if (!parsed.ok) {
+      return jsonError(400, "INVALID_JSON", parsed.error);
+    }
+    const body = parsed.data;
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const goal = typeof body.goal === "string" ? body.goal.trim() : "";
+    const rawTemplate = typeof body.template === "string" ? body.template.trim() : "cloudflare_worker_api";
+
+    if (!name) {
+      return jsonError(400, "INVALID_INPUT", "Project name is required.");
+    }
+    if (!goal) {
+      return jsonError(400, "INVALID_INPUT", "Project goal is required.");
+    }
+    if (!VALID_PROJECT_TEMPLATES.has(rawTemplate as ProjectTemplateKind)) {
+      return jsonError(
+        400,
+        "INVALID_TEMPLATE",
+        "template must be one of: cloudflare_worker_api, web_ts, android_compose, cli_library."
+      );
+    }
+
+    const result = scaffoldSoftwareProject({
+      name,
+      goal,
+      template: rawTemplate as ProjectTemplateKind,
+      version: typeof body.version === "string" ? body.version : undefined,
+    });
+    return jsonOk(result, 201);
+  } catch (err) {
+    const mapped = mapCreationR2Error(err);
+    if (mapped) return mapped;
+    throw err;
+  }
+}
+

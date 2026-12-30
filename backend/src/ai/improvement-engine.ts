@@ -61,6 +61,7 @@ import {
   loadLatestValidatedCodePatches,
   saveCodePatches,
 } from "./improvement-repair.js";
+import { evaluateCodeQuality } from "./code-quality-analyzer.js";
 import {
   buildIsolatedBranchName,
   detectPromptInjection,
@@ -1429,12 +1430,19 @@ export async function generateAndValidateCodeChange(
   });
   const testGuard = evaluatePatchForTestWeakening(candidateChanges, originalContentByPath);
   const depFindings = reviewDependencyAndScriptChanges(candidateChanges, originalContentByPath);
+  const qualityReport = evaluateCodeQuality(candidateChanges, originalContentByPath);
+  const qualityMappedFindings = qualityReport.findings.map((f) => ({
+    rule: `quality_${f.rule}`,
+    severity: (f.severity === "error" ? "error" : f.severity === "warning" ? "warning" : "info") as "critical" | "error" | "warning" | "info",
+    path: f.path,
+    message: f.message,
+  }));
   const depBlocked = depFindings.some((f) => f.severity === "critical" || f.severity === "error");
-  const combinedFindings = [...safety.findings, ...depFindings, ...testGuard.findings];
+  const combinedFindings = [...safety.findings, ...depFindings, ...testGuard.findings, ...qualityMappedFindings];
   const combinedStatus: "passed" | "flagged" | "blocked" =
-    safety.status === "blocked" || testGuard.status === "blocked" || depBlocked
+    safety.status === "blocked" || testGuard.status === "blocked" || depBlocked || qualityReport.status === "blocked"
       ? "blocked"
-      : safety.status === "flagged" || testGuard.status === "flagged" || depFindings.length > 0
+      : safety.status === "flagged" || testGuard.status === "flagged" || depFindings.length > 0 || qualityReport.status === "flagged"
       ? "flagged"
       : "passed";
 
@@ -2064,7 +2072,32 @@ export async function runMissionSchedulerStep(
         fetchImpl: options?.fetchImpl,
       });
       if (gen.safetyStatus === "blocked") {
-        return pauseForGate(`Generated code was blocked by safety guardrails for "${proposal.title}".`);
+        const blockMsg = `Generated code was blocked by safety/quality guardrails for "${proposal.title}".`;
+        await env.DB
+          .prepare(
+            `UPDATE improvement_tasks
+             SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
+                 last_error = ?, checkpoint_json = ?, updated_at = ?
+             WHERE id = ? AND owner_id = ?`
+          )
+          .bind(
+            blockMsg,
+            JSON.stringify({ stage: "generate_code", blocker_class: "blocked_safety", safety_status: "blocked" }),
+            now,
+            task.id,
+            ownerId
+          )
+          .run();
+        await updateProposalStatusAndPlan(env.DB, { ownerId, proposalId: task.proposal_id, status: "blocked" });
+        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        await setMissionStatus(env.DB, ownerId, missionId, "paused", blockMsg, now);
+        return {
+          status: "blocked_safety",
+          taskId: task.id,
+          proposalId: task.proposal_id,
+          conflictFiles: [],
+          message: blockMsg,
+        };
       }
       await enqueueNext("submit_pr", proposal.target_files);
       stageNote = `Generated and safety-validated ${gen.files.length} file(s) on ${gen.branchName}.`;
@@ -2093,7 +2126,7 @@ export async function runMissionSchedulerStep(
             )
             .bind(
               `CI remained "${ci.overallStatus}" after ${task.attempt_count} attempt(s): ${ci.failingStepSummary}`,
-              JSON.stringify({ stage: "verify", ci_status: ci.overallStatus, exhausted: true }),
+              JSON.stringify({ stage: "verify", blocker_class: "blocked_repair", ci_status: ci.overallStatus, exhausted: true }),
               now,
               task.id,
               ownerId
@@ -2104,8 +2137,8 @@ export async function runMissionSchedulerStep(
             env.DB,
             ownerId,
             missionId,
-            "awaiting_approval",
-            `CI stayed ${ci.overallStatus}; owner review required.`,
+            "paused",
+            `CI stayed ${ci.overallStatus} after ${task.attempt_count} attempt(s); paused (blocked_repair, not awaiting owner approval).`,
             now
           );
           return {
@@ -2113,7 +2146,7 @@ export async function runMissionSchedulerStep(
             taskId: task.id,
             proposalId: task.proposal_id,
             conflictFiles: [],
-            message: `CI remained ${ci.overallStatus} after max attempts; paused for owner review.`,
+            message: `CI remained ${ci.overallStatus} after max attempts; paused as blocked_repair.`,
           };
         }
         await env.DB
@@ -2378,6 +2411,7 @@ export async function runAutonomousAssessmentCycle(
     cooldownMs?: number;
     useAi?: boolean;
     files?: RepoManifestFile[];
+    repoHeadSha?: string | null;
     fetchImpl?: typeof fetch;
     nowMs?: number;
   }
@@ -2389,7 +2423,72 @@ export async function runAutonomousAssessmentCycle(
   const existingMissions = await listMissions(env.DB, ownerId);
   const activeMissionCount = existingMissions.filter((m) => m.status === "active").length;
 
+  const scheduleTopEligibleProposal = async (): Promise<{ missionCreatedId: string | null; missionProposalId: string | null }> => {
+    if (activeMissionCount >= limits.maxConcurrency) {
+      return { missionCreatedId: null, missionProposalId: null };
+    }
+    const openProposalRes = await env.DB
+      .prepare(
+        `SELECT DISTINCT proposal_id FROM improvement_tasks
+         WHERE owner_id = ? AND status IN ('queued', 'running', 'retry_scheduled', 'awaiting_approval')`
+      )
+      .bind(ownerId)
+      .all<{ proposal_id: string }>();
+    const busyProposalIds = new Set(openProposalRes.results.map((r) => r.proposal_id));
+
+    const discovered = await listProposals(env.DB, ownerId, {
+      status: "discovered",
+      limit: 25,
+    });
+    const topEligible = discovered.find(
+      (p) =>
+        !busyProposalIds.has(p.id) &&
+        (p.priority_score >= DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD ||
+          p.severity === "high" ||
+          p.severity === "critical")
+    );
+    if (!topEligible) {
+      return { missionCreatedId: null, missionProposalId: null };
+    }
+    const mission = await createMission(env.DB, {
+      ownerId,
+      title: `Auto-plan: ${topEligible.title}`.slice(0, 140),
+      objective: `Continuously discovered ${topEligible.severity} ${topEligible.category} finding. Plan safely before any code change or owner approval.`,
+      priority: topEligible.priority_score,
+      concurrencyLimit: 1,
+      maxRetries: limits.maxRetries,
+      now,
+    });
+    await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: topEligible.id,
+      taskType: "plan",
+      priority: topEligible.priority_score,
+      targetFiles: topEligible.target_files,
+      maxAttempts: Math.max(1, limits.maxRetries + 1),
+      now,
+    });
+    return { missionCreatedId: mission.id, missionProposalId: topEligible.id };
+  };
+
   if (!options?.force) {
+    // 1. Prioritize scheduling already-discovered eligible work before running another scan.
+    const backlogScheduled = await scheduleTopEligibleProposal();
+    if (backlogScheduled.missionCreatedId) {
+      return {
+        ranAnalysis: false,
+        skippedReason: "Prioritized existing eligible discovered proposal before re-scanning repository.",
+        proposalsCreated: 0,
+        proposalsDeduplicated: 0,
+        missionCreatedId: backlogScheduled.missionCreatedId,
+        missionProposalId: backlogScheduled.missionProposalId,
+        cooldownRemainingMs: 0,
+        activeMissionCount: activeMissionCount + 1,
+      };
+    }
+
+    // 2. Skip redundant scan when cooldown is still active.
     const lastRow = await env.DB
       .prepare(
         `SELECT created_at FROM improvement_audit_events
@@ -2410,6 +2509,31 @@ export async function runAutonomousAssessmentCycle(
         cooldownRemainingMs: cooldownMs - (now - Number(lastRow.created_at)),
         activeMissionCount,
       };
+    }
+
+    // 3. Skip redundant scan when repository HEAD commit SHA has not changed.
+    if (options?.repoHeadSha && options.repoHeadSha.trim().length > 0) {
+      const lastSnap = await env.DB
+        .prepare(
+          `SELECT commit_sha FROM improvement_repo_snapshots
+           WHERE owner_id = ? AND commit_sha IS NOT NULL
+           ORDER BY analyzed_at DESC
+           LIMIT 1`
+        )
+        .bind(ownerId)
+        .first<{ commit_sha: string }>();
+      if (lastSnap?.commit_sha && lastSnap.commit_sha === options.repoHeadSha.trim()) {
+        return {
+          ranAnalysis: false,
+          skippedReason: `Repository commit ${options.repoHeadSha.trim().slice(0, 10)} unchanged since last analyzed snapshot.`,
+          proposalsCreated: 0,
+          proposalsDeduplicated: 0,
+          missionCreatedId: null,
+          missionProposalId: null,
+          cooldownRemainingMs: 0,
+          activeMissionCount,
+        };
+      }
     }
   }
 

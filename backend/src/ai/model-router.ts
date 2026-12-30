@@ -305,3 +305,69 @@ export function buildRouterSummary(env: Env, nowMs = Date.now()) {
     ] satisfies RoutingTaskType[],
   };
 }
+
+export type PromptComplexity = "simple" | "moderate" | "complex";
+
+export function estimateTokenCount(text: string): number {
+  if (!text) return 0;
+  // Standard conservative approximation (~4 chars per token for English/code).
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+export function estimatePromptComplexity(prompt: string): PromptComplexity {
+  const lower = prompt.toLowerCase();
+  const tokens = estimateTokenCount(prompt);
+  const complexHits =
+    (lower.match(/\b(architecture|circular|migration|security|audit|concurrency|race|refactor|root cause|distributed|multi-file|benchmark|protocol|compiler)\b/g) ?? []).length;
+  if (tokens > 600 || complexHits >= 2) return "complex";
+  if (tokens > 120 || complexHits === 1 || /\b(function|test|route|schema|patch|error|debug|design)\b/.test(lower)) {
+    return "moderate";
+  }
+  return "simple";
+}
+
+export interface ModelOutputValidationResult {
+  valid: boolean;
+  issues: string[];
+  estimated_tokens: number;
+}
+
+export function validateModelOutput(
+  output: string,
+  options: { expectJson?: boolean; minLength?: number; extraSecrets?: string[] } = {}
+): ModelOutputValidationResult {
+  const issues: string[] = [];
+  const trimmed = (output ?? "").trim();
+  const minLength = options.minLength ?? 1;
+
+  if (trimmed.length < minLength) {
+    issues.push("Model output is empty or shorter than required minimum length.");
+  }
+
+  if (options.expectJson && trimmed.length > 0) {
+    const cleaned = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    try {
+      JSON.parse(cleaned);
+    } catch {
+      issues.push("Expected valid JSON output but JSON.parse failed.");
+    }
+  }
+
+  const secretRe = /\b(?:AIza[0-9A-Za-z_-]{35}|sk-[0-9A-Za-z]{20,}|ghp_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|AKIA[0-9A-Z]{16})\b/;
+  if (secretRe.test(trimmed)) {
+    issues.push("Model output contains a credential-like secret pattern.");
+  }
+  for (const s of options.extraSecrets ?? []) {
+    if (s && s.length >= 6 && trimmed.includes(s)) {
+      issues.push("Model output leaked a configured secret value.");
+      break;
+    }
+  }
+
+  return {
+    valid: issues.length === 0,
+    issues,
+    estimated_tokens: estimateTokenCount(trimmed),
+  };
+}
+

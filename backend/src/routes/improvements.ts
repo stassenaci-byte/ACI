@@ -34,6 +34,12 @@ import {
   type TaskType,
 } from "../db/improvements.js";
 import { runAllEngineeringBenchmarks, runSafetyGuardBenchmark } from "../ai/improvement-benchmarks.js";
+import { analyzeArchitectureQuality } from "../ai/architecture-analyzer.js";
+import {
+  ENGINEERING_SPECIALISTS,
+  runEngineeringSpecialistPanel,
+} from "../ai/engineering-specialists.js";
+import type { SourceInputFile } from "../ai/improvement-intelligence.js";
 import {
   DEFAULT_WORTHWHILE_PRIORITY_THRESHOLD,
   analyzeRepositoryAndDiscover,
@@ -1087,3 +1093,64 @@ export async function handleRunCognitiveImprovement(ctx: RouteContext): Promise<
     return handleError(err);
   }
 }
+
+function parseBoundedSourceFiles(raw: unknown): SourceInputFile[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 100)
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    .map((item) => ({
+      path: typeof item.path === "string" ? item.path.slice(0, 260) : "",
+      content: typeof item.content === "string" ? item.content.slice(0, 64_000) : undefined,
+    }))
+    .filter((item) => item.path.length > 0);
+}
+
+export async function handleListEngineeringSpecialists(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  return jsonOk({
+    count: ENGINEERING_SPECIALISTS.length,
+    specialists: ENGINEERING_SPECIALISTS,
+    honest_disclosure:
+      "Specialists are coordinated deterministic modules and/or shared free-first model workflows — not 15 separate trained neural models.",
+  });
+}
+
+export async function handleRunEngineeringSpecialists(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    const goal = typeof body.goal === "string" ? body.goal.trim().slice(0, 1000) : "";
+    if (!goal) {
+      return jsonError(400, "INVALID_INPUT", "goal is required.");
+    }
+    const files = parseBoundedSourceFiles(body.files);
+    const report = runEngineeringSpecialistPanel({ env: ctx.env, goal, files });
+    return jsonOk(report);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+
+export async function handleAnalyzeArchitectureQuality(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await readJsonBody(ctx.request);
+    const files = parseBoundedSourceFiles(body.files);
+    if (files.length === 0) {
+      return jsonError(400, "INVALID_INPUT", "files must be a non-empty array of { path, content? } objects.");
+    }
+    const graph = buildRepositoryDependencyGraph(files);
+    const report = analyzeArchitectureQuality(graph, files);
+    return jsonOk(report);
+  } catch (err) {
+    return handleError(err);
+  }
+}
+

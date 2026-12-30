@@ -27,6 +27,7 @@ import {
   handleGetCreationDetail,
   handleListCreations,
   handlePublishCreationToDrive,
+  handleScaffoldProject,
 } from "./routes/creations.js";
 import {
   handleCreateDriveFolder,
@@ -137,6 +138,9 @@ import {
   handleResumeMission,
   handleSearchLearning,
   handleStepMission,
+  handleListEngineeringSpecialists,
+  handleRunEngineeringSpecialists,
+  handleAnalyzeArchitectureQuality,
   handleSubmitProposalPr,
   handleVerifyProposal,
 } from "./routes/improvements.js";
@@ -370,6 +374,7 @@ export function createWorkerRouter(): Router {
   router.post("/v1/creations/:creationId/generate", withDatabase(handleGenerateCreationArtifact));
   router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
   router.post("/v1/creations/:creationId/publish-drive", withDatabase(handlePublishCreationToDrive));
+  router.post("/v1/creations/scaffold", withDatabase(handleScaffoldProject));
   router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
   router.get("/v1/memory/freshness/status", withDatabase(handleKnowledgeFreshnessStatus));
@@ -420,6 +425,9 @@ export function createWorkerRouter(): Router {
   router.post("/v1/improvements/proposals/:proposalId/cognitive-run", withDatabase(handleRunCognitiveImprovement));
   router.get("/v1/improvements/learning", withDatabase(handleSearchLearning));
   router.get("/v1/improvements/audit", withDatabase(handleGetAuditTrail));
+  router.get("/v1/improvements/specialists", withDatabase(handleListEngineeringSpecialists));
+  router.post("/v1/improvements/specialists", withDatabase(handleRunEngineeringSpecialists));
+  router.post("/v1/improvements/architecture", withDatabase(handleAnalyzeArchitectureQuality));
   router.post("/v1/improvements/github/check", withDatabase(handleGitHubCheck));
 
   // Unified Intelligence Ecosystem Specialist Endpoints (all owner-authenticated, zero-cost)

@@ -292,8 +292,10 @@ export function buildRepositoryDependencyGraph(files: SourceInputFile[]): RepoDe
         }
       }
     }
-    // Also match Kotlin/TS tests by stem similarity when direct import isn't present
-    if (node.layer === "test") {
+    // Also match Kotlin/TS tests by stem similarity ONLY when the test has no explicit in-repo imports
+    // (otherwise an import like `../src/db/notes.js` falsely marks `src/routes/notes.ts` as tested).
+    const hasResolvedRepoImport = node.imports.some((imp) => Boolean(nodes[imp]));
+    if (node.layer === "test" && !hasResolvedRepoImport) {
       const testBase = (node.path.split("/").pop() ?? "").toLowerCase().replace(/(?:\.test\.ts|androidtest\.kt|test\.kt)$/, "");
       if (testBase.length >= 4) {
         for (const candidate of Object.values(nodes)) {

@@ -28,6 +28,11 @@ import { createMediaStudioCognitiveEngine } from "./media-studio.js";
 import { retrieveRelevantMemoryContext } from "./memory-retrieval.js";
 import { createResearchCognitiveEngine } from "./research-engine.js";
 import { createScienceMathCognitiveEngine } from "./science-math-engine.js";
+import { analyzeArchitectureQuality } from "./architecture-analyzer.js";
+import { evaluateCodeQuality } from "./code-quality-analyzer.js";
+import { runEngineeringSpecialistPanel } from "./engineering-specialists.js";
+import { buildRepositoryDependencyGraph, type SourceInputFile } from "./improvement-intelligence.js";
+import { scaffoldSoftwareProject, type ProjectTemplateKind } from "./project-scaffolder.js";
 
 export function createEcosystemCognitiveEngines(
   env: Env,
@@ -89,12 +94,88 @@ export function createEcosystemCognitiveEngines(
     },
   };
 
+  const architectureEngine: CognitiveEngine = {
+    descriptor: {
+      id: "engineering.architecture",
+      version: "1.0.0",
+      capabilities: ["dependency_graph", "circular_dependencies", "layer_violations", "duplication", "coupling"],
+      status: "ready",
+    },
+    async execute(input) {
+      const files = Array.isArray(input.files) ? (input.files as SourceInputFile[]) : [];
+      const graph = buildRepositoryDependencyGraph(files);
+      return analyzeArchitectureQuality(graph, files);
+    },
+  };
+
+  const codeQualityEngine: CognitiveEngine = {
+    descriptor: {
+      id: "engineering.code_quality",
+      version: "1.0.0",
+      capabilities: ["empty_patch_guard", "anti_pattern_detection", "unsafe_eval_guard", "secret_scan"],
+      status: "ready",
+    },
+    async execute(input) {
+      const changes = Array.isArray(input.changes)
+        ? (input.changes as Array<{ path: string; action: "create" | "update" | "delete" | "rename"; content?: string }>)
+        : [];
+      const originals =
+        input.originals && typeof input.originals === "object"
+          ? new Map<string, string>(Object.entries(input.originals as Record<string, string>))
+          : new Map<string, string>();
+      return evaluateCodeQuality(changes, originals);
+    },
+  };
+
+  const specialistsEngine: CognitiveEngine = {
+    descriptor: {
+      id: "engineering.specialists",
+      version: "1.0.0",
+      capabilities: ["15_engineering_specialists", "coordinated_review", "honest_execution_modes"],
+      status: "ready",
+    },
+    async execute(input, context) {
+      const goal = String(input.goal ?? context.goal.objective).trim();
+      const files = Array.isArray(input.files) ? (input.files as SourceInputFile[]) : [];
+      const proposedChanges = Array.isArray(input.changes)
+        ? (input.changes as Array<{ path: string; action: "create" | "update" | "delete" | "rename"; content?: string }>)
+        : undefined;
+      return runEngineeringSpecialistPanel({ env, goal, files, proposedChanges });
+    },
+  };
+
+  const projectScaffolderEngine: CognitiveEngine = {
+    descriptor: {
+      id: "creation.project_scaffold",
+      version: "1.0.0",
+      capabilities: ["android_compose", "web_ts", "cloudflare_worker_api", "cli_library", "release_readiness"],
+      status: "ready",
+    },
+    async execute(input, context) {
+      const rawTemplate = String(input.template ?? "cloudflare_worker_api");
+      const template: ProjectTemplateKind =
+        rawTemplate === "android_compose" || rawTemplate === "web_ts" || rawTemplate === "cli_library"
+          ? rawTemplate
+          : "cloudflare_worker_api";
+      return scaffoldSoftwareProject({
+        name: String(input.name ?? "ACI Project"),
+        goal: String(input.goal ?? context.goal.objective),
+        template,
+        version: typeof input.version === "string" ? input.version : undefined,
+      });
+    },
+  };
+
   return [
     createResearchCognitiveEngine(fetchImpl),
     imageSearchEngine,
     createScienceMathCognitiveEngine(),
     createMediaStudioCognitiveEngine(),
     memoryRetrieveEngine,
+    architectureEngine,
+    codeQualityEngine,
+    specialistsEngine,
+    projectScaffolderEngine,
     ...createImprovementCognitiveEngines(env, { fetchImpl }),
   ];
 }
