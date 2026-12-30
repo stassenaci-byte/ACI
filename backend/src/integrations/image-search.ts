@@ -718,7 +718,7 @@ export async function searchPublicImages(
       query
     );
   const shouldTryNasa = sourceFilter === "nasa" || sourceFilter === "non_wikipedia" || (sourceFilter === "all" && isSpaceOrScienceQuery && candidates.length < limit);
-  const shouldTryLoc = sourceFilter === "loc" || sourceFilter === "non_wikipedia" || (sourceFilter === "all" && candidates.length < limit);
+  const shouldTryLoc = sourceFilter === "loc" || sourceFilter === "non_wikipedia";
 
   if (shouldTryOpenverse) {
     providersQueried.push("openverse");
@@ -757,7 +757,7 @@ export async function searchPublicImages(
     }
   }
 
-  if (shouldTryLoc) {
+  if (shouldTryLoc || (sourceFilter === "all" && candidates.length < limit)) {
     providersQueried.push("loc");
     try {
       const loc = await searchLibraryOfCongress(query, limit, page, licenseFilter, fetchImpl);
