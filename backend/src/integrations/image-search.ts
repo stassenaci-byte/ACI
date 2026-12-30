@@ -179,6 +179,22 @@ function computeRelevanceScore(
   return score;
 }
 
+function isWikimediaHostedUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase();
+    return host === "wikipedia.org" || host.endsWith(".wikipedia.org") ||
+      host === "wikimedia.org" || host.endsWith(".wikimedia.org");
+  } catch {
+    return false;
+  }
+}
+
+function isExcludedWikipediaCandidate(candidate: ImageSearchCandidate): boolean {
+  return candidate.provider === "wikimedia" ||
+    /wikipedia|wikimedia/i.test(candidate.source_name) ||
+    [candidate.original_url, candidate.thumbnail_url, candidate.source_page_url].some(isWikimediaHostedUrl);
+}
+
 function computeAspectRatioLabel(width: number | null, height: number | null): string | null {
   if (!width || !height || width <= 0 || height <= 0) return null;
   const r = width / height;
@@ -773,6 +789,7 @@ export async function searchPublicImages(
   const seen = new Set<string>();
   const deduped: ImageSearchCandidate[] = [];
   for (const c of candidates) {
+    if (sourceFilter === "non_wikipedia" && isExcludedWikipediaCandidate(c)) continue;
     const key = c.original_url.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
