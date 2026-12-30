@@ -380,7 +380,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
           input: {
             name: objective.slice(0, 72),
             goal: objective,
-            template: /\\b(?:android|mobile)\\b/.test(lower)
+            template: /\b(?:android|mobile)\b/.test(lower)
               ? "android_compose"
               : /\b(?:website|web app|web platform)\b/.test(lower)
                 ? "web_ts"
