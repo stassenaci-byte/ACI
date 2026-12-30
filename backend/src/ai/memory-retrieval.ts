@@ -60,7 +60,8 @@ export interface RetrievedMemoryResult {
 
 function normalizeWord(word: string): string {
   let value = word.toLowerCase();
-  if (value.length > 5 && value.endsWith("ies")) value = value.slice(0, -3) + "y";
+  if (value.length > 4 && value.endsWith("ied")) value = value.slice(0, -3) + "y";
+  else if (value.length > 5 && value.endsWith("ies")) value = value.slice(0, -3) + "y";
   else if (value.length > 5 && value.endsWith("ing")) value = value.slice(0, -3);
   else if (value.length > 4 && value.endsWith("ed")) value = value.slice(0, -2);
   else if (value.length > 4 && value.endsWith("es")) value = value.slice(0, -2);
