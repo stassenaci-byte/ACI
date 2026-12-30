@@ -219,6 +219,16 @@ export function decomposeGoalIntoCognitivePlan(params: {
 
     const lower = objective.toLowerCase();
 
+    // Every objective receives a structured reasoning pass, not only objectives
+    // that happen to match a specialist keyword. Domain-specific engines below
+    // add evidence or creation work when their capabilities are relevant.
+    steps.push({
+      id: "reasoning",
+      engineId: "reasoning.structured_analysis",
+      input: { operation: "decompose", goal: objective },
+      dependsOn: ["memory"],
+    });
+
     // Self-employment goals are first-class cognitive workflows: ground the
     // opportunity, decompose the work, and obtain an engineering feasibility
     // review before any optional product build. These steps are analysis-only;
@@ -230,11 +240,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
         engineId: "research.multi_source",
         input: { query: objective, maxItems: 12 },
       });
-      steps.push({
-        id: "reasoning",
-        engineId: "reasoning.structured_analysis",
-        input: { operation: "decompose", goal: objective },
-      });
+
       steps.push({
         id: "specialists",
         engineId: "engineering.specialists",
