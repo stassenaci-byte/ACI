@@ -160,6 +160,9 @@ test("searchPublicImages handles Openverse 429 with Wikimedia fallback, filters 
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     }
+    if (u.includes("www.loc.gov/photos/")) {
+      return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     return new Response("Not Found", { status: 404 });
   };
 
@@ -170,7 +173,7 @@ test("searchPublicImages handles Openverse 429 with Wikimedia fallback, filters 
     fetchImpl: mockFetch,
   });
 
-  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia"]);
+  assert.deepEqual(result.providers_queried, ["openverse", "wikimedia", "loc"]);
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0]?.title, "Windhoek_skyline.jpg");
   assert.ok(result.warnings.some((w) => w.includes("429") && w.includes("30s")));
