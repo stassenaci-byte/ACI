@@ -392,6 +392,24 @@ export function decomposeGoalIntoCognitivePlan(params: {
     }
   }
 
+  // Make the reasoning pass an explicit prerequisite for every specialist action.
+  // This ensures downstream engines receive both retrieved memory and the reasoning
+  // checkpoint through dependencyOutputs instead of relying on incidental array order.
+  if (steps.some((step) => step.id === "reasoning")) {
+    for (const step of steps) {
+      if (step.id === "memory" || step.id === "reasoning") continue;
+      const dependencies = new Set(step.dependsOn ?? []);
+      dependencies.add("reasoning");
+      if (step.id === "specialists" && steps.some((candidate) => candidate.id === "research")) {
+        dependencies.add("research");
+      }
+      if (step.id === "project_scaffold" && steps.some((candidate) => candidate.id === "specialists")) {
+        dependencies.add("specialists");
+      }
+      step.dependsOn = [...dependencies];
+    }
+  }
+
   return {
     schemaVersion: COGNITIVE_PLAN_SCHEMA_VERSION,
     goal: {
