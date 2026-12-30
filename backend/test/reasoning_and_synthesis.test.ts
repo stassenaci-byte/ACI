@@ -306,6 +306,8 @@ test("multi-domain specialist steps explicitly depend on the memory-grounded rea
   for (const step of plan.steps.filter((candidate) => !["memory", "reasoning"].includes(candidate.id))) {
     assert.ok(step.dependsOn?.includes("reasoning"), `${step.id} must consume the reasoning checkpoint`);
   }
+  const specialists = byId.get("specialists");
+  if (specialists && byId.has("research")) assert.ok(specialists.dependsOn?.includes("research"));
   const scaffold = byId.get("project_scaffold");
   if (scaffold) assert.ok(scaffold.dependsOn?.includes("specialists"));
 });
