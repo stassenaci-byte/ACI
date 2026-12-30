@@ -3,6 +3,7 @@ import test from "node:test";
 import { handleWorkerRequest } from "../src/index.js";
 import {
   classifyCheckConclusion,
+  isExpectedNonBlockingDeploySkip,
   diagnoseAndRepairProposalFromCi,
   fetchCiFailureDiagnostics,
   saveCodePatches,
@@ -20,6 +21,7 @@ import {
 import { loadFileCacheMap } from "../src/ai/improvement-analyzer.js";
 import {
   acquireProposalLock,
+  claimNextRunnableTask,
   createMission,
   enqueueImprovementTask,
   recordCodeChange,
@@ -87,6 +89,38 @@ test("classifyCheckConclusion strictly fails closed for every non-success state"
   assert.equal(classifyCheckConclusion("in_progress", "success"), "pending");
   assert.equal(classifyCheckConclusion("queued", null), "pending");
   assert.equal(classifyCheckConclusion("", "success"), "indeterminate");
+});
+
+test("only exact current and historical deploy-only skips are non-blocking", () => {
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "skipped"
+    ),
+    true
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "Manual Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "skipped"
+    ),
+    true
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip("Typecheck, Unit Tests & Wrangler Dry-Run", "completed", "skipped"),
+    false
+  );
+  assert.equal(
+    isExpectedNonBlockingDeploySkip(
+      "Manual Deploy & Post-Deploy Verification (with Safe Rollback)",
+      "completed",
+      "failure"
+    ),
+    false
+  );
+  assert.equal(isExpectedNonBlockingDeploySkip("Some other deploy job", "completed", "skipped"), false);
 });
 
 test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, missing-required, incomplete, or API-error CI as passed", async () => {
@@ -324,6 +358,69 @@ test("fetchCiFailureDiagnostics never marks skipped, neutral, null, unknown, mis
       assert.ok(result.failingStepSummary.includes("Checks: Read"));
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// 2. CONCURRENT TASK CLAIM / MISSION COUNTER CONSISTENCY
+// ---------------------------------------------------------------------------
+
+test("concurrent task claims keep mission active_task_count equal to actual running tasks", async () => {
+  const { env, db } = makeGitHubBaseEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const { proposal } = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Concurrent task accounting",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "Exercise parallel task claims.",
+    proposedSolution: "Keep mission counters consistent.",
+    expectedBenefits: "Accurate concurrency and recovery.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "XS",
+    acceptanceCriteria: "Mission active count equals running task count.",
+    verificationMethod: "Unit test",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/a.ts", "backend/src/b.ts"],
+    requiresOwnerApproval: false,
+  });
+  const mission = await createMission(env.DB, {
+    ownerId,
+    title: "Concurrent claims",
+    objective: "Verify task counter consistency",
+    concurrencyLimit: 2,
+  });
+  await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.id,
+    taskType: "plan",
+    priority: 50,
+    targetFiles: ["backend/src/a.ts"],
+  });
+  await enqueueImprovementTask(env.DB, {
+    ownerId,
+    missionId: mission.id,
+    proposalId: proposal.id,
+    taskType: "learn",
+    priority: 49,
+    targetFiles: ["backend/src/b.ts"],
+  });
+
+  const claims = await Promise.all([
+    claimNextRunnableTask(env.DB, { ownerId, missionId: mission.id, leaseOwner: "parallel-A" }),
+    claimNextRunnableTask(env.DB, { ownerId, missionId: mission.id, leaseOwner: "parallel-B" }),
+  ]);
+  assert.equal(claims.filter((claim) => claim.task !== null).length, 2);
+  const running = db.raw
+    .prepare("SELECT COUNT(*) AS count FROM improvement_tasks WHERE mission_id = ? AND status = 'running'")
+    .get(mission.id) as { count: number };
+  const stored = db.raw
+    .prepare("SELECT active_task_count AS count FROM improvement_missions WHERE id = ?")
+    .get(mission.id) as { count: number };
+  assert.equal(stored.count, running.count);
+  assert.equal(stored.count, 2);
 });
 
 // ---------------------------------------------------------------------------

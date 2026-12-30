@@ -83,23 +83,28 @@ export type CheckClassification =
  * Fail-closed classification of a GitHub check run, workflow run, or job.
  * ONLY explicit `status === "completed" && conclusion === "success"` counts as passed.
  */
-const NON_BLOCKING_DEPLOY_JOB_NAME =
-  "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)";
+const NON_BLOCKING_DEPLOY_JOB_NAMES = new Set([
+  "CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)",
+  // Historical workflow label retained so already-created PRs can be diagnosed
+  // correctly. This exception applies only to this exact deploy-only job name.
+  "Manual Deploy & Post-Deploy Verification (with Safe Rollback)",
+]);
 
 /**
- * The production-deploy job is intentionally skipped for pull requests.
- * Its workflow run has a different name, so compare the job/check name rather
- * than the enclosing workflow-run name. Backend CI remains mandatory.
+ * Production deployment is intentionally not run for pull requests. Ignore
+ * only the exact deploy-only job labels used by current and historical CI.
+ * Every other skipped check remains non-passing; backend CI is mandatory.
  */
 export function isExpectedNonBlockingDeploySkip(
   name: string | null | undefined,
   status: string | null | undefined,
   conclusion: string | null | undefined
 ): boolean {
-  return (
-    (name ?? "").trim().toLowerCase() === NON_BLOCKING_DEPLOY_JOB_NAME.toLowerCase() &&
-    classifyCheckConclusion(status, conclusion) === "skipped"
+  const normalizedName = (name ?? "").trim().toLowerCase();
+  const expectedName = Array.from(NON_BLOCKING_DEPLOY_JOB_NAMES).some(
+    (candidate) => candidate.toLowerCase() === normalizedName
   );
+  return expectedName && classifyCheckConclusion(status, conclusion) === "skipped";
 }
 
 export function classifyCheckConclusion(
