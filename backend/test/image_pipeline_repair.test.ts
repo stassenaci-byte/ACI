@@ -312,3 +312,45 @@ test("non_wikipedia image search skips Wikimedia and falls back to NASA and Libr
   assert.ok(result.candidates.every((item) => item.provider !== "wikimedia"));
   assert.ok(providers.includes("nasa") && providers.includes("loc"));
 });
+
+
+test("chat image retrieval honors a request to exclude Wikipedia and removes exclusion words from the search query", async () => {
+  const { env } = createTestEnv();
+  const snapshot = await buildDynamicCapabilitySnapshot(env, "owner-1");
+  const providers: string[] = [];
+  let searchedQuery = "";
+  const mockFetch: typeof fetch = async (input) => {
+    const u = String(input);
+    const parsed = new URL(u);
+    if (u.includes("api.openverse.org")) {
+      providers.push("openverse");
+      searchedQuery = parsed.searchParams.get("q") ?? "";
+      return new Response("Rate limited", { status: 429 });
+    }
+    if (u.includes("images-api.nasa.gov")) {
+      providers.push("nasa");
+      return new Response(JSON.stringify({ collection: { items: [{
+        data: [{ nasa_id: "nebula-chat-1", title: "NASA Nebula" }],
+        links: [{ rel: "preview", href: "https://images-assets.nasa.gov/image/nebula-chat-1/nebula.jpg" }]
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("www.loc.gov/photos/")) {
+      providers.push("loc");
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/nebula-chat-2/", title: "Archive Nebula",
+        image_url: ["https://tile.loc.gov/storage-services/nebula-chat-small.jpg", "https://tile.loc.gov/storage-services/nebula-chat-large.jpg"]
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("commons.wikimedia.org")) throw new Error("Wikimedia must not be queried");
+    return new Response("Not found", { status: 404 });
+  };
+  const result = await routeAndExecuteChatTools({
+    env, ownerId: "owner-1",
+    prompt: "Find me a photo of space nebula, not from Wikipedia",
+    snapshot, fetchImpl: mockFetch,
+  });
+  assert.equal(result.retrievedImages.length, 2);
+  assert.deepEqual(providers, ["openverse", "nasa", "loc"]);
+  assert.equal(searchedQuery, "space nebula");
+  assert.ok(result.retrievedImages.every((image) => image.provider !== "wikimedia"));
+});
