@@ -273,3 +273,39 @@ test("chat tool router handles verb-less photo queries, capability+subject queri
     )
   );
 });
+
+
+test("non_wikipedia image search skips Wikimedia and falls back to NASA and Library of Congress", async () => {
+  const { env } = createTestEnv();
+  const providers: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const u = String(input);
+    if (u.includes("api.openverse.org")) {
+      providers.push("openverse");
+      return new Response("Rate limited", { status: 429 });
+    }
+    if (u.includes("images-api.nasa.gov")) {
+      providers.push("nasa");
+      return new Response(JSON.stringify({ collection: { items: [{
+        data: [{ nasa_id: "nebula-1", title: "Nebula from NASA", center: "NASA" }],
+        links: [{ rel: "preview", href: "https://images-assets.nasa.gov/image/nebula-1/nebula.jpg" }]
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("www.loc.gov/photos/")) {
+      providers.push("loc");
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/nebula-2/", title: "Nebula archive image",
+        image_url: ["https://tile.loc.gov/storage-services/nebula-small.jpg", "https://tile.loc.gov/storage-services/nebula-large.jpg"]
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("commons.wikimedia.org")) throw new Error("Wikimedia must not be queried");
+    return new Response("Not found", { status: 404 });
+  };
+  const result = await searchPublicImages(env.DB, {
+    query: "space nebula", limit: 6, source: "non_wikipedia", fetchImpl: mockFetch,
+  });
+  assert.deepEqual(result.providers_queried, ["openverse", "nasa", "loc"]);
+  assert.equal(result.candidates.length, 2);
+  assert.ok(result.candidates.every((item) => item.provider !== "wikimedia"));
+  assert.ok(providers.includes("nasa") && providers.includes("loc"));
+});
