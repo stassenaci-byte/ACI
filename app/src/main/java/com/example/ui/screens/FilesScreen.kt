@@ -63,6 +63,8 @@ import com.example.core.model.BackendConnectionState
 import com.example.core.model.FileSyncState
 import com.example.core.model.RemoteFileItem
 import com.example.core.model.StagedFile
+import com.example.ui.MovieAnalysisUiState
+import org.json.JSONObject
 import com.example.ui.RemoteFilesUiState
 import com.example.ui.components.AciCard
 import com.example.ui.components.HonestStateCard
@@ -98,7 +100,9 @@ fun FilesScreen(
     onUploadToR2: (StagedFile) -> Unit = {},
     onRefreshRemoteFiles: () -> Unit = {},
     onDownloadRemoteFile: (RemoteFileItem) -> Unit = {},
-    onDeleteRemoteFile: (RemoteFileItem) -> Unit = {}
+    onDeleteRemoteFile: (RemoteFileItem) -> Unit = {},
+    movieAnalysisState: MovieAnalysisUiState = MovieAnalysisUiState(),
+    onAnalyseMovie: (Uri) -> Unit = {}
 ) {
     val documentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -111,6 +115,10 @@ fun FilesScreen(
     ) { uris ->
         if (uris.isNotEmpty()) onStageUris(uris)
     }
+
+    val movieLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(onAnalyseMovie) }
 
     val totalSize = remember(stagedFiles) {
         stagedFiles.filter { it.sizeBytes > 0 }.sumOf { it.sizeBytes }
@@ -187,6 +195,46 @@ fun FilesScreen(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("Media")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { movieLauncher.launch(arrayOf("video/*")) },
+                        enabled = !movieAnalysisState.isRunning,
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("files_analyse_movie_button")
+                    ) {
+                        if (movieAnalysisState.isRunning) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Analysing movie…")
+                        } else {
+                            Text("Analyse a movie")
+                        }
+                    }
+                }
+            }
+
+            item(key = "movie_analysis_result") {
+                val report = movieAnalysisState.result
+                if (movieAnalysisState.errorMessage != null || report != null) {
+                    AciCard(elevated = true) {
+                        Text(
+                            text = if (report != null) "Movie understanding: ${report.title}" else "Movie analysis failed",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        if (report != null) {
+                            Text(
+                                text = "${report.sampledFrameCount} frames sampled · ${report.durationMs / 1000}s duration · visual analysis only",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val formatted = remember(report.reportJson) {
+                                runCatching { JSONObject(report.reportJson).toString(2) }.getOrDefault(report.reportJson)
+                            }
+                            Text(text = formatted, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        } else {
+                            Text(movieAnalysisState.errorMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = StatusError)
                         }
                     }
                 }
