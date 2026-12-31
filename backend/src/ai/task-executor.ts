@@ -10,6 +10,7 @@ import { assessIncomeOpportunityRisk } from "../db/income.js";
 import { createMemoryItem } from "../db/memory.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "./project-scaffolder.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
+import { dispatchGeneratedAndroidBuild } from "../creations/github-android-build.js";
 import {
   getTaskById,
   recordTaskEvent,
@@ -377,8 +378,22 @@ export async function executeTaskById(
         artifact,
         now,
       });
+      const androidBuild = project.template === "android_compose"
+        ? await dispatchGeneratedAndroidBuild(
+            env,
+            {
+              projectName: project.projectName,
+              projectSlug: project.slug,
+              creationId,
+              archiveBytes: artifact.bytes,
+            },
+            options?.fetchImpl
+          )
+        : null;
       linkedCreationId = creationId;
-      summary = `Generated ${project.template} project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: not built.`;
+      summary = project.template === "android_compose"
+        ? `Generated Android project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: ${androidBuild?.queued ? "queued" : "not queued"}.`
+        : `Generated ${project.template} project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: not built.`;
       evidence = JSON.stringify({
         kind: "project_source_archive",
         template: project.template,
@@ -388,9 +403,11 @@ export async function executeTaskById(
         size_bytes: artifact.sizeBytes,
         sha256_hex: artifact.sha256Hex,
         source_file_count: project.files.length,
-        build_status: "not_built",
+        build_status: androidBuild?.queued ? "queued" : "not_built",
+        build_workflow_url: androidBuild?.workflowUrl ?? null,
+        build_dispatch_reason: androidBuild?.reason ?? null,
         verification_steps: project.verificationSteps,
-      }).slice(0, 1400);
+      }).slice(0, 1800);
     } else {
       // General/research tasks use routed inference and persist a document artifact.
       const prompt = task.description.trim()
