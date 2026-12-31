@@ -23,6 +23,8 @@ data class LocalUploadPayload(
     val bytes: ByteArray
 )
 
+data class LocalFileMatch(val fileName: String, val snippet: String, val score: Int)
+
 class LocalFileRepository(private val context: Context) {
 
     private val dao = AciDatabase.getInstance(context).stagedFileDao()
@@ -80,6 +82,7 @@ class LocalFileRepository(private val context: Context) {
             // Keep originals on the device. A compact sidecar records a whole-file digest,
             // byte-frequency profile and entropy without copying the file to cloud storage.
             writeCompactSignalSidecar(target)
+            writeExtractedTextSidecar(target, metadata.mimeType)
             entities.add(
                 StagedFileEntity(
                     id = existing?.id ?: UUID.randomUUID().toString(),
@@ -117,6 +120,7 @@ class LocalFileRepository(private val context: Context) {
                 syncState = FileSyncState.StagedLocally.name
             )
             dao.upsertAll(listOf(entity))
+            writeExtractedTextSidecar(target, mimeType)
             entity.toModel()
         }
     }
@@ -154,6 +158,50 @@ class LocalFileRepository(private val context: Context) {
         }
     }
 
+    /** Search extracted text sidecars locally; originals and extracted text never leave the device. */
+    suspend fun searchLocalKnowledge(query: String, limit: Int = 5): List<LocalFileMatch> = withContext(Dispatchers.IO) {
+        val terms = query.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 }.distinct().take(24)
+        if (terms.isEmpty()) return@withContext emptyList()
+        dao.getAll().mapNotNull { entity ->
+            val original = Uri.parse(entity.uriString).path?.let(::File) ?: return@mapNotNull null
+            val sidecar = File(original.parentFile, original.name + ".acitext")
+            if (!sidecar.isFile) return@mapNotNull null
+            val extracted = readExtractedTextSidecar(sidecar)
+            if (extracted.isBlank()) return@mapNotNull null
+            val lower = extracted.lowercase(Locale.ROOT)
+            val score = terms.sumOf { term -> Regex(Regex.escape(term)).findAll(lower).count().coerceAtMost(20) }
+            if (score == 0) return@mapNotNull null
+            val first = terms.map { lower.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: 0
+            val start = (first - 180).coerceAtLeast(0)
+            val end = (first + 520).coerceAtMost(extracted.length)
+            LocalFileMatch(entity.displayName, extracted.substring(start, end).trim(), score)
+        }.sortedByDescending { it.score }.take(limit.coerceIn(1, 10))
+    }
+
+    private fun writeExtractedTextSidecar(file: File, mimeType: String) {
+        runCatching {
+            val extracted = LocalFileTextExtractor.extract(file, mimeType)
+            if (extracted.text.isNotBlank()) {
+                val sidecar = File(file.parentFile, file.name + ".acitext")
+                sidecar.outputStream().buffered().use { raw ->
+                    DeflaterOutputStream(raw).buffered().use { compressed ->
+                        val header = "ACI-TEXT-1|${extracted.format}|${if (extracted.truncated) 1 else 0}\\n"
+                        compressed.write(header.toByteArray(Charsets.UTF_8))
+                        compressed.write(extracted.text.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun readExtractedTextSidecar(sidecar: File): String = runCatching {
+        java.util.zip.InflaterInputStream(sidecar.inputStream().buffered()).bufferedReader(Charsets.UTF_8).use { reader ->
+            val header = reader.readLine() ?: return@runCatching ""
+            if (!header.startsWith("ACI-TEXT-1|")) return@runCatching ""
+            reader.readText()
+        }
+    }.getOrDefault("")
     suspend fun updateFileSyncState(id: String, syncState: FileSyncState) = withContext(Dispatchers.IO) {
         dao.updateSyncState(id, syncState.name)
     }
