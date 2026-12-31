@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.data.AciDatabase
 import com.example.core.data.StagedFileEntity
+import com.example.core.data.TaskTracker
+import com.example.core.model.TaskStatus
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.FileSyncState
 import com.example.core.network.BackendGateway
@@ -342,6 +344,43 @@ class AciFoundationTest {
 
 
     @Test
+    fun taskJournalPersistsProgressAndMarksInterruptedWorkAfterRestart() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("aci_task_journal_v1", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val firstProcess = TaskTracker(context)
+        val id = firstProcess.startTask("Index files", "Reading local documents")
+        firstProcess.updateProgress(id, 0.42f, "Indexed 12 of 28 files")
+
+        val afterRestart = TaskTracker(context)
+        val recovered = afterRestart.tasks.value.single()
+
+        assertEquals(id, recovered.id)
+        assertEquals(TaskStatus.Failed, recovered.status)
+        assertEquals(0.42f, recovered.progress!!, 0.001f)
+        assertTrue(recovered.detail.contains("Interrupted when ACI stopped."))
+        assertTrue(recovered.detail.contains("Indexed 12 of 28 files"))
+    }
+
+    @Test
+    fun taskJournalPersistsCompletionAndKeepsOnlyTwentyRecentTasks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("aci_task_journal_v1", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val tracker = TaskTracker(context)
+        val completedId = tracker.startTask("Completed task", "Starting")
+        tracker.completeTask(completedId, "Finished successfully")
+        repeat(24) { tracker.startTask("Task $it", "Queued") }
+
+        val restored = TaskTracker(context).tasks.value
+        assertEquals(20, restored.size)
+        assertTrue(restored.none { it.id == completedId })
+        assertTrue(restored.all { it.status == TaskStatus.Failed || it.status == TaskStatus.Running })
+    }
+
+
+
+    @Test
     fun localTextExtractorReadsRtfFormattingUnicodeAndWindows1252Text() {
         val file = java.io.File.createTempFile("aci-rich-text-", ".rtf")
         try {
@@ -365,4 +404,20 @@ class AciFoundationTest {
         }
     }
 
+
+
+    @Test
+    fun taskJournalClearCompletedPreservesFailedTasks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("aci_task_journal_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        val tracker = TaskTracker(context)
+        val completedId = tracker.startTask("Completed", "working")
+        tracker.completeTask(completedId, "done")
+        val failedId = tracker.startTask("Failed", "working")
+        tracker.failTask(failedId, "interrupted")
+        tracker.clearCompleted()
+        val remaining = tracker.tasks.value
+        assertTrue(remaining.none { it.id == completedId })
+        assertTrue(remaining.any { it.id == failedId && it.status == TaskStatus.Failed })
+    }
 }
