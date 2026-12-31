@@ -117,9 +117,9 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
             }
         }
         Text("Narration speed: ${"%.2f".format(tts.speechRate)}×", style = MaterialTheme.typography.labelMedium)
-        Slider(value = tts.speechRate, onValueChange = tts::setSpeechRate, valueRange = 0.75f..1.25f)
+        Slider(value = tts.speechRate, onValueChange = tts::applySpeechRate, valueRange = 0.75f..1.25f)
         Text("Voice pitch: ${"%.2f".format(tts.pitch)}", style = MaterialTheme.typography.labelMedium)
-        Slider(value = tts.pitch, onValueChange = tts::setPitch, valueRange = 0.85f..1.15f)
+        Slider(value = tts.pitch, onValueChange = tts::applyPitch, valueRange = 0.85f..1.15f)
         Text("${samples.size} encrypted sample(s)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         samples.forEach { sample ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
