@@ -342,6 +342,23 @@ class AciFoundationTest {
         }
     }
 
+    @Test
+    fun localTextExtractorRejectsEmptyOrMalformedArchiveBounds() {
+        val file = java.io.File.createTempFile("aci-malformed-", ".zip")
+        try {
+            file.writeBytes(byteArrayOf(0x50, 0x4b, 0x03, 0x04))
+            var rejected = false
+            try {
+                com.example.core.data.LocalFileTextExtractor.extract(file, "application/zip")
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+        } finally {
+            file.delete()
+        }
+    }
+
 
     @Test
     fun taskJournalPersistsProgressAndMarksInterruptedWorkAfterRestart() {

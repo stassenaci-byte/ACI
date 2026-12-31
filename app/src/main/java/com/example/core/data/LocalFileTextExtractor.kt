@@ -30,7 +30,7 @@ object LocalFileTextExtractor {
             mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml") || mimeType.contains("rtf")
         if (!isOffice && !isArchive && !isText) return Result("", "unsupported", false)
         if (isOffice || isArchive) {
-            require(file.length() <= MAX_CONTAINER_SOURCE_BYTES) { "Archive exceeds local extraction source limit." }
+            require(file.length() in 1L..MAX_CONTAINER_SOURCE_BYTES) { "Archive exceeds local extraction source limit or has invalid length." }
         }
 
         val raw = if (isOffice) extractOfficeXml(file, ext) else if (isArchive) extractArchiveText(file) else {
@@ -80,6 +80,7 @@ object LocalFileTextExtractor {
         ZipInputStream(file.inputStream().buffered()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
+                require(entry.size >= -1L) { "Negative ZIP entry size is not allowed." }
                 entriesSeen++
                 if (entriesSeen > MAX_ARCHIVE_ENTRIES) break
 
