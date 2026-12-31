@@ -431,4 +431,38 @@ test("15 engineering specialists, reusable project scaffolder, model router upgr
   const scaffoldBody = (await scaffoldRes.json()) as { publication_requires_approval: boolean; files: unknown[] };
   assert.equal(scaffoldBody.publication_requires_approval, true);
   assert.ok(scaffoldBody.files.length >= 4);
+
+  // Direct Android scaffolding must queue the same CI build as background creation tasks.
+  env.GITHUB_REPO = "stassenaci-byte/ACI";
+  env.ACI_GH_TOKEN = "test-github-token";
+  const originalFetch = globalThis.fetch;
+  let dispatchedUrl = "";
+  let dispatchedPayload: Record<string, unknown> = {};
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    dispatchedUrl = String(input);
+    dispatchedPayload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  try {
+    const androidScaffold = await handleWorkerRequest(
+      new Request("https://aci.example.workers.dev/v1/creations/scaffold", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "Field Notes", goal: "Capture field observations.", template: "android_compose" }),
+      }),
+      env
+    );
+    assert.equal(androidScaffold.status, 201);
+    const androidBody = (await androidScaffold.json()) as { build_status: string; build_workflow_url: string; honest_disclosure: string };
+    assert.equal(androidBody.build_status, "queued");
+    assert.match(androidBody.build_workflow_url, /aci-build-generated-android/);
+    assert.match(androidBody.honest_disclosure, /accepted.*build request/i);
+    assert.ok(dispatchedUrl.endsWith("/actions/workflows/aci-build-generated-android.yml/dispatches"));
+    const inputs = dispatchedPayload.inputs as Record<string, string>;
+    assert.equal(inputs.project_name, "Field Notes");
+    assert.ok(inputs.creation_id);
+    assert.ok(inputs.source_archive_base64);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
