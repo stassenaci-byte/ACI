@@ -76,6 +76,8 @@ class AciFoundationTest {
         assertEquals(payload, archivedFile.readText())
         assertTrue(archivedFile.canonicalPath.startsWith(context.filesDir.canonicalPath))
         assertEquals(payload.toByteArray().size.toLong(), staged.sizeBytes)
+        val localMatches = repository.searchLocalKnowledge("private archive round-trip")
+        assertTrue(localMatches.any { it.fileName == staged.displayName && it.snippet.contains("private archive") })
 
         repository.clearAll()
         archivedFile.delete()
@@ -107,4 +109,36 @@ class AciFoundationTest {
         dao.deleteById("file-1")
         assertEquals(0, dao.observeAll().first().size)
     }
+    @Test
+    fun `local text extractor removes active HTML content and keeps readable text`() {
+        val file = java.io.File.createTempFile("aci-extract-", ".html")
+        try {
+            file.writeText("<html><style>hidden-style</style><body><h1>ACI knowledge</h1><script>secret-code</script><p>Local search works.</p></body></html>")
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "text/html")
+            assertTrue(extracted.text.contains("ACI knowledge"))
+            assertTrue(extracted.text.contains("Local search works."))
+            assertTrue(!extracted.text.contains("secret-code"))
+            assertTrue(!extracted.text.contains("hidden-style"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `local text extractor reads document text from DOCX package`() {
+        val file = java.io.File.createTempFile("aci-extract-", ".docx")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("word/document.xml"))
+                zip.write("<w:document><w:t>ACI office document content</w:t></w:document>".toByteArray())
+                zip.closeEntry()
+            }
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            assertTrue(extracted.text.contains("ACI office document content"))
+            assertEquals("docx", extracted.format)
+        } finally {
+            file.delete()
+        }
+    }
+
 }
