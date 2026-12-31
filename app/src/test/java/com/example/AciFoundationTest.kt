@@ -224,4 +224,28 @@ class AciFoundationTest {
         }
     }
 
+
+    @Test
+    fun localSearchReturnsSeveralDistantRelevantPassagesFromOneFile() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.data.LocalFileRepository(context)
+        repository.clearAll()
+        val source = java.io.File(context.cacheDir, "aci-multi-passage.txt")
+        source.writeText(
+            "Nebula observations describe a new star field. " +
+                "background details ".repeat(180) +
+                "The orchard survey records seasonal fruit yields."
+        )
+
+        val staged = repository.stageUris(listOf(android.net.Uri.fromFile(source))).getOrThrow().single()
+        val match = repository.searchLocalKnowledge("nebula orchard", onlyFileNames = setOf(staged.displayName)).single()
+
+        assertTrue(match.snippet.contains("Nebula observations"))
+        assertTrue(match.snippet.contains("orchard survey"))
+        assertTrue(match.snippet.contains("…"))
+
+        repository.removeFile(staged.id)
+        source.delete()
+    }
+
 }
