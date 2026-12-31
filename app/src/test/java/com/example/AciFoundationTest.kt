@@ -354,4 +354,30 @@ class AciFoundationTest {
         assertTrue(!preview.exists())
     }
 
+
+    @Test
+    fun localTextExtractorReadsRtfFormattingUnicodeAndWindows1252Text() {
+        val file = java.io.File.createTempFile("aci-rich-text-", ".rtf")
+        try {
+            file.writeText(
+                """{\rtf1\ansi{\fonttbl{\f0 Arial;}}\b ACI knowledge\b0\par Caf\'e9 and \u9731? snowman\emdash done{\pict\pngblip ignored-binary-content}\bin4 JUNKafter-binary}""",
+                Charsets.UTF_8
+            )
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/rtf")
+
+            assertEquals("rtf", extracted.format)
+            assertTrue(extracted.text.contains("ACI knowledge"))
+            assertTrue(extracted.text.contains("Café"))
+            assertTrue(extracted.text.contains("☃ snowman—done"))
+            assertTrue(!extracted.text.contains("Arial"))
+            assertTrue(!extracted.text.contains("ignored-binary-content"))
+            assertTrue(!extracted.text.contains("JUNK"))
+            assertTrue(extracted.text.contains("after-binary"))
+        } finally {
+            file.delete()
+        }
+    }
+
+
 }
