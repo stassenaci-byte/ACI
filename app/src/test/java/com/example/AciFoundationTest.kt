@@ -143,6 +143,204 @@ class AciFoundationTest {
 
 
     @Test
+    fun localTextExtractorReadsSafeZipEntriesWithoutExtractingPaths() {
+        val file = java.io.File.createTempFile("aci-archive-", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("notes/research.md"))
+                zip.write("Research notes from ACI archive".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("pages/index.html"))
+                zip.write("<html><script>hidden-token</script><p>Visible archive page</p></html>".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("../outside.txt"))
+                zip.write("must-not-be-indexed".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("binary/image.bin"))
+                zip.write(byteArrayOf(0, 1, 2, 3))
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/zip")
+
+            assertEquals("zip", extracted.format)
+            assertTrue(extracted.text.contains("Research notes from ACI archive"))
+            assertTrue(extracted.text.contains("Visible archive page"))
+            assertTrue(!extracted.text.contains("hidden-token"))
+            assertTrue(!extracted.text.contains("must-not-be-indexed"))
+            assertTrue(!extracted.text.contains("binary/image.bin"))
+        } finally {
+            file.delete()
+        }
+    }
+
+
+    @Test
+    fun localArchiveStagingIndexesZipAndRemovalDeletesPrivateSidecars() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.data.LocalFileRepository(context)
+        repository.clearAll()
+        val source = java.io.File(context.cacheDir, "aci-archive-source.zip")
+        java.util.zip.ZipOutputStream(source.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("docs/plan.md"))
+            zip.write("A unique quantum garden project plan".toByteArray())
+            zip.closeEntry()
+        }
+
+        val staged = repository.stageUris(listOf(android.net.Uri.fromFile(source))).getOrThrow().single()
+        val archived = java.io.File(requireNotNull(android.net.Uri.parse(staged.uriString).path))
+        val textSidecar = java.io.File(archived.parentFile, archived.name + ".acitext")
+        val signalSidecar = java.io.File(archived.parentFile, archived.name + ".acisig")
+
+        assertTrue(archived.exists())
+        assertTrue(textSidecar.exists())
+        assertTrue(signalSidecar.exists())
+        assertTrue(repository.searchLocalKnowledge("quantum garden").any { it.fileName == staged.displayName })
+
+        repository.removeFile(staged.id)
+        assertTrue(!archived.exists())
+        assertTrue(!textSidecar.exists())
+        assertTrue(!signalSidecar.exists())
+        source.delete()
+    }
+
+
+    @Test
+    fun zipExtractionReportsTextTruncationInsteadOfSilentlyClaimingCompleteness() {
+        val file = java.io.File.createTempFile("aci-large-archive-", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("large-notes.txt"))
+                zip.write("x".repeat(250_000).toByteArray())
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/zip")
+
+            assertTrue(extracted.truncated)
+            assertEquals(240_000, extracted.text.length)
+        } finally {
+            file.delete()
+        }
+    }
+
+
+    @Test
+    fun localSearchReturnsSeveralDistantRelevantPassagesFromOneFile() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.data.LocalFileRepository(context)
+        repository.clearAll()
+        val source = java.io.File(context.cacheDir, "aci-multi-passage.txt")
+        source.writeText(
+            "Nebula observations describe a new star field. " +
+                "background details ".repeat(180) +
+                "The orchard survey records seasonal fruit yields."
+        )
+
+        val staged = repository.stageUris(listOf(android.net.Uri.fromFile(source))).getOrThrow().single()
+        val match = repository.searchLocalKnowledge("nebula orchard", onlyFileNames = setOf(staged.displayName)).single()
+
+        assertTrue(match.snippet.contains("Nebula observations"))
+        assertTrue(match.snippet.contains("orchard survey"))
+        assertTrue(match.snippet.contains("…"))
+
+        repository.removeFile(staged.id)
+        source.delete()
+    }
+
+
+    @Test
+    fun downloadedFileStagingCreatesAndCleansBothLocalSidecars() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.data.LocalFileRepository(context)
+        repository.clearAll()
+
+        val staged = repository.stageDownloadedFile(
+            displayName = "downloaded-notes.txt",
+            mimeType = "text/plain",
+            bytes = "Downloaded ACI knowledge artifact".toByteArray()
+        ).getOrThrow()
+        val archived = java.io.File(requireNotNull(android.net.Uri.parse(staged.uriString).path))
+        val textSidecar = java.io.File(archived.parentFile, archived.name + ".acitext")
+        val signalSidecar = java.io.File(archived.parentFile, archived.name + ".acisig")
+
+        assertTrue(archived.exists())
+        assertTrue(textSidecar.exists())
+        assertTrue(signalSidecar.exists())
+
+        repository.removeFile(staged.id)
+        assertTrue(!archived.exists())
+        assertTrue(!textSidecar.exists())
+        assertTrue(!signalSidecar.exists())
+    }
+
+
+    @Test
+    fun localTextExtractorReadsOpenDocumentContentXml() {
+        val file = java.io.File.createTempFile("aci-open-document-", ".odt")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("mimetype"))
+                zip.write("application/vnd.oasis.opendocument.text".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("content.xml"))
+                zip.write("<office:document><text:p>OpenDocument knowledge text</text:p></office:document>".toByteArray())
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/vnd.oasis.opendocument.text")
+
+            assertEquals("odt", extracted.format)
+            assertTrue(extracted.text.contains("OpenDocument knowledge text"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun localTextExtractorReadsEpubChapterTextAndRemovesActiveMarkup() {
+        val file = java.io.File.createTempFile("aci-ebook-", ".epub")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("OEBPS/chapter.xhtml"))
+                zip.write("<html><script>private-script</script><body><p>EPUB chapter knowledge</p></body></html>".toByteArray())
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/epub+zip")
+
+            assertEquals("epub", extracted.format)
+            assertTrue(extracted.text.contains("EPUB chapter knowledge"))
+            assertTrue(!extracted.text.contains("private-script"))
+        } finally {
+            file.delete()
+        }
+    }
+
+
+    @Test
+    fun zipExtractionBoundsExpandedBinaryEntriesEvenWhenTheyAreNotIndexed() {
+        val file = java.io.File.createTempFile("aci-zip-bomb-guard-", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("assets/large-image.bin"))
+                zip.write(ByteArray(9 * 1024 * 1024))
+                zip.closeEntry()
+            }
+
+            var rejected = false
+            try {
+                com.example.core.data.LocalFileTextExtractor.extract(file, "application/zip")
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun deletingVoiceSampleAlsoDeletesAnyDecryptedPlaybackPreview() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repository = com.example.core.audio.VoiceVaultRepository(context)
