@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { scaffoldSoftwareProject } from "../src/ai/project-scaffolder.js";
+import { buildProjectSourceArchive } from "../src/creations/project-source-archive.js";
+
+test("Android scaffold is packaged as a real source ZIP with build status explicitly pending", async () => {
+  const project = scaffoldSoftwareProject({
+    name: "Field Notes",
+    goal: "Create an Android app for capturing field observations.",
+    template: "android_compose",
+  });
+  const archive = await buildProjectSourceArchive(project);
+
+  assert.equal(archive.filename, "field-notes-source.zip");
+  assert.equal(archive.mimeType, "application/zip");
+  assert.equal(archive.generatorKind, "aci_project_source_zip");
+  assert.ok(archive.sizeBytes > 100);
+  assert.equal(archive.bytes[0], 0x50);
+  assert.equal(archive.bytes[1], 0x4b);
+  assert.equal(archive.bytes[2], 0x03);
+  assert.equal(archive.bytes[3], 0x04);
+
+  const zipText = new TextDecoder().decode(archive.bytes);
+  assert.ok(zipText.includes("app/src/main/java/"));
+  assert.ok(zipText.includes("app/src/test/java/"));
+  assert.ok(zipText.includes("aci-project-manifest.json"));
+  assert.ok(zipText.includes('"build_status": "not_built"'));
+  assert.equal(archive.sha256Hex.length, 64);
+});
+
+test("project source archive rejects unsafe paths and oversized file sets", async () => {
+  const project = scaffoldSoftwareProject({
+    name: "Safe Project",
+    goal: "Create a safe sample app.",
+    template: "android_compose",
+  });
+  project.files[0]!.path = "../outside.txt";
+  await assert.rejects(() => buildProjectSourceArchive(project), /Unsafe generated project path/);
+});

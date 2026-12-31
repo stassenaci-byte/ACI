@@ -5,6 +5,7 @@ import {
   type ArtifactGenerationSpec,
 } from "../creations/generators.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "../ai/project-scaffolder.js";
+import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
 import {
   getCreationArtifactD1,
   listCreationArtifactsMetaD1,
@@ -628,7 +629,35 @@ export async function handleScaffoldProject(ctx: RouteContext): Promise<Response
       template: rawTemplate as ProjectTemplateKind,
       version: typeof body.version === "string" ? body.version : undefined,
     });
-    return jsonOk(result, 201);
+    const artifact = await buildProjectSourceArchive(result);
+    const creationId = crypto.randomUUID();
+    const now = Date.now();
+    const creation = await createCreationWithVersion(ctx.env.DB, {
+      id: creationId,
+      ownerId: auth.owner.ownerId,
+      title: result.projectName,
+      category: "code",
+      summary: artifact.previewText,
+      checksumSha256: artifact.sha256Hex,
+      changeNote: "Generated project source archive; target build has not yet run.",
+      now,
+    });
+    const savedArtifact = await saveCreationArtifactD1(ctx.env.DB, {
+      ownerId: auth.owner.ownerId,
+      creationId,
+      versionNumber: 1,
+      artifact,
+      now,
+    });
+    return jsonOk({
+      ...result,
+      creation,
+      artifact: savedArtifact,
+      download_url: `/v1/creations/${creationId}/download?version=1`,
+      build_status: "not_built",
+      honest_disclosure:
+        "Source files were generated, packaged, and saved. No compiler, Android build, or APK verification ran in this request.",
+    }, 201);
   } catch (err) {
     const mapped = mapCreationR2Error(err);
     if (mapped) return mapped;
