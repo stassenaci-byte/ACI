@@ -250,8 +250,6 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "settings_voice_identity") { VoiceIdentityCard() }
-
             item(key = "settings_owner_auth") {
                 OwnerAuthenticationCard(
                     ownerAuthState = ownerAuthState,
@@ -467,6 +465,8 @@ fun SettingsScreen(
                     }
                 }
             }
+            item(key = "settings_voice_identity") { VoiceIdentityCard() }
+
         }
     }
 }
