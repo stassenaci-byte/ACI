@@ -31,6 +31,10 @@ export interface Env {
   GITHUB_KNOWLEDGE_BRANCH?: string;
   SELF_IMPROVEMENT_MAX_RETRIES?: string;
   SELF_IMPROVEMENT_MAX_CONCURRENCY?: string;
+  ACI_SCHEDULER_BUDGET_MS?: string;
+  ACI_SCHEDULER_MAX_MISSION_STEPS?: string;
+  ACI_SCHEDULER_MAX_TASKS?: string;
+  ACI_SCHEDULER_MAX_CONCURRENCY?: string;
 
   // Cloudflare Secrets (configured via `wrangler secret put`)
   TOKEN_ENCRYPTION_KEY?: string;
@@ -195,5 +199,35 @@ export function getSelfImprovementLimits(env: Env): {
     maxConcurrency: Number.isInteger(parsedConcurrency)
       ? Math.min(5, Math.max(1, parsedConcurrency))
       : 1,
+  };
+}
+
+
+export interface SchedulerWorkLimits {
+  budgetMs: number;
+  reserveMs: number;
+  maxMissionSteps: number;
+  maxTasks: number;
+  maxConcurrency: number;
+}
+
+function boundedInteger(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+}
+
+/**
+ * Conservative per-invocation work limits. The wall-clock budget is a soft
+ * stop-launching-work deadline, not a way to extend Cloudflare platform limits.
+ * Work already in flight is allowed to finish and persists its own checkpoint.
+ */
+export function getSchedulerWorkLimits(env: Env): SchedulerWorkLimits {
+  const budgetMs = boundedInteger(env.ACI_SCHEDULER_BUDGET_MS, 60_000, 20_000, 180_000);
+  return {
+    budgetMs,
+    reserveMs: Math.min(10_000, Math.max(5_000, Math.floor(budgetMs * 0.12))),
+    maxMissionSteps: boundedInteger(env.ACI_SCHEDULER_MAX_MISSION_STEPS, 3, 1, 5),
+    maxTasks: boundedInteger(env.ACI_SCHEDULER_MAX_TASKS, 8, 1, 20),
+    maxConcurrency: boundedInteger(env.ACI_SCHEDULER_MAX_CONCURRENCY, 3, 1, 5),
   };
 }

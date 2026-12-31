@@ -1,4 +1,4 @@
-import type { Env } from "./env.js";
+import { getSchedulerWorkLimits, type Env } from "./env.js";
 import { jsonError, jsonOk } from "./http/response.js";
 import { Router, type RouteHandler } from "./http/router.js";
 import {
@@ -492,7 +492,12 @@ export async function runScheduledTick(
 
   const tickId = crypto.randomUUID();
   const startedAt = Date.now();
+  const workLimits = getSchedulerWorkLimits(env);
+  const deadlineAt = startedAt + workLimits.budgetMs;
+  const canStartMoreWork = (): boolean => Date.now() + workLimits.reserveMs < deadlineAt;
   const outcomes: Record<string, "completed" | "idle" | "failed"> = {};
+  const phaseReports: Record<string, unknown> = {};
+  const deferredPhases: string[] = [];
   const audit = async (
     eventType: string,
     summary: string,
@@ -528,8 +533,48 @@ export async function runScheduledTick(
     name: string,
     action: () => Promise<unknown>
   ): Promise<void> => {
+    if (!canStartMoreWork()) {
+      outcomes[name] = "idle";
+      deferredPhases.push(name);
+      await audit("scheduler_phase_deferred", `ACI scheduler phase '${name}' deferred to the next checkpoint to preserve execution headroom.`, "info", {
+        phase: name,
+        remaining_budget_ms: Math.max(0, deadlineAt - Date.now()),
+      });
+      return;
+    }
     try {
-      await action();
+      const result = await action();
+      if (result && typeof result === "object") {
+        const report = result as Record<string, unknown>;
+        const summary: Record<string, unknown> = {};
+        for (const key of [
+          "status",
+          "steps",
+          "selected_count",
+          "completed_count",
+          "failed_count",
+          "retry_scheduled_count",
+          "skipped_count",
+          "budget_deferred_count",
+          "ranAnalysis",
+          "skippedReason",
+          "proposalsCreated",
+          "missionCreatedId",
+          "missionProposalId",
+          "recovered_stale_leases",
+        ]) {
+          const value = report[key];
+          if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || Array.isArray(value)) {
+            summary[key] = value;
+          }
+        }
+        phaseReports[name] = summary;
+        if (typeof report.budget_deferred_count === "number" && report.budget_deferred_count > 0) {
+          deferredPhases.push(name);
+        }
+      } else {
+        phaseReports[name] = null;
+      }
       if (outcomes[name] !== "idle") outcomes[name] = "completed";
       await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
         phase: name,
@@ -547,14 +592,29 @@ export async function runScheduledTick(
   };
 
   await runPhase("mission", async () => {
+    // Advance a bounded number of consecutive stages in one invocation. Each
+    // stage is durably checkpointed by the mission engine; approval, conflict,
+    // quota and failure states stop this loop immediately.
+    const maxMissionStepsPerTick = workLimits.maxMissionSteps;
+    const steps: Array<{ status: string; taskId: string | null; proposalId: string | null }> = [];
     const active = await pickNextFairActiveMission(env.DB, ownerId);
     if (!active) {
       outcomes.mission = "idle";
-      return { status: "idle", reason: "no_due_active_mission" };
+      return { status: "idle", reason: "no_due_active_mission", steps: 0 };
     }
-    return runMissionSchedulerStep(env, ownerId, active.id, {
-      leaseOwner: "cloudflare-cron",
-    });
+    for (let step = 0; step < maxMissionStepsPerTick; step += 1) {
+      if (!canStartMoreWork()) {
+        if (steps.length === 0) outcomes.mission = "idle";
+        deferredPhases.push("mission");
+        break;
+      }
+      const result = await runMissionSchedulerStep(env, ownerId, active.id, {
+        leaseOwner: "cloudflare-cron",
+      });
+      steps.push({ status: result.status, taskId: result.taskId, proposalId: result.proposalId });
+      if (result.status !== "completed") break;
+    }
+    return { status: steps[steps.length - 1]?.status ?? "idle", steps };
   });
 
   await runPhase("assessment", async () =>
@@ -563,9 +623,10 @@ export async function runScheduledTick(
 
   await runPhase("tasks", async () =>
     runDueTasksBatch(env, ownerId, {
-      maxConcurrency: 3,
-      maxTasks: 6,
+      maxConcurrency: workLimits.maxConcurrency,
+      maxTasks: workLimits.maxTasks,
       leaseOwner: "cloudflare-cron",
+      shouldContinue: canStartMoreWork,
     })
   );
 
@@ -587,18 +648,29 @@ export async function runScheduledTick(
   );
 
   const failed = Object.values(outcomes).filter((status) => status === "failed").length;
+  const deferred = Array.from(new Set(deferredPhases));
   await audit(
-    failed > 0 ? "scheduler_tick_completed_with_errors" : "scheduler_tick_completed",
+    failed > 0
+      ? "scheduler_tick_completed_with_errors"
+      : deferred.length > 0
+        ? "scheduler_tick_completed_with_deferred_work"
+        : "scheduler_tick_completed",
     failed > 0
       ? `ACI scheduled cycle finished with ${failed} failed phase(s).`
-      : "ACI scheduled cycle completed all phases.",
+      : deferred.length > 0
+        ? `ACI scheduled cycle saved its progress and deferred ${deferred.length} phase(s) to the next checkpoint.`
+        : "ACI scheduled cycle completed all phases.",
     failed > 0 ? "warning" : "info",
     {
       started_at: startedAt,
       completed_at: Date.now(),
       duration_ms: Date.now() - startedAt,
       outcomes,
+      phase_reports: phaseReports,
       failed_phase_count: failed,
+      budget_ms: workLimits.budgetMs,
+      remaining_budget_ms: Math.max(0, deadlineAt - Date.now()),
+      deferred_phases: deferred,
     }
   );
 }
