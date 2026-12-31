@@ -37,6 +37,10 @@ import { evaluateCodeQuality } from "./code-quality-analyzer.js";
 import { runEngineeringSpecialistPanel } from "./engineering-specialists.js";
 import { buildRepositoryDependencyGraph, type SourceInputFile } from "./improvement-intelligence.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "./project-scaffolder.js";
+import { createCreationWithVersion } from "../db/creations.js";
+import { saveCreationArtifactD1 } from "../db/creation-artifacts.js";
+import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
+import { dispatchGeneratedAndroidBuild } from "../creations/github-android-build.js";
 
 export function createEcosystemCognitiveEngines(
   env: Env,
@@ -148,6 +152,71 @@ export function createEcosystemCognitiveEngines(
     },
   };
 
+  const androidCreationEngine: CognitiveEngine = {
+    descriptor: {
+      id: "creation.android_build",
+      version: "1.0.0",
+      capabilities: ["android_compose_source_generation", "owner_scoped_source_archive", "github_actions_build_dispatch"],
+      status: "ready",
+    },
+    async execute(input, context) {
+      const name = String(input.name ?? "ACI Android App").trim().slice(0, 80) || "ACI Android App";
+      const goal = String(input.goal ?? context.goal.objective).trim().slice(0, 600) || context.goal.objective;
+      const project = scaffoldSoftwareProject({
+        name,
+        goal,
+        template: "android_compose",
+        version: typeof input.version === "string" ? input.version : undefined,
+      });
+      const artifact = await buildProjectSourceArchive(project);
+      const creationId = crypto.randomUUID();
+      const now = Date.now();
+      await createCreationWithVersion(env.DB, {
+        id: creationId,
+        ownerId: context.ownerId,
+        title: project.projectName,
+        category: "code",
+        summary: artifact.previewText,
+        checksumSha256: artifact.sha256Hex,
+        changeNote: "Generated Android source archive; target build verification is separate.",
+        now,
+      });
+      const savedArtifact = await saveCreationArtifactD1(env.DB, {
+        ownerId: context.ownerId,
+        creationId,
+        versionNumber: 1,
+        artifact,
+        now,
+      });
+      const build = await dispatchGeneratedAndroidBuild(env, {
+        projectName: project.projectName,
+        projectSlug: project.slug,
+        creationId,
+        archiveBytes: artifact.bytes,
+      }, fetchImpl);
+      return {
+        creation_id: creationId,
+        project_name: project.projectName,
+        template: project.template,
+        source_file_count: project.files.length,
+        source_artifact: {
+          filename: savedArtifact.filename,
+          size_bytes: savedArtifact.size_bytes,
+          sha256_hex: savedArtifact.sha256_hex,
+          download_url: `/v1/creations/${creationId}/download?version=1`,
+        },
+        build: {
+          status: build.queued ? "queued" : "not_queued",
+          workflow_url: build.workflowUrl,
+          dispatch_reason: build.reason,
+        },
+        honest_disclosure: build.queued
+          ? "Android source was generated and saved. GitHub Actions accepted the build request; compilation, tests, APK verification and private APK delivery remain pending."
+          : "Android source was generated and saved, but the build was not queued: " + build.reason,
+      };
+    },
+  };
+
   const projectScaffolderEngine: CognitiveEngine = {
     descriptor: {
       id: "creation.project_scaffold",
@@ -182,6 +251,7 @@ export function createEcosystemCognitiveEngines(
     codeQualityEngine,
     specialistsEngine,
     projectScaffolderEngine,
+    androidCreationEngine,
     ...createImprovementCognitiveEngines(env, { fetchImpl }),
   ];
 }
@@ -284,7 +354,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
       if (/\b(?:build|create|develop|launch|prototype|website|app|tool|platform)\b/.test(lower)) {
         steps.push({
           id: "project_scaffold",
-          engineId: "creation.project_scaffold",
+          engineId: /\b(?:android|mobile)\b/.test(lower) ? "creation.android_build" : "creation.project_scaffold",
           input: {
             name: objective.slice(0, 72),
             goal: objective,
@@ -376,7 +446,7 @@ export function decomposeGoalIntoCognitivePlan(params: {
       if (domains.has("creation") && /\b(?:build|create|develop|prototype|launch)\b/.test(lower)) {
         steps.push({
           id: "project_scaffold",
-          engineId: "creation.project_scaffold",
+          engineId: /\b(?:android|mobile)\b/.test(lower) ? "creation.android_build" : "creation.project_scaffold",
           input: {
             name: objective.slice(0, 72),
             goal: objective,
