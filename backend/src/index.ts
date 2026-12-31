@@ -62,6 +62,7 @@ import {
   handlePutFileUpload,
 } from "./routes/files.js";
 import { handleHealthCheck } from "./routes/health.js";
+import { handleComposioDriveAccounts, handleComposioDriveLink } from "./routes/composio-drive.js";
 import { handleGetJobDetail, handleListJobs } from "./routes/jobs.js";
 import {
   handleApproveTask,
@@ -242,6 +243,10 @@ export function createWorkerRouter(): Router {
   router.post("/v1/owner/login", withDatabase(handleOwnerLogin));
   router.get("/v1/owner/session", withDatabase(handleOwnerSessionStatus));
   router.post("/v1/owner/logout", withDatabase(handleOwnerLogout));
+
+  // Composio-managed Google Drive connections (test-first; owner-scoped)
+  router.get("/v1/integrations/composio/drive/accounts", withDatabase(handleComposioDriveAccounts));
+  router.post("/v1/integrations/composio/drive/slots/:slotIndex/link", withDatabase(handleComposioDriveLink));
 
   // Five-slot Google Drive OAuth & account lifecycle
   router.get("/v1/drive/slots", withDatabase(handleListDriveSlots));

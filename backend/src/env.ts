@@ -45,6 +45,7 @@ export interface Env {
   OPENAI_API_KEY?: string;
   GITHUB_TOKEN?: string; // Legacy name retained for existing deployments.
   ACI_GH_TOKEN?: string;
+  COMPOSIO_API_KEY?: string;
   MICROWORKER_API_KEY?: string;
   MICROWORKER_API_BASE_URL?: string;
 
