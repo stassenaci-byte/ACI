@@ -45,11 +45,14 @@ export async function handleAnalyzeMovieFrames(ctx: RouteContext): Promise<Respo
     return jsonError(400, "INVALID_MOVIE_FRAMES", "Provide a valid duration and 2–24 extracted movie frames.");
   }
   let previous = -1;
+  let totalImagePayload = 0;
   for (const frame of frames) {
     if (!frame || typeof frame !== "object" || !Number.isFinite(frame.timestamp_ms) || frame.timestamp_ms < previous || frame.timestamp_ms < 0 || frame.timestamp_ms > duration! ||
-        typeof frame.image_base64 !== "string" || frame.image_base64.length < 16 || frame.image_base64.length > 5_600_000) {
+        typeof frame.image_base64 !== "string" || frame.image_base64.length < 16 || frame.image_base64.length > 2_000_000) {
       return jsonError(400, "INVALID_MOVIE_FRAME", "Frame timestamps must be ordered and each frame must contain image data.");
     }
+    totalImagePayload += frame.image_base64.length;
+    if (totalImagePayload > 12_000_000) return jsonError(413, "MOVIE_FRAME_BATCH_TOO_LARGE", "Combined frame payload exceeds the 12 MB limit.");
     previous = frame.timestamp_ms;
   }
   const observations: Array<Record<string, unknown>> = [];
