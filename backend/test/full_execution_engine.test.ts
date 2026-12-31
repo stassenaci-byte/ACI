@@ -611,6 +611,6 @@ test("Parametric 3D generator creates distinct sphere and torus meshes from prom
   assert.match(sphereText, /Shape: sphere/);
   assert.match(torusText, /solid torus-model/);
   assert.match(torusText, /facet normal/);
-  assert.ok(sphereText.split("\\nv ").length > 100);
-  assert.ok(torusText.split("facet normal").length > 400);
+  assert.ok((sphereText.match(/^v /gm) ?? []).length > 100);
+  assert.ok((torusText.match(/facet normal/g) ?? []).length > 400);
 });
