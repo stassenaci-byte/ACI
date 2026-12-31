@@ -275,10 +275,21 @@ export function buildLongFormVideoPlan(params: {
   if (sceneCount > 2_700) throw new Error("Timeline would exceed the 2,700-scene safety limit.");
   const sentences = script.split(/(?<=[.!?])\s+/).filter(Boolean);
   const chunks: string[] = Array.from({ length: sceneCount }, () => "");
-  sentences.forEach((sentence, index) => {
-    const target = Math.min(sceneCount - 1, Math.floor((index / Math.max(1, sentences.length)) * sceneCount));
-    chunks[target] = (chunks[target] ? chunks[target] + " " : "") + sentence;
-  });
+  if (sentences.length === 1 && words.length > sceneCount * 10) {
+    const tokens = script.split(/\s+/);
+    const perScene = Math.ceil(tokens.length / sceneCount);
+    for (let index = 0; index < sceneCount; index += 1) {
+      chunks[index] = tokens.slice(index * perScene, (index + 1) * perScene).join(" ");
+    }
+  } else {
+    let consumedWords = 0;
+    sentences.forEach((sentence) => {
+      const sentenceWords = sentence.match(/[\p{L}\p{N}’'-]+/gu)?.length ?? 0;
+      const target = Math.min(sceneCount - 1, Math.floor((consumedWords / Math.max(1, words.length)) * sceneCount));
+      chunks[target] = (chunks[target] ? chunks[target] + " " : "") + sentence;
+      consumedWords += sentenceWords;
+    });
+  }
   const scenePatterns = [
     { framing: "Wide establishing shot", motion: "Measured dolly or stabilized push-in", transition: "motivated_cut" as const },
     { framing: "Medium presenter or context shot", motion: "Locked frame with subtle motivated parallax", transition: "match_cut" as const },
