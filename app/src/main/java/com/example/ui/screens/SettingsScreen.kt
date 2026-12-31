@@ -886,7 +886,7 @@ private fun OwnerAuthenticationCard(
                 Button(
                     onClick = {
                         initialLoginStateAtSubmit = ownerAuthState
-                        sawLoginAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
+                        sawLoginAuthenticating = true
                         awaitingLoginResult = true
                         onLoginOwner(
                             loginEmail,
@@ -1031,7 +1031,7 @@ private fun OwnerAuthenticationCard(
                 Button(
                     onClick = {
                         initialBootstrapStateAtSubmit = ownerAuthState
-                        sawBootstrapAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
+                        sawBootstrapAuthenticating = true
                         awaitingBootstrapResult = true
                         onBootstrapOwner(
                             setupEmail,
