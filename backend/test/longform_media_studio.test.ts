@@ -30,3 +30,11 @@ test("long-form plan flags insufficient scripts and rejects unsafe duration or p
   assert.throws(() => buildLongFormVideoPlan({ title: "Too long", script: "x", durationSeconds: 21_601 }));
   assert.throws(() => buildLongFormVideoPlan({ title: "Too fast", script: "x", speechRateWpm: 300 }));
 });
+
+
+test("long-form timeline balances unpunctuated scripts across scenes", () => {
+  const script = Array.from({ length: 16_000 }, (_, index) => `trading concept ${index + 1}`).join(" ");
+  const plan = buildLongFormVideoPlan({ title: "Continuous source transcript", script, durationSeconds: 5_400 });
+  assert.ok(plan.scenes.filter((scene) => scene.narration_word_count > 0).length > 150);
+  assert.ok(plan.scenes.every((scene) => scene.end_ms > scene.start_ms));
+});
