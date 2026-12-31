@@ -61,8 +61,8 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
     }
     DisposableEffect(recorder) {
         onDispose {
-            runCatching { player?.release() }
-            previewFile?.delete()
+            runCatching { latestPlayer?.release() }
+            latestPreviewFile?.delete()
             recorder.release()
         }
     }
@@ -85,7 +85,7 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
                             repository.saveRecording(file)
                             samples = repository.listSamples()
                             status = "Voice sample encrypted and saved on this device."
-                        }.onFailure { status = it.message ?: "Could not save voice sample." }
+                        }.onFailure { file.delete(); status = it.message ?: "Could not save voice sample." }
                     } else status = "Recording was too short or could not be finalized."
                 }) {
                     Icon(Icons.Outlined.Stop, null, Modifier.size(18.dp))
