@@ -110,7 +110,7 @@ fun CreationsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Create documents, presentations, websites, original procedural motion scenes, vector art, 3D meshes and audio. Motion scenes are editable standalone HTML and need no paid generation service.",
+                                text = "Create documents, presentations, websites, vector logos, posters, app icons, motion scenes, 3D meshes and original audio. Include logo, poster, icon, chart, flowchart or a 3D shape name in the description to select a template. Motion scenes are editable standalone HTML and need no paid generation service.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
