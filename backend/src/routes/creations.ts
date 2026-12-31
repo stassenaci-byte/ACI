@@ -6,6 +6,7 @@ import {
 } from "../creations/generators.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "../ai/project-scaffolder.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
+import { dispatchGeneratedAndroidBuild } from "../creations/github-android-build.js";
 import {
   getCreationArtifactD1,
   listCreationArtifactsMetaD1,
@@ -649,14 +650,27 @@ export async function handleScaffoldProject(ctx: RouteContext): Promise<Response
       artifact,
       now,
     });
+    const androidBuild = result.template === "android_compose"
+      ? await dispatchGeneratedAndroidBuild(
+          ctx.env,
+          { projectName: result.projectName, projectSlug: result.slug, creationId, archiveBytes: artifact.bytes },
+          ctx.fetchImpl
+        )
+      : null;
+    const buildStatus = androidBuild?.queued ? "queued" : "not_built";
     return jsonOk({
       ...result,
       creation,
       artifact: savedArtifact,
       download_url: `/v1/creations/${creationId}/download?version=1`,
-      build_status: "not_built",
-      honest_disclosure:
-        "Source files were generated, packaged, and saved. No compiler, Android build, or APK verification ran in this request.",
+      build_status: buildStatus,
+      build_workflow_url: androidBuild?.workflowUrl ?? null,
+      build_dispatch_reason: androidBuild?.reason ?? null,
+      honest_disclosure: androidBuild?.queued
+        ? "Source files were generated and saved. GitHub Actions accepted the Android build request; compilation, tests, and APK verification are still pending."
+        : result.template === "android_compose"
+          ? "Source files were generated and saved, but the Android build was not queued: " + (androidBuild?.reason ?? "unknown dispatch error")
+          : "Source files were generated, packaged, and saved. This template does not yet have an automated target build.",
     }, 201);
   } catch (err) {
     const mapped = mapCreationR2Error(err);
