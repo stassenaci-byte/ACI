@@ -405,7 +405,6 @@ class AciFoundationTest {
     }
 
 
-}
 
     @Test
     fun taskJournalClearCompletedPreservesFailedTasks() {
