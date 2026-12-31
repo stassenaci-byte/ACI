@@ -382,7 +382,13 @@ test("monitor cycle fetches live adapters with partial-failure tolerance, dedupl
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwner(env);
 
+  let activeFetches = 0;
+  let maxConcurrentFetches = 0;
   const mockFetch: typeof fetch = async (input) => {
+    activeFetches++;
+    maxConcurrentFetches = Math.max(maxConcurrentFetches, activeFetches);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    activeFetches--;
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     if (url.includes("remotive.com")) {
       return new Response(
@@ -421,6 +427,7 @@ test("monitor cycle fetches live adapters with partial-failure tolerance, dedupl
   assert.equal(first.new_count, 1);
   assert.equal(first.alerts_created, 1);
   assert.equal(first.errors.length, 1);
+  assert.equal(maxConcurrentFetches, 2, "independent public feeds should be fetched concurrently");
 
   // Second cycle with identical payload creates 0 duplicates and 0 duplicate alerts
   const second = await runOpportunityMonitorCycle(env, ownerId, {
