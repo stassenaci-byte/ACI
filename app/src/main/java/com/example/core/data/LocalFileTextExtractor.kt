@@ -26,7 +26,7 @@ object LocalFileTextExtractor {
         val isOffice = ext in setOf("docx", "xlsx", "pptx", "odt", "ods", "odp")
         val isEpub = ext == "epub" || mimeType == "application/epub+zip"
         val isArchive = ext == "zip" || isEpub || mimeType == "application/zip" || mimeType == "application/x-zip-compressed"
-        val isText = ext in setOf("txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "js", "ts", "py", "sql", "yaml", "yml", "log", "srt", "vtt") ||
+        val isText = ext in setOf("txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "js", "ts", "py", "sql", "yaml", "yml", "log", "srt", "vtt", "xhtml") ||
             mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml")
         if (!isOffice && !isArchive && !isText) return Result("", "unsupported", false)
         if (isOffice || isArchive) {
@@ -48,7 +48,7 @@ object LocalFileTextExtractor {
                 out.toByteArray()
             }
             String(bytes, Charsets.UTF_8).let { text ->
-                if (ext == "html" || ext == "htm") {
+                if (ext in setOf("html", "htm", "xhtml")) {
                     text.replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>"), " ")
                         .replace(Regex("(?s)<[^>]+>"), " ")
                 } else text
