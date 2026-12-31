@@ -127,7 +127,11 @@ fun IntegrationsScreen(
                 }
             }
 
-            item(key = "composio_capabilities") {\n                ComposioCapabilitiesSection()\n            }\n\n            item(key = "connected_hubs_card") {
+            item(key = "composio_capabilities") {
+                ComposioCapabilitiesSection()
+            }
+
+            item(key = "connected_hubs_card") {
                 AciCard(modifier = Modifier.testTag("integrations_connected_hubs_card")) {
                     Text(
                         text = "Connected Hubs",
@@ -278,7 +282,8 @@ fun IntegrationsScreen(
                     state.lastRouteDecision?.let { d ->
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Task: ${d.taskType} → ${d.selectedProvider ?: "QUEUE"} (${d.selectedModel ?: "none"})\n${d.reason}",
+                            text = "Task: ${d.taskType} → ${d.selectedProvider ?: "QUEUE"} (${d.selectedModel ?: "none"})
+${d.reason}",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (d.shouldQueue) StatusWarning else StatusVerified
                         )
