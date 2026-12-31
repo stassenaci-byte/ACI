@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   computeOpportunityFingerprint,
+  getOpportunityPlatformAdapter,
   parseExplicitRewardUsd,
   parseRegionAndNamibiaEligibility,
 } from "../src/integrations/opportunity-platforms.js";
@@ -337,6 +338,36 @@ test("opportunity routes require owner auth and enforce strict confirmed vs esti
   assert.equal(dashApp.dashboard.pending_rewards_usd, 0);
   assert.equal(dashApp.dashboard.realized_usd_per_hour, 7);
   assert.equal(dashApp.dashboard.approved_count, 1);
+});
+
+test("Arbeitnow adapter accepts a valid feed larger than the old 1.5 MB cap while enforcing the byte cap", async () => {
+  const adapter = getOpportunityPlatformAdapter("arbeitnow");
+  assert.ok(adapter?.fetchListings);
+  const largeValidPayload = `${" ".repeat(1_600_000)}${JSON.stringify({
+    data: [{
+      slug: "namibia-remote-role",
+      title: "Remote Operations Specialist",
+      company_name: "Example Employer",
+      description: "<p>Work remotely worldwide.</p>",
+      remote: true,
+      url: "https://www.arbeitnow.com/jobs/example",
+      tags: ["Operations"],
+      location: "Worldwide",
+      created_at: 1_798_000_000,
+    }],
+  })}`;
+  const accepted = await adapter.fetchListings(async () => new Response(largeValidPayload, {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  }), 10);
+  assert.equal(accepted.items.length, 1);
+  assert.equal(accepted.items[0]?.title, "Remote Operations Specialist — Example Employer");
+
+  const oversized = " ".repeat(5_000_001);
+  await assert.rejects(
+    () => adapter.fetchListings(async () => new Response(oversized, { status: 200 }), 10),
+    /Response exceeded 5000000 byte safety cap/
+  );
 });
 
 test("monitor cycle fetches live adapters with partial-failure tolerance, deduplicates listings & alerts", async () => {
