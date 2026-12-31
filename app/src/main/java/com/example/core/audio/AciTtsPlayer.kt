@@ -21,7 +21,8 @@ import java.util.UUID
  * Dispatches UtteranceProgressListener callbacks onto the main thread and guards against
  * stale utterance callbacks overwriting a newer utterance's state.
  */
-data class AciVoiceOption(val name: String, val localeLabel: String, val quality: Int, val requiresNetwork: Boolean)\ndata class AciSpeechRange(val startChar: Int, val endChar: Int, val audioFrame: Int)
+data class AciVoiceOption(val name: String, val localeLabel: String, val quality: Int, val requiresNetwork: Boolean)
+data class AciSpeechRange(val startChar: Int, val endChar: Int, val audioFrame: Int)
 
 class AciTtsPlayer(context: Context) {
     private val appContext = context.applicationContext
@@ -114,18 +115,23 @@ class AciTtsPlayer(context: Context) {
     fun selectVoice(name: String): Boolean {
         val voice: Voice = tts?.voices?.firstOrNull { it.name == name } ?: return false
         val result = tts?.setVoice(voice) == TextToSpeech.SUCCESS
-        if (result) {\n            selectedVoiceName = name\n            preferences.edit().putString("voice_name", name).apply()\n        }
+        if (result) {
+            selectedVoiceName = name
+            preferences.edit().putString("voice_name", name).apply()
+        }
         return result
     }
 
     fun setSpeechRate(value: Float) {
         speechRate = value.coerceIn(0.75f, 1.25f)
-        tts?.setSpeechRate(speechRate)\n        preferences.edit().putFloat("speech_rate", speechRate).apply()
+        tts?.setSpeechRate(speechRate)
+        preferences.edit().putFloat("speech_rate", speechRate).apply()
     }
 
     fun setPitch(value: Float) {
         pitch = value.coerceIn(0.85f, 1.15f)
-        tts?.setPitch(pitch)\n        preferences.edit().putFloat("pitch", pitch).apply()
+        tts?.setPitch(pitch)
+        preferences.edit().putFloat("pitch", pitch).apply()
     }
     fun speak(text: String, tagId: String = UUID.randomUUID().toString()) {
         val cleaned = text.trim()
