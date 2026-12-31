@@ -56,6 +56,7 @@ fun MicroworkerAssistSection(
     state: MicroworkerUiState,
     isBackendConfigured: Boolean,
     onTitleChange: (String) -> Unit,
+    onSourceUrlChange: (String) -> Unit,
     onRewardChange: (String) -> Unit,
     onProofTypeChange: (String) -> Unit,
     onInstructionsChange: (String) -> Unit,
@@ -90,6 +91,17 @@ fun MicroworkerAssistSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("microworker_assist_title")
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedTextField(
+            value = state.assistSourceUrl,
+            onValueChange = onSourceUrlChange,
+            label = { Text("Original task link (optional)") },
+            placeholder = { Text("https://microworker.app/...") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("microworker_assist_source_url")
         )
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
