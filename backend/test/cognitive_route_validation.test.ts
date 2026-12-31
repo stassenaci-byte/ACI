@@ -57,3 +57,24 @@ test("cognitive execute rejects malformed and oversized approval ID lists", asyn
     assert.equal((await response.json() as { code: string }).code, "INVALID_APPROVED_STEPS");
   }
 });
+
+test("cognitive execute rate limit returns 429 after 30 requests", async () => {
+  const { env, token } = await ownerSession();
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  for (let index = 0; index < 30; index += 1) {
+    const response = await handleWorkerRequest(
+      new Request("https://aci.example.workers.dev/v1/cognitive/execute", {
+        method: "POST", headers, body: JSON.stringify({ objective: "x" }),
+      }), env
+    );
+    assert.equal(response.status, 400, `request ${index + 1} should reach objective validation`);
+    assert.equal((await response.json() as { code: string }).code, "INVALID_OBJECTIVE");
+  }
+  const limited = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/cognitive/execute", {
+      method: "POST", headers, body: JSON.stringify({ objective: "x" }),
+    }), env
+  );
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json() as { code: string }).code, "RATE_LIMIT_EXCEEDED");
+});
