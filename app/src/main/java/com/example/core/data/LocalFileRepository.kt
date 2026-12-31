@@ -24,6 +24,7 @@ data class LocalUploadPayload(
 )
 
 data class LocalFileMatch(val fileName: String, val snippet: String, val score: Int)
+data class LocalFileDocument(val fileName: String, val content: String, val truncated: Boolean)
 
 class LocalFileRepository(private val context: Context) {
 
@@ -55,8 +56,11 @@ class LocalFileRepository(private val context: Context) {
             val existing = dao.findByUri(localUri)
             if (!target.exists()) {
                 try {
-                    val input = context.contentResolver.openInputStream(sourceUri)
-                        ?: throw IllegalStateException("Unable to open selected file for private archiving.")
+                    val input = if (sourceUri.scheme == "file") {
+                        sourceUri.path?.let(::File)?.inputStream()
+                    } else {
+                        context.contentResolver.openInputStream(sourceUri)
+                    } ?: throw IllegalStateException("Unable to open selected file for private archiving.")
                     input.use { source ->
                         target.outputStream().buffered().use { output ->
                             val buffer = ByteArray(64 * 1024)
@@ -193,6 +197,24 @@ class LocalFileRepository(private val context: Context) {
         }.sortedWith(compareByDescending<LocalFileMatch> { it.score }.thenBy { it.fileName.lowercase(Locale.ROOT) })
             .take(limit.coerceIn(1, 10))
     }
+
+    /** Read a bounded excerpt of explicitly selected local documents for a single chat turn. */
+    suspend fun readLocalKnowledge(fileNames: Set<String>, maxChars: Int = 18_000): List<LocalFileDocument> = withContext(Dispatchers.IO) {
+        if (fileNames.isEmpty()) return@withContext emptyList()
+        var remaining = maxChars.coerceIn(1_000, 40_000)
+        dao.getAll().filter { it.displayName in fileNames }.mapNotNull { entity ->
+            if (remaining <= 0) return@mapNotNull null
+            val original = Uri.parse(entity.uriString).path?.let(::File) ?: return@mapNotNull null
+            val sidecar = File(original.parentFile, original.name + ".acitext")
+            if (!sidecar.isFile) return@mapNotNull null
+            val extracted = readExtractedTextSidecar(sidecar)
+            if (extracted.isBlank()) return@mapNotNull null
+            val take = minOf(extracted.length, remaining)
+            remaining -= take
+            LocalFileDocument(entity.displayName, extracted.take(take), take < extracted.length)
+        }
+    }
+
 
     private fun buildRelevantSnippets(text: String, terms: List<String>, normalizedQuery: String): String {
         val lower = text.lowercase(Locale.ROOT)

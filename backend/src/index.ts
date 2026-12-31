@@ -206,7 +206,7 @@ import {
 } from "./routes/research.js";
 import { handleReasoningAnalyze } from "./routes/reasoning.js";
 import { handleScienceAnalyze } from "./routes/science.js";
-import { handleCompileSubtitles, handleMediaPlan } from "./routes/media.js";
+import { handleCompileSubtitles, handleMediaPlan, handleYouTubeSource } from "./routes/media.js";
 import { handleExecuteCognitiveGoal, handleListCognitiveEngines } from "./routes/cognitive.js";
 import { acquireSchedulerLease, releaseSchedulerLease } from "./ai/scheduler-lease.js";
 
@@ -446,6 +446,7 @@ export function createWorkerRouter(): Router {
   router.post("/v1/reasoning/analyze", withDatabase(handleReasoningAnalyze));
   router.post("/v1/science/analyze", withDatabase(handleScienceAnalyze));
   router.post("/v1/media/plan", withDatabase(handleMediaPlan));
+  router.post("/v1/media/youtube/source", withDatabase(handleYouTubeSource));
   router.post("/v1/media/subtitles/compile", withDatabase(handleCompileSubtitles));
   router.get("/v1/cognitive/engines", withDatabase(handleListCognitiveEngines));
   router.post("/v1/cognitive/execute", withDatabase(handleExecuteCognitiveGoal));

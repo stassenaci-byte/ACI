@@ -89,9 +89,9 @@ interface CreateCreationBody extends Record<string, unknown> {
     sections?: Array<{ heading: string; content: string }>;
     rows?: Array<Array<string | number>>;
     slides?: Array<{ title: string; bullets: string[] }>;
-    shape?: "cube" | "pyramid" | "cylinder" | "tower";
-    svg_style?: "bar_chart" | "flowchart" | "geometric";
-    audio_style?: "chime" | "chord" | "melody" | "pulse";
+    shape?: "cube" | "pyramid" | "cylinder" | "tower" | "sphere" | "cone" | "torus" | "octahedron";
+    svg_style?: "bar_chart" | "flowchart" | "geometric" | "logo" | "poster" | "icon";
+    audio_style?: "chime" | "chord" | "melody" | "pulse" | "composition";
     music_root?: string;
     music_scale?: string;
     music_bpm?: number;

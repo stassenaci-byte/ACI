@@ -1377,6 +1377,9 @@ interface AciBackendApi {
         @Body request: ScienceEvaluateRequestDto
     ): Response<ResponseBody>
 
+    @POST("v1/media/youtube/source")
+    suspend fun resolveYouTubeSource(@Body request: Map<String, String>): Response<ResponseBody>
+
     @POST("v1/media/plan")
     suspend fun runMediaPlan(
         @Body request: MediaPlanRequestDto

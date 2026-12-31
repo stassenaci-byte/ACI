@@ -72,7 +72,13 @@ data class MediaPlanRequestDto(
     val root: String? = null,
     val scale: String? = null,
     val bpm: Int? = null,
-    val bars: Int? = null
+    val bars: Int? = null,
+    val script: String? = null,
+    @Json(name = "duration_seconds") val durationSeconds: Int? = null,
+    @Json(name = "scene_length_seconds") val sceneLengthSeconds: Int? = null,
+    @Json(name = "frame_rate") val frameRate: Int? = null,
+    @Json(name = "voice_mode") val voiceMode: String? = null,
+    @Json(name = "speech_rate_wpm") val speechRateWpm: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
