@@ -36,9 +36,16 @@ export function buildProductionCognitivePlan(
   if (!validation.valid) {
     throw new Error(`Production project is invalid: ${validation.issues.filter((item) => item.severity === "error").map((item) => item.code).join(", ")}`);
   }
-  const runnable = project.tasks.filter((task) =>
-    task.status !== "completed" && task.status !== "cancelled",
+  const cancelledOrBlocked = new Set(project.tasks.filter((task) =>
+    task.status === "cancelled" || task.status === "blocked",
+  ).map((task) => task.id));
+  const unsafeDependency = project.tasks.find((task) =>
+    task.status !== "completed" && task.depends_on.some((dependency) => cancelledOrBlocked.has(dependency)),
   );
+  if (unsafeDependency) {
+    throw new Error(`Task "${unsafeDependency.id}" depends on a cancelled or blocked task.`);
+  }
+  const runnable = project.tasks.filter((task) => task.status !== "completed");
   const runnableIds = new Set(runnable.map((task) => task.id));
   const steps = runnable.map((task) => ({
     id: task.id,
@@ -130,15 +137,20 @@ export async function runProductionTasks(
   }
 
   let latestProject = project;
+  let latestReport: CognitiveExecutionReport | undefined;
   const { persistCheckpoint, ...executionOptions } = options;
-  const execution = await executeCognitivePlan(plan, engines, {
-    ...executionOptions,
-    onCheckpoint: async (report) => {
-      latestProject = applyExecution(project, report);
-      await persistCheckpoint?.(latestProject, report);
-    },
-  });
-  latestProject = applyExecution(project, execution);
-  await persistCheckpoint?.(latestProject, execution);
-  return { project: latestProject, execution, validation };
+  const onCheckpoint = async (report: CognitiveExecutionReport): Promise<void> => {
+    latestReport = report;
+    latestProject = applyExecution(project, report);
+    await persistCheckpoint?.(latestProject, report);
+  };
+  try {
+    const execution = await executeCognitivePlan(plan, engines, { ...executionOptions, onCheckpoint });
+    latestProject = applyExecution(project, execution);
+    await persistCheckpoint?.(latestProject, execution);
+    return { project: latestProject, execution, validation };
+  } catch (error) {
+    if (!latestReport || (error instanceof Error && !error.message.includes("One or more parallel engine steps failed."))) throw error;
+    return { project: latestProject, execution: latestReport, validation };
+  }
 }
