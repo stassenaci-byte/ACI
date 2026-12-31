@@ -180,12 +180,36 @@ class LocalFileRepository(private val context: Context) {
             val phraseScore = if (normalizedQuery.length >= 4 && lower.contains(normalizedQuery)) 30 else 0
             val score = contentScore + nameScore + phraseScore
             if (score == 0) return@mapNotNull null
-            val first = terms.map { lower.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: 0
-            val start = (first - 180).coerceAtLeast(0)
-            val end = (first + 520).coerceAtMost(extracted.length)
-            LocalFileMatch(entity.displayName, extracted.substring(start, end).trim(), score)
+            val snippet = buildRelevantSnippets(extracted, terms, normalizedQuery)
+            LocalFileMatch(entity.displayName, snippet, score)
         }.sortedWith(compareByDescending<LocalFileMatch> { it.score }.thenBy { it.fileName.lowercase(Locale.ROOT) })
             .take(limit.coerceIn(1, 10))
+    }
+
+    private fun buildRelevantSnippets(text: String, terms: List<String>, normalizedQuery: String): String {
+        val lower = text.lowercase(Locale.ROOT)
+        val offsets = terms.flatMap { term ->
+            Regex(Regex.escape(term)).findAll(lower).take(5).map { it.range.first }.toList()
+        }.toMutableList()
+        if (normalizedQuery.length >= 4) {
+            val phraseStart = lower.indexOf(normalizedQuery)
+            if (phraseStart >= 0) offsets += phraseStart
+        }
+        val ranges = offsets.distinct().sorted().map { offset ->
+            (offset - 180).coerceAtLeast(0) to (offset + 520).coerceAtMost(text.length)
+        }
+        val merged = mutableListOf<Pair<Int, Int>>()
+        for (range in ranges) {
+            val previous = merged.lastOrNull()
+            if (previous != null && range.first <= previous.second) {
+                merged[merged.lastIndex] = previous.first to maxOf(previous.second, range.second)
+            } else {
+                merged += range
+            }
+        }
+        return merged.take(3).joinToString("\n…\n") { (start, end) ->
+            text.substring(start, end).trim()
+        }
     }
 
     private fun writeExtractedTextSidecar(file: File, mimeType: String) {
