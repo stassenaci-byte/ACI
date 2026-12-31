@@ -420,3 +420,4 @@ class AciFoundationTest {
         assertTrue(remaining.none { it.id == completedId })
         assertTrue(remaining.any { it.id == failedId && it.status == TaskStatus.Failed })
     }
+}
