@@ -1,4 +1,5 @@
 import { buildZipArchive } from "./zip-writer.js";
+import { buildMusicCompositionPlan } from "../ai/media-studio.js";
 
 export type ArtifactFormat =
   | "docx"
@@ -25,6 +26,10 @@ export interface ArtifactGenerationSpec {
   shape?: "cube" | "pyramid" | "cylinder" | "tower";
   svgStyle?: "bar_chart" | "flowchart" | "geometric";
   audioStyle?: "chime" | "chord" | "melody" | "pulse" | "composition";
+  musicRoot?: string;
+  musicScale?: string;
+  musicBpm?: number;
+  musicBars?: number;
   language?: string;
 }
 
@@ -768,7 +773,7 @@ function generateComposedWav(spec: ArtifactGenerationSpec): { bytes: Uint8Array;
       const local = i / sampleRate - phaseStart;
       const attack = Math.min(1, local * 35);
       const envelope = attack * Math.exp(-local * event.decay);
-      mixed[i] += Math.sin(2 * Math.PI * event.frequency * (i / sampleRate)) * event.amplitude * envelope;
+      mixed[i] = mixed[i]! + Math.sin(2 * Math.PI * event.frequency * (i / sampleRate)) * event.amplitude * envelope;
     }
   }
   let peak = 0;
