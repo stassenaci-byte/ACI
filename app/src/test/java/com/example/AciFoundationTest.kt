@@ -406,3 +406,18 @@ class AciFoundationTest {
 
 
 }
+
+    @Test
+    fun taskJournalClearCompletedPreservesFailedTasks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("aci_task_journal_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        val tracker = TaskTracker(context)
+        val completedId = tracker.startTask("Completed", "working")
+        tracker.completeTask(completedId, "done")
+        val failedId = tracker.startTask("Failed", "working")
+        tracker.failTask(failedId, "interrupted")
+        tracker.clearCompleted()
+        val remaining = tracker.tasks.value
+        assertTrue(remaining.none { it.id == completedId })
+        assertTrue(remaining.any { it.id == failedId && it.status == TaskStatus.Failed })
+    }
