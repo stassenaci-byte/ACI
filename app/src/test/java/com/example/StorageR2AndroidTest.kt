@@ -527,6 +527,9 @@ class StorageR2AndroidTest {
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("youtube_caption_import_card"))
+        composeRule.onNodeWithTag("youtube_caption_import_card").assertIsDisplayed()
+
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("upload_file_r2_s1"))
         composeRule.onNodeWithTag("upload_file_r2_s1")
             .assertIsDisplayed()

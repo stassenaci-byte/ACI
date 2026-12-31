@@ -560,6 +560,33 @@ class BackendGateway(
         }
     }
 
+    suspend fun resolveYouTubeSource(
+        rawUrl: String,
+        timeoutSeconds: Int,
+        videoUrl: String,
+        language: String = "en"
+    ): Result<String> = withContext(ioDispatcher) {
+        val validation = validateWorkerUrl(rawUrl)
+        if (validation.isFailure) return@withContext Result.failure(
+            validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+        )
+        sessionStore?.hydrateCacheIfNeeded()
+        try {
+            val response = createApi(validation.getOrThrow(), timeoutSeconds)
+                .resolveYouTubeSource(mapOf("url" to videoUrl, "language" to language))
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                Result.success(body.string())
+            } else {
+                Result.failure(handleProtectedFailure(response))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
     suspend fun sendChatTurn(
         rawUrl: String,
         timeoutSeconds: Int,

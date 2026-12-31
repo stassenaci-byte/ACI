@@ -5,6 +5,7 @@ import android.net.Uri
 import java.io.File
 import android.os.Build
 import androidx.lifecycle.ViewModel
+import org.json.JSONObject
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.di.AciDependencies
@@ -31,6 +32,7 @@ import com.example.core.model.StagedFile
 import com.example.core.model.TurnEvalSummary
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
+import com.example.core.media.formatYouTubeCaptionVtt
 import com.example.core.media.MovieUnderstandingResult
 import com.example.core.model.AciTaskItem
 import com.example.core.model.ImageCropPreset
@@ -70,6 +72,12 @@ sealed interface CreationsUiState {
 data class MovieAnalysisUiState(
     val isRunning: Boolean = false,
     val result: MovieUnderstandingResult? = null,
+    val errorMessage: String? = null
+)
+
+data class YouTubeImportUiState(
+    val isLoading: Boolean = false,
+    val message: String? = null,
     val errorMessage: String? = null
 )
 
@@ -153,6 +161,9 @@ class AciViewModel(
 
     private val _movieAnalysisState = MutableStateFlow(MovieAnalysisUiState())
     val movieAnalysisState: StateFlow<MovieAnalysisUiState> = _movieAnalysisState.asStateFlow()
+
+    private val _youtubeImportState = MutableStateFlow(YouTubeImportUiState())
+    val youtubeImportState: StateFlow<YouTubeImportUiState> = _youtubeImportState.asStateFlow()
 
     private val _uiNotice = MutableStateFlow<String?>(null)
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
@@ -789,6 +800,68 @@ class AciViewModel(
     fun toggleAttachFile(fileId: String) {
         _attachedFileIds.update { current ->
             if (fileId in current) current - fileId else current + fileId
+        }
+    }
+
+    fun importYouTubeCaptions(videoUrl: String, language: String = "en") {
+        if (_youtubeImportState.value.isLoading) return
+        viewModelScope.launch {
+            val taskId = taskTracker.startTask("Import YouTube captions", "Resolving public metadata and caption availability")
+            _youtubeImportState.value = YouTubeImportUiState(isLoading = true)
+            val config = effectiveSettings()
+            if (config.workerBaseUrl.isBlank()) {
+                val message = "Connect ACI to its HTTPS backend before importing captions."
+                _youtubeImportState.value = YouTubeImportUiState(errorMessage = message)
+                taskTracker.failTask(taskId, message)
+                return@launch
+            }
+            val resolved = gateway.resolveYouTubeSource(
+                rawUrl = config.workerBaseUrl,
+                timeoutSeconds = config.timeoutSeconds,
+                videoUrl = videoUrl.trim(),
+                language = language.trim().ifBlank { "en" }
+            )
+            resolved.onSuccess { json ->
+                try {
+                    val source = JSONObject(json)
+                    val title = source.optString("title", "YouTube transcript").take(160)
+                    val transcript = source.optString("transcript").takeIf { it.isNotBlank() && it != "null" }
+                    val status = source.optString("transcript_status", "not_available")
+                    if (transcript == null || status != "available") {
+                        val message = "$title — public captions are not available for this video/language. Metadata was resolved, but no transcript was imported."
+                        _youtubeImportState.value = YouTubeImportUiState(message = message)
+                        taskTracker.completeTask(taskId, "Metadata resolved; captions unavailable")
+                    } else {
+                        val author = source.optString("author_name", "Unknown channel")
+                        val content = formatYouTubeCaptionVtt(
+                            title = title,
+                            author = author,
+                            watchUrl = source.optString("watch_url"),
+                            language = source.optString("transcript_language", language),
+                            transcript = transcript
+                        )
+                        val safeName = title.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().take(72).ifBlank { "youtube-transcript" }
+                        val staged = container.stageDownloadedFile("$safeName.vtt", "text/vtt", content.toByteArray(Charsets.UTF_8))
+                        staged.onSuccess {
+                            val message = "Imported captions for $title and saved the transcript in Files for later chat attachment."
+                            _youtubeImportState.value = YouTubeImportUiState(message = message)
+                            taskTracker.completeTask(taskId, "Caption transcript staged locally")
+                        }.onFailure { error ->
+                            val message = error.localizedMessage ?: "Could not stage the transcript locally."
+                            _youtubeImportState.value = YouTubeImportUiState(errorMessage = message)
+                            taskTracker.failTask(taskId, message)
+                        }
+                    }
+                } catch (error: Exception) {
+                    val message = error.localizedMessage ?: "Could not parse YouTube source metadata."
+                    _youtubeImportState.value = YouTubeImportUiState(errorMessage = message)
+                    taskTracker.failTask(taskId, message)
+                }
+            }.onFailure { error ->
+                val message = error.localizedMessage ?: "YouTube source resolution failed."
+                _youtubeImportState.value = YouTubeImportUiState(errorMessage = message)
+                taskTracker.failTask(taskId, message)
+            }
         }
     }
 
