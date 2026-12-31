@@ -293,6 +293,7 @@ export async function executeTaskById(
     let linkedCreationId: string | null = task.linked_creation_id;
     let usedProvider: string | null = null;
     let usedModel: string | null = null;
+    let completionReason = "Executed and verified.";
 
     if (task.task_type === "income_research") {
       const assessment = assessIncomeOpportunityRisk({
@@ -390,6 +391,9 @@ export async function executeTaskById(
             options?.fetchImpl
           )
         : null;
+      completionReason = androidBuild?.queued
+        ? "Source project saved; Android build queued for CI verification."
+        : "Source project saved; target build has not run or could not be queued.";
       linkedCreationId = creationId;
       summary = project.template === "android_compose"
         ? `Generated Android project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: ${androidBuild?.queued ? "queued" : "not queued"}.`
@@ -513,7 +517,7 @@ export async function executeTaskById(
     return {
       task_id: task.id,
       status: "completed",
-      reason: "Executed and verified.",
+      reason: completionReason,
       linked_creation_id: linkedCreationId,
       provider: usedProvider,
       model: usedModel,
