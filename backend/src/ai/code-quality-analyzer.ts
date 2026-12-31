@@ -129,7 +129,7 @@ export function evaluateCodeQuality(
       });
     }
 
-    // 3. Unimplemented stubs / TODO markers introduced in production files
+    // 3. Unimplemented stubs / TODO markers introduced in production files (boundary check)
     const stubRe = /(?:\/\/\s*(?:TODO|FIXME)\b|throw\s+new\s+Error\s*\(\s*["']not implemented["']|TODO\s*\(\s*["'])/gi;
     const nextStubs = (content.match(stubRe) ?? []).length;
     const prevStubs = hasOriginal ? (orig.match(stubRe) ?? []).length : 0;
