@@ -7,6 +7,10 @@ import com.example.core.data.LocalFileRepository
 import com.example.core.data.LocalUploadPayload
 import com.example.core.data.SettingsRepository
 import com.example.core.data.TaskTracker
+import com.example.core.media.MovieFrameSampler
+import com.example.core.media.MovieUnderstandingRepository
+import com.example.core.media.MovieUnderstandingResult
+import kotlinx.coroutines.CancellationException
 import com.example.core.model.DeviceNetworkStatus
 import com.example.core.model.FileSyncState
 import com.example.core.model.StagedFile
@@ -27,6 +31,9 @@ interface AciDependencies {
     val taskTracker: TaskTracker
     val updatesDirectory: File?
         get() = null
+    suspend fun analyseMovie(uri: Uri, title: String, workerUrl: String, timeoutSeconds: Int): Result<MovieUnderstandingResult> =
+        Result.failure(UnsupportedOperationException("Movie analysis is unavailable."))
+
     suspend fun stageUris(uris: List<Uri>): Result<List<StagedFile>>
     suspend fun removeStagedFile(id: String)
     suspend fun clearAllStagedFiles()
@@ -91,6 +98,27 @@ class AciAppContainer(
 
     override val networkStatusFlow: Flow<DeviceNetworkStatus>
         get() = networkMonitor.observeStatus()
+
+    override suspend fun analyseMovie(
+        uri: Uri,
+        title: String,
+        workerUrl: String,
+        timeoutSeconds: Int
+    ): Result<MovieUnderstandingResult> {
+        val normalizedUrl = backendGateway.validateWorkerUrl(workerUrl).getOrElse {
+            return Result.failure(it)
+        }
+        return try {
+            ownerSessionStore.hydrateCacheIfNeeded()
+            val api = backendGateway.createApi(normalizedUrl, timeoutSeconds)
+            val repository = MovieUnderstandingRepository(api, MovieFrameSampler(appContext))
+            Result.success(repository.analyse(uri, title))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
 
     override suspend fun stageUris(uris: List<Uri>): Result<List<StagedFile>> =
         localFileRepository.stageUris(uris)
