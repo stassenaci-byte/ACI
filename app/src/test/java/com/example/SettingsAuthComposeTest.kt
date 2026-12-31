@@ -14,7 +14,7 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -39,10 +39,14 @@ class SettingsAuthComposeTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private fun scrollToTag(tag: String) {
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag(tag))
+    }
+
     private fun assertEditableTextEquals(tag: String, expected: String) {
         val masked = "\u2022".repeat(expected.length)
+        scrollToTag(tag)
         composeRule.onNodeWithTag(tag)
-            .performScrollTo()
             .assert(
                 SemanticsMatcher("EditableText matches expected or password-masked length") { node ->
                     val actual = node.config.getOrNull(SemanticsProperties.EditableText)?.text
@@ -56,14 +60,14 @@ class SettingsAuthComposeTest {
     }
 
     private fun assertPasswordMasked(tag: String) {
+        scrollToTag(tag)
         composeRule.onNodeWithTag(tag)
-            .performScrollTo()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
     }
 
     private fun assertMinTouchTarget48dp(tag: String) {
+        scrollToTag(tag)
         composeRule.onNodeWithTag(tag)
-            .performScrollTo()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
@@ -116,17 +120,22 @@ class SettingsAuthComposeTest {
         assertMinTouchTarget48dp("auth_login_submit_button")
 
         // Switch to First-Time Setup and enter values
-        composeRule.onNodeWithTag("auth_mode_bootstrap").performScrollTo().performClick()
-        composeRule.onNodeWithTag("auth_bootstrap_email_input").performScrollTo().performTextInput("owner@aci.example")
-        composeRule.onNodeWithTag("auth_bootstrap_password_input").performScrollTo().performTextInput("super-long-passphrase")
-        composeRule.onNodeWithTag("auth_bootstrap_secret_input").performScrollTo().performTextInput("bootstrap-secret-abc")
+        scrollToTag("auth_mode_bootstrap")
+        composeRule.onNodeWithTag("auth_mode_bootstrap").performClick()
+        scrollToTag("auth_bootstrap_email_input")
+        composeRule.onNodeWithTag("auth_bootstrap_email_input").performTextInput("owner@aci.example")
+        scrollToTag("auth_bootstrap_password_input")
+        composeRule.onNodeWithTag("auth_bootstrap_password_input").performTextInput("super-long-passphrase")
+        scrollToTag("auth_bootstrap_secret_input")
+        composeRule.onNodeWithTag("auth_bootstrap_secret_input").performTextInput("bootstrap-secret-abc")
 
         assertPasswordMasked("auth_bootstrap_password_input")
         assertPasswordMasked("auth_bootstrap_secret_input")
         assertMinTouchTarget48dp("auth_bootstrap_submit_button")
 
         // Submit -> enters Authenticating; bootstrapSecret and password remain populated while in flight
-        composeRule.onNodeWithTag("auth_bootstrap_submit_button").performScrollTo().performClick()
+        scrollToTag("auth_bootstrap_submit_button")
+        composeRule.onNodeWithTag("auth_bootstrap_submit_button").performClick()
         composeRule.waitForIdle()
         assertEquals("bootstrap-secret-abc", submittedBootstrapSecret)
         assertEditableTextEquals("auth_bootstrap_password_input", "super-long-passphrase")
@@ -138,17 +147,21 @@ class SettingsAuthComposeTest {
             message = "Owner account is already initialized. Switch to Sign In."
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_error_banner").performScrollTo().assertIsDisplayed()
+        scrollToTag("auth_error_banner")
+        composeRule.onNodeWithTag("auth_error_banner").assertIsDisplayed()
         assertEditableTextEquals("auth_bootstrap_secret_input", "")
         assertEditableTextEquals("auth_bootstrap_password_input", "")
         assertEditableTextEquals("auth_bootstrap_secret_input", "")
         assertMinTouchTarget48dp("auth_switch_to_login_button")
 
         // Switch to Sign In via OWNER_ALREADY_EXISTS action
-        composeRule.onNodeWithTag("auth_switch_to_login_button").performScrollTo().performClick()
+        scrollToTag("auth_switch_to_login_button")
+        composeRule.onNodeWithTag("auth_switch_to_login_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_login_password_input").performScrollTo().performTextInput("wrong-password-123")
-        composeRule.onNodeWithTag("auth_login_submit_button").performScrollTo().performClick()
+        scrollToTag("auth_login_password_input")
+        composeRule.onNodeWithTag("auth_login_password_input").performTextInput("wrong-password-123")
+        scrollToTag("auth_login_submit_button")
+        composeRule.onNodeWithTag("auth_login_submit_button").performClick()
         composeRule.waitForIdle()
         assertEquals("wrong-password-123", submittedLoginPassword)
         assertEditableTextEquals("auth_login_password_input", "wrong-password-123")
@@ -159,23 +172,30 @@ class SettingsAuthComposeTest {
         assertEditableTextEquals("auth_login_password_input", "")
 
         // Mode switch clears unsubmitted loginPassword
-        composeRule.onNodeWithTag("auth_login_password_input").performScrollTo().performTextInput("typed-before-switch")
-        composeRule.onNodeWithTag("auth_mode_bootstrap").performScrollTo().performClick()
-        composeRule.onNodeWithTag("auth_mode_login").performScrollTo().performClick()
+        scrollToTag("auth_login_password_input")
+        composeRule.onNodeWithTag("auth_login_password_input").performTextInput("typed-before-switch")
+        scrollToTag("auth_mode_bootstrap")
+        composeRule.onNodeWithTag("auth_mode_bootstrap").performClick()
+        scrollToTag("auth_mode_login")
+        composeRule.onNodeWithTag("auth_mode_login").performClick()
         composeRule.waitForIdle()
         assertEditableTextEquals("auth_login_password_input", "")
 
         // Successful login clears sensitive inputs when transitioning to Authenticated
-        composeRule.onNodeWithTag("auth_login_password_input").performScrollTo().performTextInput("correct-password-123")
-        composeRule.onNodeWithTag("auth_login_submit_button").performScrollTo().performClick()
+        scrollToTag("auth_login_password_input")
+        composeRule.onNodeWithTag("auth_login_password_input").performTextInput("correct-password-123")
+        scrollToTag("auth_login_submit_button")
+        composeRule.onNodeWithTag("auth_login_submit_button").performClick()
         composeRule.waitForIdle()
         authState = OwnerAuthState.Authenticated(
             owner = OwnerProfile("own-1", "owner@aci.example", "ACI Owner"),
             expiresAtMillis = 1_800_000_000_000L
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_verify_session_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_logout_button").performScrollTo().assertIsDisplayed()
+        scrollToTag("auth_verify_session_button")
+        composeRule.onNodeWithTag("auth_verify_session_button").assertIsDisplayed()
+        scrollToTag("auth_logout_button")
+        composeRule.onNodeWithTag("auth_logout_button").assertIsDisplayed()
         assertMinTouchTarget48dp("auth_verify_session_button")
         assertMinTouchTarget48dp("auth_logout_button")
 
@@ -185,7 +205,8 @@ class SettingsAuthComposeTest {
         assertEditableTextEquals("auth_login_password_input", "")
 
         // Leaving Settings screen clears sensitive state and does not survive re-mounting
-        composeRule.onNodeWithTag("auth_login_password_input").performScrollTo().performTextInput("secret-before-leave")
+        scrollToTag("auth_login_password_input")
+        composeRule.onNodeWithTag("auth_login_password_input").performTextInput("secret-before-leave")
         showSettings = false
         composeRule.waitForIdle()
         showSettings = true
@@ -223,11 +244,16 @@ class SettingsAuthComposeTest {
         }
 
         // Bootstrap Authenticating -> cancelled back to SignedOut clears password and bootstrap secret
-        composeRule.onNodeWithTag("auth_mode_bootstrap").performScrollTo().performClick()
-        composeRule.onNodeWithTag("auth_bootstrap_email_input").performScrollTo().performTextInput("owner@aci.example")
-        composeRule.onNodeWithTag("auth_bootstrap_password_input").performScrollTo().performTextInput("super-long-passphrase")
-        composeRule.onNodeWithTag("auth_bootstrap_secret_input").performScrollTo().performTextInput("bootstrap-secret-xyz")
-        composeRule.onNodeWithTag("auth_bootstrap_submit_button").performScrollTo().performClick()
+        scrollToTag("auth_mode_bootstrap")
+        composeRule.onNodeWithTag("auth_mode_bootstrap").performClick()
+        scrollToTag("auth_bootstrap_email_input")
+        composeRule.onNodeWithTag("auth_bootstrap_email_input").performTextInput("owner@aci.example")
+        scrollToTag("auth_bootstrap_password_input")
+        composeRule.onNodeWithTag("auth_bootstrap_password_input").performTextInput("super-long-passphrase")
+        scrollToTag("auth_bootstrap_secret_input")
+        composeRule.onNodeWithTag("auth_bootstrap_secret_input").performTextInput("bootstrap-secret-xyz")
+        scrollToTag("auth_bootstrap_submit_button")
+        composeRule.onNodeWithTag("auth_bootstrap_submit_button").performClick()
         composeRule.waitForIdle()
 
         assertEditableTextEquals("auth_bootstrap_password_input", "super-long-passphrase")
@@ -240,14 +266,17 @@ class SettingsAuthComposeTest {
         assertEditableTextEquals("auth_bootstrap_secret_input", "")
 
         // Unsubmitted bootstrap secret/password also do not survive dispose & re-mount
-        composeRule.onNodeWithTag("auth_bootstrap_password_input").performScrollTo().performTextInput("unsaved-long-passphrase")
-        composeRule.onNodeWithTag("auth_bootstrap_secret_input").performScrollTo().performTextInput("unsaved-boot-secret")
+        scrollToTag("auth_bootstrap_password_input")
+        composeRule.onNodeWithTag("auth_bootstrap_password_input").performTextInput("unsaved-long-passphrase")
+        scrollToTag("auth_bootstrap_secret_input")
+        composeRule.onNodeWithTag("auth_bootstrap_secret_input").performTextInput("unsaved-boot-secret")
         showSettings = false
         composeRule.waitForIdle()
         showSettings = true
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("auth_mode_bootstrap").performScrollTo().performClick()
+        scrollToTag("auth_mode_bootstrap")
+        composeRule.onNodeWithTag("auth_mode_bootstrap").performClick()
         composeRule.waitForIdle()
         assertEditableTextEquals("auth_bootstrap_password_input", "")
         assertEditableTextEquals("auth_bootstrap_secret_input", "")
