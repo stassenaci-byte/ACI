@@ -270,10 +270,10 @@ export function buildLongFormVideoPlan(params: {
   if (wpm < 90 || wpm > 220) throw new Error("Narration pace must be between 90 and 220 words per minute.");
   const title = params.title.trim().slice(0, 120) || "ACI Long-form Production";
   const script = params.script.trim().slice(0, 2_000_000);
-  const words = script.match(/[\\p{L}\\p{N}’'-]+/gu) ?? [];
+  const words = script.match(/[\p{L}\p{N}’'-]+/gu) ?? [];
   const sceneCount = Math.ceil(duration / sceneLength);
   if (sceneCount > 2_700) throw new Error("Timeline would exceed the 2,700-scene safety limit.");
-  const sentences = script.split(/(?<=[.!?])\\s+/).filter(Boolean);
+  const sentences = script.split(/(?<=[.!?])\s+/).filter(Boolean);
   const chunks: string[] = Array.from({ length: sceneCount }, () => "");
   sentences.forEach((sentence, index) => {
     const target = Math.min(sceneCount - 1, Math.floor((index / Math.max(1, sentences.length)) * sceneCount));
