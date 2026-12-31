@@ -56,8 +56,11 @@ class LocalFileRepository(private val context: Context) {
             val existing = dao.findByUri(localUri)
             if (!target.exists()) {
                 try {
-                    val input = context.contentResolver.openInputStream(sourceUri)
-                        ?: throw IllegalStateException("Unable to open selected file for private archiving.")
+                    val input = if (sourceUri.scheme == "file") {
+                        sourceUri.path?.let(::File)?.inputStream()
+                    } else {
+                        context.contentResolver.openInputStream(sourceUri)
+                    } ?: throw IllegalStateException("Unable to open selected file for private archiving.")
                     input.use { source ->
                         target.outputStream().buffered().use { output ->
                             val buffer = ByteArray(64 * 1024)
