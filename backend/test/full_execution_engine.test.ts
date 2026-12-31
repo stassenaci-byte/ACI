@@ -593,3 +593,24 @@ test("Procedural Motion Studio exports a self-contained animated HTML scene with
   assert.ok(!html.includes("https://"));
   assert.ok(motion.sha256Hex.length === 64);
 });
+
+
+test("Parametric 3D generator creates distinct sphere and torus meshes from prompts", async () => {
+  const sphere = await generateRealCreationArtifact({
+    title: "Sphere model",
+    body: "Create a smooth sphere mesh.",
+    format: "obj",
+  });
+  const torus = await generateRealCreationArtifact({
+    title: "Torus model",
+    body: "Create a torus mesh.",
+    format: "stl",
+  });
+  const sphereText = new TextDecoder().decode(sphere.bytes);
+  const torusText = new TextDecoder().decode(torus.bytes);
+  assert.match(sphereText, /Shape: sphere/);
+  assert.match(torusText, /solid torus-model/);
+  assert.match(torusText, /facet normal/);
+  assert.ok(sphereText.split("\\nv ").length > 100);
+  assert.ok(torusText.split("facet normal").length > 400);
+});
