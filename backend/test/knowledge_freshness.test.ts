@@ -204,6 +204,33 @@ test("zero-cost live retrieval uses only free keyless HTTPS sources and quaranti
   );
 });
 
+test("ordinary next-steps wording does not select the Next.js npm package", () => {
+  const selected = selectSourcesForQuery("Please prepare the exact next steps for my income plan.");
+  assert.equal(selected.includes("npm_registry"), false);
+  assert.equal(selected.includes("github_releases"), false);
+});
+
+test("employment and income queries never fall back to unrelated retrieval providers", async () => {
+  const query = "Find zero-cost online income opportunities and freelance jobs in Namibia.";
+  assert.deepEqual(selectSourcesForQuery(query), []);
+  assert.deepEqual(selectSourcesForQuery(query, ["npm_registry", "crossref_works", "openalex_works"]), []);
+
+  let fetchCalls = 0;
+  const result = await retrieveLiveKnowledge(query, {
+    requestedSources: ["npm_registry", "crossref_works"],
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return new Response("unexpected source request", { status: 200 });
+    },
+  });
+
+  assert.equal(fetchCalls, 0, "Unsupported employment queries must not call unrelated providers.");
+  assert.equal(result.items.length, 0);
+  assert.equal(result.attempts.length, 0);
+  assert.match(result.disclosure, /Unsupported live retrieval domain/);
+  assert.match(result.disclosure, /no job-board or general web-search adapter is connected/i);
+});
+
 test("general knowledge retrieval selects Wikipedia plus a Wikidata cross-reference", async () => {
   assert.deepEqual(selectSourcesForQuery("history of Namibia"), ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"]);
 

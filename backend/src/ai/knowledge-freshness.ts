@@ -404,14 +404,34 @@ const KNOWN_NPM_PACKAGES: ReadonlyArray<[RegExp, string]> = [
   [/\btypescript\b/i, "typescript"],
   [/\bwrangler\b/i, "wrangler"],
   [/\breact\b/i, "react"],
-  [/\bnext(?:\.?js)?\b/i, "next"],
+  [/\bnext(?:\.js|js)\b/i, "next"],
   [/\bvite\b/i, "vite"],
 ];
 
+const EMPLOYMENT_OPPORTUNITY_QUERY_RE =
+  /\b(?:jobs?|employment|vacancies|vacancy|recruit(?:ment|er|ing)|hiring|freelanc(?:e|er|ing)|microtasks?|gig work|remote work|income opportunities|online income|earn money|make money online|paid tasks|side hustles?)\b/i;
+
+export function isEmploymentOpportunityQuery(query: string): boolean {
+  return EMPLOYMENT_OPPORTUNITY_QUERY_RE.test(query.trim());
+}
+
+function isSourceRelevantToQuery(sourceId: string, query: string): boolean {
+  if (sourceId === "npm_registry") return KNOWN_NPM_PACKAGES.some(([re]) => re.test(query));
+  if (sourceId === "github_releases") return KNOWN_GITHUB_REPOS.some(([re]) => re.test(query)) || /\brelease\b/i.test(query);
+  if (sourceId === "frankfurter_fx") return parseCurrencyPair(query) !== null;
+  if (sourceId === "hacker_news_algolia") return /\b(?:news|today|latest|recent|update|announcement|launch)\b/i.test(query);
+  return ["wikipedia_rest", "wikidata_entities", "crossref_works", "openalex_works"].includes(sourceId);
+}
+
 export function selectSourcesForQuery(query: string, requestedSources?: string[]): string[] {
+  // The current allowlist has no employment/job-board provider. Never route these
+  // requests into unrelated registries or scholarly metadata, even if a caller
+  // supplies an incompatible source ID.
+  if (isEmploymentOpportunityQuery(query)) return [];
+
   const validIds = new Set(FREE_LIVE_SOURCES.map((s) => s.id));
   if (requestedSources && requestedSources.length > 0) {
-    const filtered = requestedSources.filter((id) => validIds.has(id));
+    const filtered = requestedSources.filter((id) => validIds.has(id) && isSourceRelevantToQuery(id, query));
     if (filtered.length > 0) return filtered.slice(0, FREE_LIVE_SOURCES.length);
   }
 
@@ -1425,15 +1445,17 @@ export async function retrieveLiveKnowledge(
   const limitedItems = items.slice(0, maxItems);
 
   const disclosure =
-    limitedItems.length > 0
-      ? `${succeededCount} free public source(s) responded as of ${clock.isoUtc}` +
-        (failedCount > 0 ? ` (${failedCount} failed)` : "") +
-        (quarantinedCount > 0 ? `; quarantined ${quarantinedCount} unsafe hit(s).` : ".")
-      : failedCount > 0
-        ? `Live public sources are currently unavailable (${failedCount} source error(s)). No current facts were invented.`
-        : quarantinedCount > 0
-          ? `All ${quarantinedCount} live result(s) were blocked by prompt-injection quarantine.`
-          : "No authoritative free public source returned matching data for this query.";
+    isEmploymentOpportunityQuery(trimmedQuery) && selectedIds.length === 0
+      ? "Unsupported live retrieval domain: employment and income-opportunity queries require a job-board or general web-search adapter, and none is connected to this retrieval source registry. No unrelated source was queried."
+      : limitedItems.length > 0
+        ? `${succeededCount} free public source(s) responded as of ${clock.isoUtc}` +
+          (failedCount > 0 ? ` (${failedCount} failed)` : "") +
+          (quarantinedCount > 0 ? `; quarantined ${quarantinedCount} unsafe hit(s).` : ".")
+        : failedCount > 0
+          ? `Live public sources are currently unavailable (${failedCount} source error(s)). No current facts were invented.`
+          : quarantinedCount > 0
+            ? `All ${quarantinedCount} live result(s) were blocked by prompt-injection quarantine.`
+            : "No authoritative free public source returned matching data for this query.";
 
   return {
     query: trimmedQuery,
