@@ -33,6 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -78,8 +79,8 @@ class SettingsAuthComposeTest {
     fun `bootstrapSecret and passwords do not clear prematurely and clear on failure modeSwitch and dispose`() {
         var authState by mutableStateOf<OwnerAuthState>(OwnerAuthState.SignedOut)
         var showSettings by mutableStateOf(true)
-        var submittedBootstrapSecret: String? = null
-        var submittedLoginPassword: String? = null
+        val submittedBootstrapSecret = AtomicReference<String?>(null)
+        val submittedLoginPassword = AtomicReference<String?>(null)
 
         composeRule.setContent {
             AciTheme {
@@ -94,11 +95,11 @@ class SettingsAuthComposeTest {
                         onSaveWorkerUrl = {},
                         onTestConnection = {},
                         onLoginOwner = { _, password, _ ->
-                            submittedLoginPassword = password
+                            submittedLoginPassword.set(password)
                             authState = OwnerAuthState.Authenticating
                         },
                         onBootstrapOwner = { _, _, _, secret ->
-                            submittedBootstrapSecret = secret
+                            submittedBootstrapSecret.set(secret)
                             authState = OwnerAuthState.Authenticating
                         },
                         onClearAuthError = {
@@ -144,7 +145,7 @@ class SettingsAuthComposeTest {
         // Submit -> enters Authenticating; bootstrapSecret and password remain populated while in flight
         composeRule.onNodeWithTag("auth_bootstrap_submit_button").performClick()
         composeRule.waitForIdle()
-        assertEquals("bootstrap-secret-abc", submittedBootstrapSecret)
+        assertEquals("bootstrap-secret-abc", submittedBootstrapSecret.get())
         assertEditableTextEquals("auth_bootstrap_password_input", "super-long-passphrase")
         assertEditableTextEquals("auth_bootstrap_secret_input", "bootstrap-secret-abc")
 
