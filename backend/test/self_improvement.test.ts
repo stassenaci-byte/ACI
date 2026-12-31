@@ -171,6 +171,76 @@ test("capability inventory never promotes every capability from a repository-wid
   assert.match(ownerAuth?.notes ?? "", /capability-specific live verification/i);
 });
 
+test("permanent capability inventory covers all six ACI pillars without claiming unimplemented media generation", () => {
+  const inventory = buildCapabilityInventoryFromPaths(
+    new Set([
+      "backend/src/db/knowledge.ts",
+      "backend/src/routes/memory.ts",
+      "backend/src/routes/creations.ts",
+      "app/src/main/java/com/example/ui/screens/CreationsScreen.kt",
+      "backend/src/routes/files.ts",
+      "backend/src/db/files.ts",
+      "backend/src/ai/reasoning-engine.ts",
+      "backend/src/ai/knowledge-synthesis-engine.ts",
+      "backend/src/ai/research-engine.ts",
+      "backend/src/routes/research.ts",
+      "backend/src/ai/image-intelligence.ts",
+      "backend/src/routes/images.ts",
+      "app/src/main/java/com/example/ui/screens/DrawingStudioScreen.kt",
+      "app/src/main/java/com/example/ui/ImageStudioController.kt",
+      "backend/src/ai/media-studio.ts",
+      "backend/src/routes/media.ts",
+      "backend/src/ai/opportunity-monitor.ts",
+      "backend/src/routes/opportunities.ts",
+      "backend/src/ai/task-executor.ts",
+      "backend/src/routes/tasks.ts",
+      "backend/src/creations/github-android-build.ts",
+      ".github/workflows/aci-build-generated-android.yml",
+      "app/src/main/java/com/example/core/device/DeviceCapabilityInspector.kt",
+      "app/src/main/java/com/example/core/audio/AciTtsPlayer.kt",
+      "backend/test/memory.test.ts",
+      "backend/test/completion_mission.test.ts",
+      "backend/test/integration_diagnostics_and_edges.test.ts",
+      "backend/test/reasoning_and_synthesis.test.ts",
+      "backend/test/open_sources_expansion.test.ts",
+      "backend/test/openai_and_images.test.ts",
+      "app/src/test/java/com/example/OpenAiAndImagesAndroidTest.kt",
+      "backend/test/cognitive_ecosystem.test.ts",
+      "backend/test/opportunities_intelligence.test.ts",
+      "backend/test/scheduler_lease.test.ts",
+      "backend/test/generated_android_build.test.ts",
+      "app/src/test/java/com/example/WorkspaceMasterMissionTest.kt",
+    ]),
+    { githubConfigured: true, geminiConfigured: true }
+  );
+  const expected = [
+    "knowledge_memory_layers",
+    "creation_studio_artifacts",
+    "perception_file_intake",
+    "cognitive_synthesis",
+    "research_evidence_synthesis",
+    "image_understanding_and_retrieval",
+    "drawing_and_visual_studio",
+    "media_planning_and_subtitles",
+    "opportunity_foresight",
+    "long_running_execution",
+    "android_creation_build_pipeline",
+    "device_companion_foundation",
+  ];
+  for (const key of expected) {
+    assert.equal(inventory.find((item) => item.key === key)?.status, "tested", key);
+  }
+  const media = inventory.find((item) => item.key === "media_planning_and_subtitles");
+  assert.match(media?.name ?? "", /not neural video generation/i);
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("perception"));
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("memory"));
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("synthesis"));
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("foresight"));
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("creation"));
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("execution"));
+});
+
+
 test("code generation endpoint refuses a proposal while owner approval is pending", async () => {
   const { env, db } = createTestEnv();
   const { token, ownerId } = await bootstrapOwnerToken(env);
