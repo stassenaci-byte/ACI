@@ -54,8 +54,8 @@ class AciTtsPlayer(context: Context) {
                     if (status == TextToSpeech.SUCCESS) {
                         tts?.language = Locale.getDefault()
                         refreshVoices()
-                        setSpeechRate(preferences.getFloat("speech_rate", 1.0f))
-                        setPitch(preferences.getFloat("pitch", 1.0f))
+                        applySpeechRate(preferences.getFloat("speech_rate", 1.0f))
+                        applyPitch(preferences.getFloat("pitch", 1.0f))
                         preferences.getString("voice_name", null)?.let(::selectVoice)
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
@@ -124,15 +124,15 @@ class AciTtsPlayer(context: Context) {
         return result
     }
 
-    fun setSpeechRate(value: Float) {
+    fun applySpeechRate(value: Float) {
         speechRate = value.coerceIn(0.75f, 1.25f)
-        tts?.setSpeechRate(speechRate)
+        tts?.applySpeechRate(speechRate)
         preferences.edit().putFloat("speech_rate", speechRate).apply()
     }
 
-    fun setPitch(value: Float) {
+    fun applyPitch(value: Float) {
         pitch = value.coerceIn(0.85f, 1.15f)
-        tts?.setPitch(pitch)
+        tts?.applyPitch(pitch)
         preferences.edit().putFloat("pitch", pitch).apply()
     }
     fun speak(text: String, tagId: String = UUID.randomUUID().toString()) {
