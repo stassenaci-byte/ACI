@@ -73,6 +73,6 @@ class MovieReportCardTest {
         composeRule.onNodeWithText("Observed characters").assertIsDisplayed()
         composeRule.onNodeWithText("Searchable moments").assertIsDisplayed()
         composeRule.onNodeWithText("Themes & interpretation").assertIsDisplayed()
-        composeRule.onNodeWithText("Identity and belonging.").assertIsDisplayed()
+        composeRule.onNodeWithText("• Identity and belonging.").assertIsDisplayed()
     }
 }
