@@ -92,6 +92,14 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       fetchImpl: ctx.fetchImpl,
     });
 
+    if (!result || !result.plan) {
+      return jsonError(
+        502,
+        "COGNITIVE_RESPONSE_INVALID",
+        "Cognitive execution returned an invalid or empty response structure."
+      );
+    }
+
     return jsonOk({
       goal_id: result.plan.goal.id,
       plan: result.plan,
@@ -99,10 +107,12 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       checkpoints_persisted: result.checkpointsPersisted,
     });
   } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : "Cognitive goal execution failed.";
+    const isSyntaxOrParseError = errorMessage.includes("JSON") || errorMessage.includes("parse");
     return jsonError(
-      400,
-      "COGNITIVE_EXECUTION_ERROR",
-      err instanceof Error ? err.message : "Cognitive goal execution failed."
+      isSyntaxOrParseError ? 502 : 400,
+      isSyntaxOrParseError ? "COGNITIVE_PAYLOAD_PARSE_ERROR" : "COGNITIVE_EXECUTION_ERROR",
+      errorMessage
     );
   }
 }
