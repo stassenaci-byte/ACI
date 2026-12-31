@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { scaffoldSoftwareProject } from "../src/ai/project-scaffolder.js";
+import { executeTaskById } from "../src/ai/task-executor.js";
+import { createTask, getTaskById } from "../src/db/tasks.js";
+import { getCreationArtifactD1 } from "../src/db/creation-artifacts.js";
+import { createTestEnv } from "./helpers/sqliteD1.js";
+import { handleWorkerRequest } from "../src/index.js";
 import { dispatchGeneratedAndroidBuild } from "../src/creations/github-android-build.js";
 import type { Env } from "../src/env.js";
 
@@ -76,4 +81,59 @@ test("Android build dispatch fails closed when GitHub Actions credentials are mi
   );
   assert.equal(result.queued, false);
   assert.match(result.reason, /not configured/);
+});
+
+
+test("creation task saves owner-scoped Android source and dispatches the build workflow", async () => {
+  const { env } = createTestEnv({
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    ACI_GH_TOKEN: "test-token",
+  });
+  const bootstrap = await handleWorkerRequest(
+    new Request("https://aci-test.stassenaci.workers.dev/v1/owner/bootstrap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "android-build-owner@aci.local",
+        display_name: "Android Build Owner",
+        password: "StrongPassword!12345",
+        bootstrap_secret: env.ACI_BOOTSTRAP_SECRET,
+      }),
+    }),
+    env
+  );
+  assert.equal(bootstrap.status, 201);
+  const owner = (await bootstrap.json()) as { owner: { id: string } };
+  const task = await createTask(env.DB, {
+    ownerId: owner.owner.id,
+    title: "Create Field Notes",
+    description: "Create an Android app for capturing field observations.",
+    taskType: "creation",
+    metadata: { template: "android_compose", project_name: "Field Notes" },
+  });
+
+  let dispatched = false;
+  const result = await executeTaskById(env, owner.owner.id, task.id, {
+    fetchImpl: async (url, init) => {
+      dispatched = String(url).includes("/actions/workflows/aci-build-generated-android.yml/dispatches");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-token");
+      const payload = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
+      assert.equal(payload.inputs.project_name, "Field Notes");
+      assert.equal(payload.inputs.project_slug, "fieldnotes");
+      assert.equal(payload.inputs.creation_id, result.linked_creation_id);
+      return new Response(null, { status: 204 });
+    },
+  });
+
+  assert.equal(dispatched, true);
+  assert.equal(result.status, "completed");
+  assert.ok(result.linked_creation_id);
+  assert.match(result.verification_evidence ?? "", /"build_status":"queued"/);
+  const storedTask = await getTaskById(env.DB, owner.owner.id, task.id);
+  assert.equal(storedTask?.status, "completed");
+  assert.equal(storedTask?.linked_creation_id, result.linked_creation_id);
+  const artifact = await getCreationArtifactD1(env.DB, owner.owner.id, result.linked_creation_id!, 1);
+  assert.ok(artifact);
+  assert.equal(artifact?.meta.mime_type, "application/zip");
+  assert.equal(artifact?.meta.filename, "field-notes-source.zip");
 });
