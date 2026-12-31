@@ -97,11 +97,12 @@ class AciVoiceRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var currentFile: File? = null
 
+    @Suppress("DEPRECATION")
     fun start(): File {
         check(recorder == null) { "A recording is already active." }
         val directory = File(context.cacheDir, "voice_recordings").apply { mkdirs() }
         val file = File(directory, "${UUID.randomUUID()}.m4a")
-        val instance = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        val instance = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
         instance.setAudioSource(MediaRecorder.AudioSource.MIC)
         instance.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
         instance.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
