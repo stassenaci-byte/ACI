@@ -20,5 +20,6 @@ class YouTubeCaptionFormatterTest {
         assertTrue(result.contains("Caption evidence."))
         assertTrue(!result.contains("X-TIMESTAMP-MAP"))
         assertTrue(result.contains("Title: Research film"))
+        assertTrue(result.contains("Rights: captions do not grant rights to reuse the source video footage."))
     }
 }
