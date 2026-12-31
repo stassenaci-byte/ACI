@@ -41,6 +41,8 @@ import com.example.core.network.ChatSaveAsCreationDto
 import com.example.core.network.ChatSaveToDriveDto
 import com.example.core.network.ChatTurnRequest
 import com.example.core.network.UpdateAiSettingsRequestDto
+import com.example.core.network.MediaPlanRequestDto
+import com.example.core.network.runMediaPlanRaw
 import com.example.core.network.createWorkspaceCreation
 import com.example.core.network.publishCreationToDrive
 import com.example.core.network.sendGroundedChatTurn
@@ -148,6 +150,8 @@ class AciViewModel(
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
     private val _youtubeSourceState = MutableStateFlow<String?>(null)
     val youtubeSourceState: StateFlow<String?> = _youtubeSourceState.asStateFlow()
+    private val _longFormPlanState = MutableStateFlow<String?>(null)
+    val longFormPlanState: StateFlow<String?> = _longFormPlanState.asStateFlow()
 
     private val _pendingOAuthUrl = MutableStateFlow<String?>(null)
     val pendingOAuthUrl: StateFlow<String?> = _pendingOAuthUrl.asStateFlow()
@@ -1272,6 +1276,29 @@ class AciViewModel(
     }
 
 
+    fun createLongFormVideoPlan(title: String, script: String, durationMinutes: Int) {
+        viewModelScope.launch {
+            val current = effectiveSettings()
+            if (current.workerBaseUrl.isBlank()) { _longFormPlanState.value = "Configure the ACI Worker in Settings first."; return@launch }
+            if (sessionStore.hydrateCacheIfNeeded() == null) { _longFormPlanState.value = "Sign in to ACI before creating a long-form timeline."; return@launch }
+            if (script.isBlank()) { _longFormPlanState.value = "Add the full narration script before generating a timeline."; return@launch }
+            _longFormPlanState.value = "Building a ${durationMinutes}-minute editorial timeline with scene and subtitle timing…"
+            val taskId = taskTracker.startTask("Building long-form video timeline", "${durationMinutes} minutes · script and voice timing")
+            gateway.runMediaPlanRaw(current.workerBaseUrl, MediaPlanRequestDto(
+                mode = "longform", title = title, script = script, durationSeconds = durationMinutes * 60,
+                sceneLengthSeconds = 30, frameRate = 24, voiceMode = "recorded_user_voice", speechRateWpm = 145
+            )).onSuccess { raw ->
+                val saved = container.stageDownloadedFile(
+                    "aci_longform_${durationMinutes}min_edit_timeline.json", "application/json", raw.toByteArray(Charsets.UTF_8)
+                )
+                _longFormPlanState.value = if (saved.isSuccess) "Timeline generated and saved to local Files. Review script coverage, 30-second scene blocks, subtitle timing and continuity checks. This is an edit timeline, not an MP4 render." else "Timeline generated, but local save failed: ${saved.exceptionOrNull()?.localizedMessage}"
+                taskTracker.completeTask(taskId, "Long-form edit timeline created")
+            }.onFailure {
+                _longFormPlanState.value = it.localizedMessage ?: "Unable to create long-form timeline."
+                taskTracker.failTask(taskId, _longFormPlanState.value ?: "Timeline failed")
+            }
+        }
+    }
     fun resolveYouTubeSource(url: String) {
         viewModelScope.launch {
             val cleanUrl = url.trim()
