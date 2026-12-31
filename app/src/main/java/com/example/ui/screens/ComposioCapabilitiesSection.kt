@@ -269,12 +269,9 @@ fun ComposioCapabilitiesSection(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(action, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    Text(
-                                        "Inspect",
-                                        color = AciBlueBright,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(start = 8.dp)
-                                    )
+                                    TextButton(onClick = { onOpenAction(connector.slug, action) }) {
+                                        Text("Inspect", color = AciBlueBright)
+                                    }
                                 }
                             }
                         }
