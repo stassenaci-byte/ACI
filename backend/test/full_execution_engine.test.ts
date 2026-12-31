@@ -593,7 +593,9 @@ test("Procedural Motion Studio exports a self-contained animated HTML scene with
   assert.ok(!html.includes("https://"));
   assert.ok(motion.sha256Hex.length === 64);
 });
-\n\ntest("Procedural Music Studio exports a valid Standard MIDI composition with tempo, chords and melody", async () => {
+
+
+test("Procedural Music Studio exports a valid Standard MIDI composition with tempo, chords and melody", async () => {
   const midi = await generateRealCreationArtifact({
     title: "ACI Original Composition",
     body: "Original four-bar composition.",
