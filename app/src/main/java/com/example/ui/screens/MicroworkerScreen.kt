@@ -88,6 +88,7 @@ fun MicroworkerScreen(
     state: MicroworkerUiState,
     onRefresh: () -> Unit,
     onAssistTitleChange: (String) -> Unit,
+    onAssistSourceUrlChange: (String) -> Unit = {},
     onAssistRewardChange: (String) -> Unit,
     onAssistProofTypeChange: (String) -> Unit,
     onAssistInstructionsChange: (String) -> Unit,
@@ -97,7 +98,7 @@ fun MicroworkerScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToOpportunities: () -> Unit = {},
     onCheckImagesForTask: (title: String, instructions: String) -> Unit = { _, _ -> },
-    onSendTaskToPipeline: (title: String, instructions: String, rewardUsd: Double?, proofType: String) -> Unit = { _, _, _, _ -> },
+    onSendTaskToPipeline: (title: String, instructions: String, rewardUsd: Double?, proofType: String, sourceUrl: String?) -> Unit = { _, _, _, _, _ -> },
     mcpState: com.example.core.model.MicroworkerMcpUiState = com.example.core.model.MicroworkerMcpUiState(),
     onMcpRefreshStatus: () -> Unit = {},
     onMcpDiscoverTools: () -> Unit = {},
@@ -207,6 +208,7 @@ fun MicroworkerScreen(
                         state = state,
                         isBackendConfigured = isBackendConfigured,
                         onTitleChange = onAssistTitleChange,
+                        onSourceUrlChange = onAssistSourceUrlChange,
                         onRewardChange = onAssistRewardChange,
                         onProofTypeChange = onAssistProofTypeChange,
                         onInstructionsChange = onAssistInstructionsChange,
@@ -222,7 +224,8 @@ fun MicroworkerScreen(
                                 state.assistTitle.trim(),
                                 state.assistInstructions.trim(),
                                 state.assistRewardText.toDoubleOrNull(),
-                                state.assistProofType
+                                state.assistProofType,
+                                state.assistSourceUrl.trim().takeIf { it.isNotEmpty() }
                             )
                         }
                     )

@@ -1616,6 +1616,8 @@ class AciViewModel(
 
     fun updateMicroworkerAssistTitle(value: String) = microworkerController.updateAssistTitle(value)
 
+    fun updateMicroworkerAssistSourceUrl(value: String) = microworkerController.updateAssistSourceUrl(value)
+
     fun updateMicroworkerAssistReward(value: String) = microworkerController.updateAssistRewardText(value)
 
     fun updateMicroworkerAssistProofType(value: String) = microworkerController.updateAssistProofType(value)
