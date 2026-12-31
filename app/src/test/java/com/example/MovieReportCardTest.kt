@@ -53,7 +53,9 @@ class MovieReportCardTest {
                   "searchable_moments": [{
                     "timestamp_ms": 1000,
                     "description": "The lead enters the room."
-                  }]
+                  }],
+                  "themes_and_interpretations": ["Identity and belonging."],
+                  "limitations": ["Visual sampling only."]
                 }
             """.trimIndent()
         )
@@ -70,5 +72,7 @@ class MovieReportCardTest {
         composeRule.onNodeWithText("A character enters a bright room.").assertIsDisplayed()
         composeRule.onNodeWithText("Observed characters").assertIsDisplayed()
         composeRule.onNodeWithText("Searchable moments").assertIsDisplayed()
+        composeRule.onNodeWithText("Themes & interpretation").assertIsDisplayed()
+        composeRule.onNodeWithText("Identity and belonging.").assertIsDisplayed()
     }
 }
