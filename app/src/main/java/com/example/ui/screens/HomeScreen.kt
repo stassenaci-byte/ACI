@@ -1407,6 +1407,51 @@ private fun HomeWelcomeSurface(
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
+@Composable
+private fun RichAssistantContent(content: String, modifier: Modifier = Modifier) {
+    val imagePattern = remember { Regex("""!\[([^\]]*)\]\((https://[^\s)]+)(?:\s+[^)]*)?\)""") }
+    val blocks = remember(content) {
+        val result = mutableListOf<Pair<String, String?>>()
+        var cursor = 0
+        imagePattern.findAll(content).forEach { match ->
+            if (match.range.first > cursor) result += content.substring(cursor, match.range.first) to null
+            result += (match.groupValues[1].ifBlank { "Attached image" }) to match.groupValues[2]
+            cursor = match.range.last + 1
+        }
+        if (cursor < content.length || result.isEmpty()) result += content.substring(cursor) to null
+        result
+    }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEach { (text, imageUrl) ->
+            if (imageUrl != null) {
+                val safeUrl = ImageUrlSafety.normalizeSafeHttpsUrl(imageUrl)
+                if (safeUrl != null) {
+                    AciRemoteImage(
+                        thumbnailUrl = safeUrl,
+                        originalUrl = safeUrl,
+                        contentDescription = text,
+                        contentScale = ContentScale.Fit,
+                        testTagPrefix = "assistant_inline_media",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(12.dp))
+                    )
+                    if (text.isNotBlank() && text != "Attached image") {
+                        Text(text = text, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    Text("Image omitted: unsafe or unsupported image URL.",
+                        style = MaterialTheme.typography.bodySmall, color = StatusWarning)
+                }
+            } else if (text.isNotBlank()) {
+                SelectionContainer {
+                    Text(text = text.trim(), style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground)
+                }
+            }
+        }
+    }
+}
+
 private fun ConversationTurnCard(
     turn: ConversationTurn,
     onRetryTurn: (ConversationTurn) -> Unit,
@@ -1555,33 +1600,9 @@ private fun ConversationTurnCard(
                 // Keep the long-press handler as the direct text gesture target.
                 // Wrapping this Text in SelectionContainer competes for the same
                 // long-press gesture and can prevent the explicit copy action firing.
-                Text(
-                    text = turn.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                val result = AciClipboard.copyPlainText(
-                                    context = context,
-                                    label = "ACI Response",
-                                    text = turn.content
-                                )
-                                copyState = result
-                                val message = when (result) {
-                                    is ClipboardCopyResult.Success -> "Response copied"
-                                    is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
-                                }
-                                if (onCopyFeedback != null) {
-                                    onCopyFeedback(message)
-                                } else {
-                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
-                        .testTag("response_text")
+                RichAssistantContent(
+                    content = turn.content,
+                    modifier = Modifier.fillMaxWidth().testTag("response_text")
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
