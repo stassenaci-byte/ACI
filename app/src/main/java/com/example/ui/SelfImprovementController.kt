@@ -104,12 +104,19 @@ class SelfImprovementController(
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             val taskId = taskTracker.startTask("Syncing self-improvement", "GET /v1/improvements/status")
 
+            taskTracker.updateProgress(taskId, 0.08f, "Loading readiness status")
             val statusRes = gateway.fetchImprovementStatus(s.workerBaseUrl, s.timeoutSeconds)
+            taskTracker.updateProgress(taskId, 0.20f, "Loading proposals")
             val proposalsRes = gateway.fetchImprovementProposals(s.workerBaseUrl, s.timeoutSeconds)
+            taskTracker.updateProgress(taskId, 0.32f, "Loading autonomous missions")
             val missionsRes = gateway.fetchImprovementMissions(s.workerBaseUrl, s.timeoutSeconds)
+            taskTracker.updateProgress(taskId, 0.44f, "Loading capability registry")
             val capsRes = gateway.fetchImprovementCapabilities(s.workerBaseUrl, s.timeoutSeconds)
+            taskTracker.updateProgress(taskId, 0.58f, "Searching learned procedures")
             val learningRes = gateway.searchImprovementLearning(s.workerBaseUrl, s.timeoutSeconds, _state.value.learningQuery)
+            taskTracker.updateProgress(taskId, 0.72f, "Verifying audit history")
             val auditRes = gateway.fetchImprovementAudit(s.workerBaseUrl, s.timeoutSeconds)
+            taskTracker.updateProgress(taskId, 0.86f, "Loading intelligence summary")
             val intelligenceRes = gateway.fetchImprovementIntelligence(s.workerBaseUrl, s.timeoutSeconds)
 
             val firstError = listOf(statusRes, proposalsRes, missionsRes, capsRes, learningRes, auditRes)
