@@ -1,4 +1,5 @@
 import { buildZipArchive } from "./zip-writer.js";
+import { buildMusicCompositionPlan } from "../ai/media-studio.js";
 
 export type ArtifactFormat =
   | "docx"
@@ -11,6 +12,7 @@ export type ArtifactFormat =
   | "obj"
   | "stl"
   | "wav"
+  | "mid"
   | "md"
   | "json"
   | "code";
@@ -25,6 +27,10 @@ export interface ArtifactGenerationSpec {
   shape?: "cube" | "pyramid" | "cylinder" | "tower";
   svgStyle?: "bar_chart" | "flowchart" | "geometric";
   audioStyle?: "chime" | "chord" | "melody" | "pulse";
+  musicRoot?: string;
+  musicScale?: string;
+  musicBpm?: number;
+  musicBars?: number;
   language?: string;
 }
 
@@ -50,6 +56,7 @@ export const SUPPORTED_ARTIFACT_FORMATS: ArtifactFormat[] = [
   "obj",
   "stl",
   "wav",
+  "mid",
   "md",
   "json",
   "code",
@@ -801,6 +808,78 @@ function generateWav(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview
  * procedural animation (not neural video generation); it runs in a browser with no
  * external assets, network calls, paid APIs, or runtime dependencies.
  */
+function midiVariableLength(value: number): number[] {
+  let buffer = value & 0x7f;
+  const bytes: number[] = [];
+  while ((value >>= 7) > 0) {
+    buffer <<= 8;
+    buffer |= ((value & 0x7f) | 0x80);
+  }
+  while (true) {
+    bytes.push(buffer & 0xff);
+    if (buffer & 0x80) buffer >>= 8;
+    else break;
+  }
+  return bytes;
+}
+
+function generateMidi(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
+  const plan = buildMusicCompositionPlan({
+    root: spec.musicRoot ?? "C",
+    scale: spec.musicScale ?? "minor",
+    bpm: spec.musicBpm ?? 108,
+    bars: spec.musicBars ?? 4,
+    octave: 4,
+  });
+  const ppq = 480;
+  const beatTicks = ppq;
+  const tempoMicros = Math.round(60_000_000 / plan.bpm);
+  const events: Array<{ tick: number; order: number; data: number[] }> = [
+    { tick: 0, order: 0, data: [0xff, 0x51, 0x03, (tempoMicros >> 16) & 255, (tempoMicros >> 8) & 255, tempoMicros & 255] },
+    { tick: 0, order: 0, data: [0xc0, 0x00] },
+  ];
+  const midiFromName = (name: string): number => {
+    const match = name.match(/^([A-G])(#?)(-?\\d+)$/);
+    if (!match) return 60;
+    const semitones: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+    return (Number(match[3]) + 1) * 12 + semitones[match[1]!]! + (match[2] ? 1 : 0);
+  };
+  plan.chord_progression.forEach((chord, bar) => {
+    const start = bar * 4 * beatTicks;
+    chord.notes.forEach((name, index) => {
+      const note = midiFromName(name);
+      const velocity = index === 0 ? 68 : 54;
+      events.push({ tick: start, order: 2, data: [0x90, note, velocity] });
+      events.push({ tick: start + 3 * beatTicks, order: 1, data: [0x80, note, 0] });
+    });
+    for (let beat = 0; beat < 4; beat += 1) {
+      const noteInfo = plan.scale_notes[(bar * 4 + beat) % plan.scale_notes.length]!;
+      const note = noteInfo.midi + 12;
+      const tick = start + beat * beatTicks;
+      events.push({ tick, order: 3, data: [0x90, note, 82] });
+      events.push({ tick: tick + Math.round(beatTicks * 0.72), order: 1, data: [0x80, note, 0] });
+    }
+  });
+  events.sort((a, b) => a.tick - b.tick || a.order - b.order);
+  const track: number[] = [];
+  let previousTick = 0;
+  for (const event of events) {
+    track.push(...midiVariableLength(event.tick - previousTick), ...event.data);
+    previousTick = event.tick;
+  }
+  track.push(...midiVariableLength(0), 0xff, 0x2f, 0x00);
+  const bytes = new Uint8Array(14 + 8 + track.length);
+  const view = new DataView(bytes.buffer);
+  const writeAscii = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) bytes[offset + i] = value.charCodeAt(i);
+  };
+  writeAscii(0, "MThd"); view.setUint32(4, 6, false); view.setUint16(8, 0, false);
+  view.setUint16(10, 1, false); view.setUint16(12, ppq, false);
+  writeAscii(14, "MTrk"); view.setUint32(18, track.length, false);
+  bytes.set(track, 22);
+  return { bytes, preview: `${spec.title} (MIDI Type 0, ${plan.root} ${plan.scale}, ${plan.bpm} BPM, ${plan.chord_progression.length} bars)` };
+}
+
 function generateMotionHtml(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
   const title = htmlEscape(spec.title);
   const description = htmlEscape((spec.body ?? "An original motion study created by ACI.").slice(0, 4000));
@@ -930,6 +1009,15 @@ export async function generateRealCreationArtifact(
       mimeType = "model/stl";
       ext = "stl";
       generatorKind = "pure_ts_ascii_stl";
+      break;
+    }
+    case "mid": {
+      const out = generateMidi(spec);
+      bytes = out.bytes;
+      previewText = out.preview;
+      mimeType = "audio/midi";
+      ext = "mid";
+      generatorKind = "aci_procedural_midi_composition";
       break;
     }
     case "wav": {
