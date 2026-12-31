@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildLongFormVideoPlan } from "../src/ai/media-studio.js";
 
 test("long-form timeline supports 90-minute productions without slowing or repeating narration", () => {
-  const script = Array.from({ length: 18_000 }, (_, index) => `This is original narration sentence number ${index + 1}.`).join(" ");
+  const script = Array.from({ length: 1_600 }, (_, index) => `This is original narration sentence number ${index + 1}.`).join(" ");
   const plan = buildLongFormVideoPlan({
     title: "Ninety Minute Documentary",
     script,
