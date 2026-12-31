@@ -246,6 +246,12 @@ export function createWorkerRouter(): Router {
   // Five-slot Google Drive OAuth & account lifecycle
   router.get("/v1/drive/slots", withDatabase(handleListDriveSlots));
   router.post("/v1/drive/slots/:slotIndex/oauth/start", withDatabase(handleStartDriveOAuth));
+  // Backward-compatible alias for older installed Android builds that still call the legacy Composio path.
+  // Both routes use the same owner-authenticated Google OAuth broker; no Composio credentials are exposed.
+  router.post(
+    "/v1/integrations/composio/drive/slots/:slotIndex/link",
+    withDatabase(handleStartDriveOAuth)
+  );
   router.get("/v1/drive/oauth/callback", withDatabase(handleDriveOAuthCallbackRoute));
   router.post("/v1/drive/slots/:slotIndex/refresh", withDatabase(handleRefreshDriveSlot));
   router.post("/v1/drive/slots/:slotIndex/disconnect", withDatabase(handleDisconnectDriveSlot));
