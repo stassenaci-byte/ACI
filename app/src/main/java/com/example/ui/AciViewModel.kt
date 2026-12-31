@@ -31,6 +31,7 @@ import com.example.core.model.StagedFile
 import com.example.core.model.TurnEvalSummary
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
+import com.example.core.media.MovieUnderstandingResult
 import com.example.core.model.AciTaskItem
 import com.example.core.model.ImageCropPreset
 import com.example.core.model.ImageSearchCandidate
@@ -65,6 +66,12 @@ sealed interface CreationsUiState {
     data class Ready(val items: List<CreationArtifact>) : CreationsUiState
     data class Error(val message: String) : CreationsUiState
 }
+
+data class MovieAnalysisUiState(
+    val isRunning: Boolean = false,
+    val result: MovieUnderstandingResult? = null,
+    val errorMessage: String? = null
+)
 
 data class MemoryTelemetryState(
     val isLoading: Boolean = false,
@@ -143,6 +150,9 @@ class AciViewModel(
 
     private val _memoryState = MutableStateFlow(MemoryTelemetryState())
     val memoryState: StateFlow<MemoryTelemetryState> = _memoryState.asStateFlow()
+
+    private val _movieAnalysisState = MutableStateFlow(MovieAnalysisUiState())
+    val movieAnalysisState: StateFlow<MovieAnalysisUiState> = _movieAnalysisState.asStateFlow()
 
     private val _uiNotice = MutableStateFlow<String?>(null)
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
@@ -802,6 +812,38 @@ class AciViewModel(
             }.onFailure { err ->
                 taskTracker.failTask(id = taskId, detail = err.localizedMessage ?: "Staging failed")
                 _uiNotice.value = err.localizedMessage ?: "Failed to stage selected files."
+            }
+        }
+    }
+
+    fun analyseMovie(uri: Uri) {
+        if (_movieAnalysisState.value.isRunning) return
+        viewModelScope.launch {
+            val taskId = taskTracker.startTask("Understand movie", "Sampling visual frames and analysing scenes")
+            _movieAnalysisState.value = MovieAnalysisUiState(isRunning = true)
+            val config = effectiveSettings()
+            if (config.workerBaseUrl.isBlank()) {
+                val message = "Connect ACI to its HTTPS backend before analysing a movie."
+                _movieAnalysisState.value = MovieAnalysisUiState(errorMessage = message)
+                taskTracker.failTask(taskId, message)
+                _uiNotice.value = message
+                return@launch
+            }
+            val result = container.analyseMovie(
+                uri = uri,
+                title = uri.lastPathSegment?.substringAfterLast('/')?.take(120)?.ifBlank { "Selected movie" } ?: "Selected movie",
+                workerUrl = config.workerBaseUrl,
+                timeoutSeconds = maxOf(config.timeoutSeconds, 60)
+            )
+            result.onSuccess { report ->
+                _movieAnalysisState.value = MovieAnalysisUiState(result = report)
+                taskTracker.completeTask(taskId, "Analysed ${report.sampledFrameCount} visual frames")
+                _uiNotice.value = "Movie analysis complete. ${report.sampledFrameCount} frames were inspected; audio was not analysed."
+            }.onFailure { error ->
+                val message = error.localizedMessage ?: "Movie analysis failed."
+                _movieAnalysisState.value = MovieAnalysisUiState(errorMessage = message)
+                taskTracker.failTask(taskId, message)
+                _uiNotice.value = message
             }
         }
     }
