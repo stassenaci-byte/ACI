@@ -691,7 +691,7 @@ function infer3dShape(spec: ArtifactGenerationSpec): NonNullable<ArtifactGenerat
 }
 
 function generateObj(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
-  const shape = spec.shape ?? "cube";
+  const shape = spec.shape ?? infer3dShape(spec);
   const mesh = build3dMesh(shape);
   const lines = [
     `# ACI Parametric 3D Mesh: ${spec.title}`,
@@ -707,7 +707,7 @@ function generateObj(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview
 }
 
 function generateStl(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
-  const shape = spec.shape ?? "cube";
+  const shape = spec.shape ?? infer3dShape(spec);
   const mesh = build3dMesh(shape);
   const lines = [`solid ${safeSlug(spec.title)}`];
   for (const [ia, ib, ic] of mesh.faces) {
