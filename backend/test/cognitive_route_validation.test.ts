@@ -78,3 +78,29 @@ test("cognitive execute rate limit returns 429 after 30 requests", async () => {
   assert.equal(limited.status, 429);
   assert.equal((await limited.json() as { code: string }).code, "RATE_LIMIT_EXCEEDED");
 });
+
+
+test("shared cognitive rate limit remains atomic under concurrent requests", async () => {
+  const { env, token } = await ownerSession();
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const responses = await Promise.all(
+    Array.from({ length: 40 }, () =>
+      handleWorkerRequest(
+        new Request("https://aci.example.workers.dev/v1/cognitive/execute", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ objective: "x" }),
+        }),
+        env
+      )
+    )
+  );
+
+  const statuses = await Promise.all(responses.map(async (response) => ({
+    status: response.status,
+    body: await response.json() as { code?: string },
+  })));
+  assert.equal(statuses.filter((item) => item.status === 400 && item.body.code === "INVALID_OBJECTIVE").length, 30);
+  assert.equal(statuses.filter((item) => item.status === 429 && item.body.code === "RATE_LIMIT_EXCEEDED").length, 10);
+  assert.equal(statuses.filter((item) => item.status !== 400 && item.status !== 429).length, 0);
+});
