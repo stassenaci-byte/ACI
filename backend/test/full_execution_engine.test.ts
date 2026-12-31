@@ -609,7 +609,7 @@ test("Vector Design Studio infers and renders logo and poster templates as SVG",
   const logoSvg = new TextDecoder().decode(logo.bytes);
   const posterSvg = new TextDecoder().decode(poster.bytes);
   assert.ok(logoSvg.includes("BRAND MARK"));
-  assert.ok(logoSvg.includes(">NS<"));
+  assert.ok(logoSvg.includes(">NS</text>"));
   assert.ok(posterSvg.includes("CREATED WITH ACI"));
   assert.ok(posterSvg.includes("Launch Day"));
   assert.equal(logo.mimeType, "image/svg+xml");
