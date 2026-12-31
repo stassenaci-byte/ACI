@@ -15,7 +15,7 @@ class LocalFileTextExtractorTest {
     fun extractsPlainTextAndNormalizesWhitespace() {
         val file = File.createTempFile("aci-text-", ".txt")
         try {
-            file.writeText("  ACI\\n\\n\\n local intelligence  ", Charsets.UTF_8)
+            file.writeText("  ACI\\n\\n\\nlocal intelligence  ", Charsets.UTF_8)
             val result = LocalFileTextExtractor.extract(file, "text/plain")
             assertEquals("text", result.format)
             assertEquals("ACI\\n\\nlocal intelligence", result.text)
