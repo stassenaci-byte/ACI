@@ -21,6 +21,11 @@ on:
         description: "Base64 ZIP source archive from ACI (bounded payload)"
         required: true
         type: string
+      publish_public_artifact:
+        description: "Explicitly allow the APK to be downloadable by anyone with access to this public repository"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -126,6 +131,7 @@ jobs:
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK and verification evidence
+        if: ${{ github.event.repository.private == true || inputs.publish_public_artifact == true }}
         uses: actions/upload-artifact@v4
         with:
           name: ACI-Android-${{ inputs.project_slug }}-${{ inputs.creation_id }}
@@ -134,3 +140,7 @@ jobs:
             generated-project/ACI-BUILD-VERIFICATION.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Keep generated APK private by default
+        if: ${{ github.event.repository.private != true && inputs.publish_public_artifact != true }}
+        run: echo "::warning::Build and tests passed, but APK upload was withheld because this repository is public. Explicit public artifact approval was not provided."
