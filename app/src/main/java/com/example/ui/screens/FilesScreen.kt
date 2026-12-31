@@ -64,6 +64,8 @@ import com.example.core.model.FileSyncState
 import com.example.core.model.RemoteFileItem
 import com.example.core.model.StagedFile
 import com.example.ui.MovieAnalysisUiState
+import com.example.ui.YouTubeImportUiState
+import com.example.ui.components.YouTubeSourceCard
 import org.json.JSONObject
 import com.example.ui.RemoteFilesUiState
 import com.example.ui.components.AciCard
@@ -102,7 +104,9 @@ fun FilesScreen(
     onDownloadRemoteFile: (RemoteFileItem) -> Unit = {},
     onDeleteRemoteFile: (RemoteFileItem) -> Unit = {},
     movieAnalysisState: MovieAnalysisUiState = MovieAnalysisUiState(),
-    onAnalyseMovie: (Uri) -> Unit = {}
+    onAnalyseMovie: (Uri) -> Unit = {},
+    youtubeImportState: YouTubeImportUiState = YouTubeImportUiState(),
+    onImportYouTubeCaptions: (String, String) -> Unit = { _, _ -> }
 ) {
     val documentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -238,6 +242,14 @@ fun FilesScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "youtube_caption_import") {
+                YouTubeSourceCard(
+                    resultText = youtubeImportState.message ?: youtubeImportState.errorMessage,
+                    isLoading = youtubeImportState.isLoading,
+                    onResolve = onImportYouTubeCaptions
+                )
             }
 
             item(key = "r2_sync_status") {
