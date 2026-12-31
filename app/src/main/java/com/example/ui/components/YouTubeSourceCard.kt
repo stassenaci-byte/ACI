@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,8 +39,9 @@ fun YouTubeSourceCard(
             label = { Text("YouTube video URL") },
             singleLine = true
         )
+        OutlinedTextField(value = language, onValueChange = { language = it.take(8) }, label = { Text("Caption language (en, es, fr…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
-        Button(onClick = { onResolve(url) }, enabled = url.isNotBlank()) {
+        Button(onClick = { onResolve(url, language) }, enabled = url.isNotBlank()) {
             androidx.compose.material3.Icon(Icons.Outlined.PlayCircle, contentDescription = null)
             Text("Import video captions")
         }
