@@ -176,6 +176,8 @@ test("permanent capability inventory covers all six ACI pillars without claiming
     new Set([
       "backend/src/routes/files.ts",
       "backend/src/db/files.ts",
+      "backend/src/ai/reasoning-engine.ts",
+      "backend/src/ai/knowledge-synthesis-engine.ts",
       "backend/src/ai/research-engine.ts",
       "backend/src/routes/research.ts",
       "backend/src/ai/image-intelligence.ts",
@@ -193,6 +195,7 @@ test("permanent capability inventory covers all six ACI pillars without claiming
       "app/src/main/java/com/example/core/device/DeviceCapabilityInspector.kt",
       "app/src/main/java/com/example/core/audio/AciTtsPlayer.kt",
       "backend/test/integration_diagnostics_and_edges.test.ts",
+      "backend/test/reasoning_and_synthesis.test.ts",
       "backend/test/open_sources_expansion.test.ts",
       "backend/test/openai_and_images.test.ts",
       "app/src/test/java/com/example/OpenAiAndImagesAndroidTest.kt",
@@ -206,6 +209,7 @@ test("permanent capability inventory covers all six ACI pillars without claiming
   );
   const expected = [
     "perception_file_intake",
+    "cognitive_synthesis",
     "research_evidence_synthesis",
     "image_understanding_and_retrieval",
     "drawing_and_visual_studio",
@@ -221,6 +225,8 @@ test("permanent capability inventory covers all six ACI pillars without claiming
   const media = inventory.find((item) => item.key === "media_planning_and_subtitles");
   assert.match(media?.name ?? "", /not neural video generation/i);
   assert.ok(new Set(inventory.map((item) => item.domain)).has("perception"));
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("memory"));
+  assert.ok(new Set(inventory.map((item) => item.domain)).has("synthesis"));
   assert.ok(new Set(inventory.map((item) => item.domain)).has("foresight"));
   assert.ok(new Set(inventory.map((item) => item.domain)).has("creation"));
   assert.ok(new Set(inventory.map((item) => item.domain)).has("execution"));
