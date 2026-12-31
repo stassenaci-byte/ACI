@@ -16,7 +16,9 @@ fun formatYouTubeCaptionVtt(
 
     val source = transcript.trimStart('\uFEFF').trim()
     val cueBody = if (source.startsWith("WEBVTT")) {
-        source.substringAfter('\n', "").trimStart()
+        val headerEnd = source.indexOf("\n\n")
+        if (headerEnd >= 0) source.substring(headerEnd + 2).trimStart()
+        else source.substringAfter('\n', "").trimStart()
     } else {
         source
     }
