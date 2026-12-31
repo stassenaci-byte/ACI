@@ -763,6 +763,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 state = microworkerState,
                                 onRefresh = viewModel::refreshMicroworker,
                                 onAssistTitleChange = viewModel::updateMicroworkerAssistTitle,
+                                onAssistSourceUrlChange = viewModel::updateMicroworkerAssistSourceUrl,
                                 onAssistRewardChange = viewModel::updateMicroworkerAssistReward,
                                 onAssistProofTypeChange = viewModel::updateMicroworkerAssistProofType,
                                 onAssistInstructionsChange = viewModel::updateMicroworkerAssistInstructions,
@@ -775,14 +776,14 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     viewModel.assessMicroworkerImageRequirement(title, instructions)
                                     navController.navigate(AciRoutes.ROUTE_IMAGES) { launchSingleTop = true }
                                 },
-                                onSendTaskToPipeline = { title, instructions, rewardUsd, proofType ->
+                                onSendTaskToPipeline = { title, instructions, rewardUsd, proofType, sourceUrl ->
                                     viewModel.importOpportunityListing(
                                         platformKey = "microworker",
                                         title = title,
                                         description = instructions,
                                         rewardUsd = rewardUsd,
-                                        regionText = "Worldwide",
-                                        sourceUrl = null,
+                                        regionText = null,
+                                        sourceUrl = sourceUrl,
                                         proofType = proofType
                                     )
                                     navController.navigate(AciRoutes.ROUTE_OPPORTUNITIES) { launchSingleTop = true }
