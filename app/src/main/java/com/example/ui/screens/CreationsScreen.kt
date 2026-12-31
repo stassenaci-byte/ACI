@@ -55,6 +55,7 @@ import com.example.core.model.BackendConnectionState
 import com.example.core.model.CreationArtifact
 import com.example.core.model.CreationCategory
 import com.example.ui.CreationsUiState
+import com.example.ui.components.LongFormVideoCard
 import com.example.ui.components.YouTubeSourceCard
 import com.example.ui.components.AciCard
 import com.example.ui.components.HonestStateCard
@@ -80,6 +81,8 @@ fun CreationsScreen(
     onCreateCreation: (title: String, category: String, summary: String, artifactFormat: String?) -> Unit = { _, _, _, _ -> },
     youtubeSourceState: String? = null,
     onResolveYouTubeSource: (String) -> Unit = {},
+    longFormPlanState: String? = null,
+    onBuildLongFormPlan: (String, String, Int) -> Unit = { _, _, _ -> },
     onPublishToDrive: (creationId: String, slotIndex: Int) -> Unit = { _, _ -> },
     onOpenDrawingStudio: () -> Unit = {},
     writableDriveSlotIndexes: List<Int> = emptyList()
@@ -198,6 +201,7 @@ fun CreationsScreen(
             }
 
             item(key = "youtube_source_import") { YouTubeSourceCard(youtubeSourceState, onResolveYouTubeSource) }
+            item(key = "longform_video_studio") { LongFormVideoCard(longFormPlanState, onBuildLongFormPlan) }
 
             when (creationsState) {
                 is CreationsUiState.NotConfigured -> {
