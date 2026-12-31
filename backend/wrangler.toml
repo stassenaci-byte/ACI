@@ -7,7 +7,7 @@ compatibility_date = "2025-05-01"
 workers_dev = true
 
 # Autonomous owner background cycles run every five minutes, independent of the Android app.
-# Each tick advances at most one improvement mission task and uses bounded task batches,
+# Each tick advances multiple improvement stages within a soft execution budget and uses bounded task batches,
 # durable leases, assessment cooldowns, provider quotas, and owner approval gates.
 # More frequent ticks improve mission responsiveness; they do not remove safety or quota limits.
 [triggers]
@@ -19,6 +19,10 @@ ACI_ENVIRONMENT = "production"
 GOOGLE_OAUTH_REDIRECT_URI = "https://aci.stassenaci.workers.dev/v1/drive/oauth/callback"
 GITHUB_REPO = "stassenaci-byte/ACI"
 GITHUB_KNOWLEDGE_BRANCH = "aci-knowledge"
+ACI_SCHEDULER_BUDGET_MS = "60000"
+ACI_SCHEDULER_MAX_MISSION_STEPS = "3"
+ACI_SCHEDULER_MAX_TASKS = "8"
+ACI_SCHEDULER_MAX_CONCURRENCY = "3"
 
 [[d1_databases]]
 binding = "DB"
