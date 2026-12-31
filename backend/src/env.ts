@@ -1,5 +1,15 @@
-export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
+const MODEL_NAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
+function sanitizeModelName(raw: string | undefined, fallback: string): string {
+  const trimmed = raw?.trim();
+  if (!trimmed || !MODEL_NAME_PATTERN.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+export const DEFAULT_GEMINI_MODEL = sanitizeModelName("gemini-3.5-flash-lite", "gemini-3.5-flash-lite");
+export const DEFAULT_OPENAI_MODEL = sanitizeModelName("gpt-4o-mini", "gpt-4o-mini");
 export const DEFAULT_OPENAI_ALLOWED_MODELS: ReadonlyArray<string> = [
   "gpt-4o-mini",
   "gpt-4.1-mini",
@@ -177,7 +187,7 @@ export function inspectComposioConfig(env: Env): {
 
 export function getConfiguredOpenAiModel(env: Env): string {
   const configured = env.OPENAI_MODEL?.trim();
-  return configured && configured.length > 0 ? configured : DEFAULT_OPENAI_MODEL;
+  return sanitizeModelName(configured, DEFAULT_OPENAI_MODEL);
 }
 
 export function getAllowedOpenAiModels(env: Env): string[] {
@@ -222,7 +232,7 @@ export function inspectOpenAiConfig(env: Env): {
 
 export function getConfiguredGeminiModel(env: Env): string {
   const configured = env.GEMINI_MODEL?.trim();
-  return configured && configured.length > 0 ? configured : DEFAULT_GEMINI_MODEL;
+  return sanitizeModelName(configured, DEFAULT_GEMINI_MODEL);
 }
 
 export function getAllowedGeminiModels(env: Env): string[] {
