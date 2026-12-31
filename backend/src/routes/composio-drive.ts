@@ -3,6 +3,7 @@ import { jsonError, jsonOk } from "../http/response.js";
 import { requireOwnerSession } from "../security/auth.js";
 
 const COMPOSIO_API = "https://backend.composio.dev/api/v3";
+const COMPOSIO_TOOLS_API = "https://backend.composio.dev/api/v3.1";
 const DRIVE_TOOLKIT = "googledrive";
 const MAX_DRIVE_SLOTS = 5;
 
@@ -17,6 +18,26 @@ type ConnectedAccount = {
   auth_config?: { id?: string };
   created_at?: string;
 };
+
+async function signState(secret: string, payload: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+
+function findDriveEmail(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const candidate = record.emailAddress ?? record.email_address ?? record.userEmail;
+  if (typeof candidate === "string" && candidate.includes("@")) return candidate.trim().toLowerCase();
+  for (const child of Object.values(record)) {
+    const found = findDriveEmail(child);
+    if (found) return found;
+  }
+  return null;
+}
 
 function composioError(status: number, message: string): Response {
   const safeStatus = status === 401 || status === 403 ? 502 : status === 429 ? 503 : 502;
@@ -118,6 +139,15 @@ export async function handleComposioDriveLink(ctx: RouteContext): Promise<Respon
     return jsonError(409, "DRIVE_SLOT_ALREADY_LINKED", "This ACI Drive slot already has an active Composio account. Disconnect or choose another slot first.");
   }
 
+  const apiKey = ctx.env.COMPOSIO_API_KEY?.trim();
+  if (!apiKey) return jsonError(503, "COMPOSIO_NOT_CONFIGURED", "Composio is not configured on this ACI environment.");
+  const expiresAt = Math.floor(Date.now() / 1000) + 600;
+  const state = auth.owner.ownerId + "." + slotIndex + "." + expiresAt;
+  const signature = await signState(apiKey, state);
+  const callbackUrl = new URL("/v1/integrations/composio/drive/callback", ctx.request.url);
+  callbackUrl.searchParams.set("state", state);
+  callbackUrl.searchParams.set("sig", signature);
+
   const linked = await composioRequest<{
     connected_account_id?: string;
     redirect_url?: string;
@@ -128,6 +158,8 @@ export async function handleComposioDriveLink(ctx: RouteContext): Promise<Respon
       auth_config_id: authConfig.id,
       user_id: auth.owner.ownerId,
       alias,
+      allow_multiple: true,
+      callback_url: callbackUrl.toString(),
     }),
   });
   if (!linked.ok) return linked.response;
@@ -143,4 +175,74 @@ export async function handleComposioDriveLink(ctx: RouteContext): Promise<Respon
     expires_at: linked.data.expires_at ?? null,
     status: "awaiting_authorization",
   }, 201);
+}
+
+
+export async function handleComposioDriveCallback(ctx: RouteContext): Promise<Response> {
+  const apiKey = ctx.env.COMPOSIO_API_KEY?.trim();
+  if (!apiKey) return jsonError(503, "COMPOSIO_NOT_CONFIGURED", "Composio is not configured on this ACI environment.");
+  const url = new URL(ctx.request.url);
+  const state = url.searchParams.get("state") ?? "";
+  const signature = url.searchParams.get("sig") ?? "";
+  const expected = await signState(apiKey, state);
+  if (expected !== signature) return jsonError(400, "INVALID_COMPOSIO_CALLBACK_STATE", "The authorization callback could not be verified.");
+  const parts = state.split(".");
+  const ownerId = parts[0] ?? "";
+  const slotIndex = Number(parts[1]);
+  const expiresAt = Number(parts[2]);
+  if (!ownerId || !Number.isInteger(slotIndex) || slotIndex < 1 || slotIndex > MAX_DRIVE_SLOTS ||
+      !Number.isFinite(expiresAt) || expiresAt < Math.floor(Date.now() / 1000)) {
+    return jsonError(400, "INVALID_COMPOSIO_CALLBACK_STATE", "The authorization callback has expired or is invalid.");
+  }
+  if (url.searchParams.get("status") !== "success") {
+    return jsonError(400, "COMPOSIO_AUTH_NOT_COMPLETED", "Google Drive authorization was not completed.");
+  }
+  const accountId = url.searchParams.get("connected_account_id");
+  if (!accountId) return jsonError(400, "COMPOSIO_ACCOUNT_ID_MISSING", "Composio did not return a connected account ID.");
+
+  const q = new URLSearchParams({ toolkit_slugs: DRIVE_TOOLKIT, user_ids: ownerId, limit: "100" });
+  const listed = await composioRequest<ComposioEnvelope<ConnectedAccount>>(ctx, "/connected_accounts?" + q);
+  if (!listed.ok) return listed.response;
+  const created = (listed.data.items ?? []).find((item) => item.id === accountId && item.user_id === ownerId && item.status === "ACTIVE");
+  if (!created) return jsonError(403, "COMPOSIO_ACCOUNT_OWNERSHIP_MISMATCH", "The new connection could not be verified as belonging to this ACI owner.");
+
+  const about = await composioRequest<unknown>(ctx, COMPOSIO_TOOLS_API + "/tools/execute/GOOGLEDRIVE_GET_ABOUT", {
+    method: "POST",
+    body: JSON.stringify({ connected_account_id: accountId, user_id: ownerId, arguments: {}, version: "latest" }),
+  });
+  if (!about.ok) return about.response;
+  const email = findDriveEmail(about.data);
+  if (!email) return jsonError(502, "GOOGLE_ACCOUNT_IDENTITY_UNAVAILABLE", "Google did not return a verified account email; ACI has not accepted this Drive.");
+
+  for (const existing of (listed.data.items ?? []).filter((item) => item.id && item.id !== accountId && item.status === "ACTIVE")) {
+    const existingAbout = await composioRequest<unknown>(ctx, COMPOSIO_TOOLS_API + "/tools/execute/GOOGLEDRIVE_GET_ABOUT", {
+      method: "POST",
+      body: JSON.stringify({ connected_account_id: existing.id, user_id: ownerId, arguments: {}, version: "latest" }),
+    });
+    if (!existingAbout.ok) continue;
+    if (findDriveEmail(existingAbout.data) === email) {
+      // Remove only the duplicate Composio record. Never revoke the Google grant:
+      // revoking can invalidate the existing account's refresh-token grant.
+      const removed = await composioRequest<unknown>(ctx, "/connected_accounts/" + encodeURIComponent(accountId), {
+        method: "DELETE",
+        body: JSON.stringify({ revoke_on_delete: false }),
+      });
+      if (!removed.ok) return removed.response;
+      return jsonOk({
+        provider: "composio",
+        status: "duplicate_rejected",
+        email,
+        existing_connected_account_id: existing.id,
+        message: "This Google account is already connected. The duplicate connection record was removed and the original Drive was kept.",
+      });
+    }
+  }
+  return jsonOk({
+    provider: "composio",
+    status: "connected",
+    slot_index: slotIndex,
+    connected_account_id: accountId,
+    email,
+    message: "A new, previously unconnected Google account was verified and accepted.",
+  });
 }
