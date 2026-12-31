@@ -46,8 +46,8 @@ export async function handleAnalyzeMovieFrames(ctx: RouteContext): Promise<Respo
   }
   let previous = -1;
   for (const frame of frames) {
-    if (!Number.isFinite(frame.timestamp_ms) || frame.timestamp_ms < previous || frame.timestamp_ms < 0 || frame.timestamp_ms > duration! ||
-        typeof frame.image_base64 !== "string" || frame.image_base64.length < 16) {
+    if (!frame || typeof frame !== "object" || !Number.isFinite(frame.timestamp_ms) || frame.timestamp_ms < previous || frame.timestamp_ms < 0 || frame.timestamp_ms > duration! ||
+        typeof frame.image_base64 !== "string" || frame.image_base64.length < 16 || frame.image_base64.length > 5_600_000) {
       return jsonError(400, "INVALID_MOVIE_FRAME", "Frame timestamps must be ordered and each frame must contain image data.");
     }
     previous = frame.timestamp_ms;
@@ -56,7 +56,9 @@ export async function handleAnalyzeMovieFrames(ctx: RouteContext): Promise<Respo
   for (let offset = 0; offset < frames.length; offset += 3) {
     if (ctx.request.signal.aborted) return jsonError(499, "MOVIE_ANALYSIS_CANCELLED", "Movie frame analysis was cancelled.");
     const wave = frames.slice(offset, offset + 3);
-    const results = await Promise.all(wave.map(async (frame) => {
+    let results: Array<Record<string, unknown>>;
+    try {
+      results = await Promise.all(wave.map(async (frame) => {
       const headers = new Headers(ctx.request.headers);
       headers.set("Content-Type", "application/json");
       headers.delete("Content-Length");
@@ -81,7 +83,10 @@ export async function handleAnalyzeMovieFrames(ctx: RouteContext): Promise<Respo
         characters: [],
         confidence: 0.65
       };
-    }));
+      }));
+    } catch (error) {
+      return jsonError(502, "MOVIE_FRAME_VISION_FAILED", error instanceof Error ? error.message.slice(0, 300) : "One or more movie frames could not be analysed.");
+    }
     observations.push(...results);
   }
   return jsonOk({
