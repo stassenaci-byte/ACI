@@ -163,6 +163,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
+                .testTag("settings_list")
         ) {
             item(key = "settings_backend_endpoint") {
                 AciCard(elevated = true) {
