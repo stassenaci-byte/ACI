@@ -281,40 +281,6 @@ export async function markGitHubPullRequestReadyForReview(
   // /pulls/{number}/ready_for_review route (which returns 404).
   const [owner, name] = config.repo.split("/");
   if (!owner || !name) throw new Error("GitHub repository configuration is invalid.");
-  const response = await fetchImpl("https://api.github.com/graphql", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "ACI-Self-Improvement/1.0",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      query: `mutation MarkReady($id: ID!) {
-        markPullRequestReadyForReview(input: { pullRequestId: $id }) {
-          pullRequest { number isDraft }
-        }
-      }`,
-      variables: {
-        id: null,
-      },
-    }),
-  });
-  if (!response.ok) {
-    const detail = sanitizeSecretText((await response.text()).slice(0, 500), [token]);
-    throw new Error(
-      `GitHub could not mark PR #${prNumber} ready for review (GraphQL HTTP ${response.status})${detail ? `: ${detail}` : ""}.`
-    );
-  }
-  const payload = await response.json() as {
-    data?: { repository?: { pullRequest?: { id?: string } } };
-    errors?: Array<{ message?: string }>;
-  };
-  if (payload.errors?.length) {
-    const detail = sanitizeSecretText(payload.errors.map((error) => error.message ?? "GraphQL error").join("; ").slice(0, 500), [token]);
-    throw new Error(`GitHub could not mark PR #${prNumber} ready for review: ${detail}.`);
-  }
   // Resolve the node ID by number, then perform the mutation.
   const lookup = await fetchImpl("https://api.github.com/graphql", {
     method: "POST",
