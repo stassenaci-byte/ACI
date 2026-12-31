@@ -80,7 +80,7 @@ fun CreationsScreen(
     onDownloadCreation: (CreationArtifact) -> Unit = {},
     onCreateCreation: (title: String, category: String, summary: String, artifactFormat: String?) -> Unit = { _, _, _, _ -> },
     youtubeSourceState: String? = null,
-    onResolveYouTubeSource: (String) -> Unit = {},
+    onResolveYouTubeSource: (String, String) -> Unit = { _, _ -> },
     longFormPlanState: String? = null,
     onBuildLongFormPlan: (String, String, Int) -> Unit = { _, _, _ -> },
     onPublishToDrive: (creationId: String, slotIndex: Int) -> Unit = { _, _ -> },
