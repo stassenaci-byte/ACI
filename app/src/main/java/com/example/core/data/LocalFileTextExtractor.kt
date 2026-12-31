@@ -75,7 +75,7 @@ object LocalFileTextExtractor {
                 val entry = zip.nextEntry ?: break
                 entriesSeen++
                 if (entriesSeen > MAX_ARCHIVE_ENTRIES) break
-                val name = entry.name.replace('\\\\', '/')
+                val name = entry.name.replace('\\', '/')
                 val safePath = !name.startsWith("/") &&
                     !name.split('/').any { it == ".." || it == "." } &&
                     !name.contains(':') &&
@@ -98,18 +98,18 @@ object LocalFileTextExtractor {
                     }
                     val text = String(out.toByteArray(), Charsets.UTF_8)
                     val readable = if (extension == "html" || extension == "htm") {
-                        text.replace(Regex("(?is)<(script|style)\\\\b[^>]*>.*?</\\\\1>"), " ")
+                        text.replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>"), " ")
                             .replace(Regex("(?s)<[^>]+>"), " ")
                     } else text
                     if (readable.isNotBlank()) {
-                        chunks += "[Archive entry: $name]\\n$readable"
+                        chunks += "[Archive entry: $name]\n$readable"
                     }
                     if (chunks.sumOf { it.length } >= MAX_EXTRACTED_CHARS) break
                 }
                 zip.closeEntry()
             }
         }
-        return chunks.joinToString("\\n\\n").take(MAX_EXTRACTED_CHARS)
+        return chunks.joinToString("\n\n").take(MAX_EXTRACTED_CHARS)
     }
 
     private fun extractOfficeXml(file: File, extension: String): String {
