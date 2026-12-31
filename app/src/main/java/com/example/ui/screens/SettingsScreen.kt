@@ -89,6 +89,7 @@ import com.example.core.model.TaskStatus
 import com.example.core.update.AppUpdateUiState
 import com.example.core.update.UpdatePhase
 import kotlinx.coroutines.launch
+import com.example.ui.components.VoiceIdentityCard
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AciBlueBright
@@ -162,6 +163,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
+                .testTag("settings_list")
         ) {
             item(key = "settings_backend_endpoint") {
                 AciCard(elevated = true) {
@@ -247,6 +249,8 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            item(key = "settings_voice_identity") { VoiceIdentityCard() }
 
             item(key = "settings_owner_auth") {
                 OwnerAuthenticationCard(
