@@ -8,6 +8,7 @@ import { jsonError, jsonOk } from "../http/response.js";
 import type { RouteContext } from "../http/router.js";
 import { readJsonBody } from "../http/validation.js";
 import { requireOwnerSession } from "../security/auth.js";
+import { resolveYouTubeSource } from "../ai/youtube-source.js";
 
 export async function handleMediaPlan(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
@@ -67,5 +68,21 @@ export async function handleCompileSubtitles(ctx: RouteContext): Promise<Respons
     );
   } catch (err) {
     return jsonError(400, "SUBTITLE_ERROR", err instanceof Error ? err.message : "Failed to compile subtitles.");
+  }
+}
+
+
+export async function handleYouTubeSource(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const parsed = await readJsonBody<{ url?: string; language?: string }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+  const url = typeof parsed.data.url === "string" ? parsed.data.url : "";
+  if (url.length > 2048) return jsonError(400, "INVALID_YOUTUBE_URL", "YouTube URL is too long.");
+  try {
+    const source = await resolveYouTubeSource(url, ctx.fetchImpl, parsed.data.language ?? "en");
+    return jsonOk(source);
+  } catch (err) {
+    return jsonError(400, "YOUTUBE_SOURCE_ERROR", err instanceof Error ? err.message : "Unable to resolve YouTube source.");
   }
 }
