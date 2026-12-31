@@ -19,9 +19,23 @@ export async function handleListCognitiveEngines(ctx: RouteContext): Promise<Res
   });
 }
 
+const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
 export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
+
+  const ownerId = auth.owner.ownerId;
+  const now = Date.now();
+  const userLimit = rateLimitMap.get(ownerId);
+  if (userLimit && userLimit.resetAt > now) {
+    if (userLimit.count >= 30) {
+      return jsonError(429, "RATE_LIMIT_EXCEEDED", "Too many cognitive requests. Please try again shortly.");
+    }
+    userLimit.count++;
+  } else {
+    rateLimitMap.set(ownerId, { count: 1, resetAt: now + 60000 });
+  }
 
   const parsed = await readJsonBody<{
     objective?: string;
@@ -39,6 +53,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   if (rawSteps !== undefined) {
     if (!Array.isArray(rawSteps)) {
       return jsonError(400, "INVALID_STEPS", "steps must be an array of plan steps.");
+    }
+    if (rawSteps.length > 50) {
+      return jsonError(400, "INVALID_STEPS", "steps array cannot exceed 50 items.");
     }
     for (const step of rawSteps) {
       if (!step || typeof step !== "object") {
