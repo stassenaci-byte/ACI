@@ -1,4 +1,5 @@
 import {
+  buildLongFormVideoPlan,
   buildMusicCompositionPlan,
   buildVideoProductionPlan,
   compileSubtitles,
@@ -30,6 +31,21 @@ export async function handleMediaPlan(ctx: RouteContext): Promise<Response> {
         })
       );
     }
+    if (mode === "longform") {
+      const duration = typeof parsed.data.duration_seconds === "number" ? parsed.data.duration_seconds : 5_400;
+      const frameRate = [24, 25, 30, 50, 60].includes(Number(parsed.data.frame_rate)) ? Number(parsed.data.frame_rate) as 24 | 25 | 30 | 50 | 60 : 24;
+      const voiceMode = parsed.data.voice_mode === "android_tts" || parsed.data.voice_mode === "studio_voice" ? parsed.data.voice_mode : "recorded_user_voice";
+      return jsonOk(buildLongFormVideoPlan({
+        title: String(parsed.data.title ?? "ACI Long-form Production"),
+        script: String(parsed.data.script ?? parsed.data.concept ?? ""),
+        durationSeconds: duration,
+        sceneLengthSeconds: typeof parsed.data.scene_length_seconds === "number" ? parsed.data.scene_length_seconds : 30,
+        aspectRatio: parsed.data.aspect_ratio === "9:16" || parsed.data.aspect_ratio === "1:1" || parsed.data.aspect_ratio === "2.39:1" ? parsed.data.aspect_ratio : "16:9",
+        frameRate,
+        voiceMode,
+        speechRateWpm: typeof parsed.data.speech_rate_wpm === "number" ? parsed.data.speech_rate_wpm : 145,
+      }));
+    }
     if (mode === "video") {
       return jsonOk(
         buildVideoProductionPlan({
@@ -46,7 +62,7 @@ export async function handleMediaPlan(ctx: RouteContext): Promise<Response> {
         })
       );
     }
-    return jsonError(400, "INVALID_MODE", "mode must be 'video' or 'music'.");
+    return jsonError(400, "INVALID_MODE", "mode must be 'video', 'longform' or 'music'.");
   } catch (err) {
     return jsonError(400, "MEDIA_PLAN_ERROR", err instanceof Error ? err.message : "Failed to generate plan.");
   }
