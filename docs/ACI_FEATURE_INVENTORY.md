@@ -1,6 +1,6 @@
 # ACI — Feature Inventory (Verified Codebase Audit)
 
-Last updated after the integrated platform sprint: bounded parallel Cognitive Core execution, shared creative-production contracts, procedural 3D/vector expansion, restart-safe Android task journal, the Android-connected visual movie-understanding workflow, and public YouTube caption ingestion. This inventory distinguishes source implementation, automated tests, visible Android UI, and live runtime evidence.
+Last updated after the integrated platform sprint: bounded parallel Cognitive Core execution, shared creative-production contracts, procedural 3D/vector expansion, restart-safe Android task journal, the Android-connected visual movie-understanding workflow, public YouTube caption ingestion, and encrypted local voice samples with configurable device narration. This inventory distinguishes source implementation, automated tests, visible Android UI, and live runtime evidence.
 
 Legend:
 - **Impl** = implemented in source code
@@ -44,6 +44,7 @@ Legend:
 | Screen / Component | Route | Status | Notes |
 |---|---|---|---|
 | Home Chat, Voice Input & Read Aloud | `home` | Impl + UI + Test | Model selector, Drive/local attachments, conversation library sheet, zero-permission `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` mic input (`home_voice_input_button`), zero-permission offline `TextToSpeech` Read Aloud (`AciTtsPlayer` / `read_aloud_button`), explicit copy button and long-press full-response copy, quick workspace links. |
+| Voice Sample Library & Device Narration Controls | `VoiceIdentityCard`, `VoiceVaultRepository`, `AciTtsPlayer` | Yes | Yes | Settings includes explicit record/save/play/delete controls, encrypted local samples, installed TTS voice selection, rate and pitch settings | Pending | Samples are encrypted with Android Keystore AES-256-GCM and stay on-device. TTS uses installed device voices; voice cloning or generative voice synthesis is not implemented. Microphone permission is requested only when recording is started. |
 | Files | `files` | Impl + UI + Test | Zero-permission Photo Picker & document staging, optional R2 upload/download/delete. |
 | Creations Studio | `creations` | Impl + UI + Test | D1-first multi-format generator dialog (`.docx`, `.xlsx`, `.csv`, `.pptx`, `.html`, `.svg`, `.obj`, `.stl`, `.wav`, `.md`, `.json`), Drive publish action for writable linked slots, and shortcut to Drawing Studio. |
 | Drawing Studio | `drawing` | Impl + UI + Test | Local Compose canvas studio with brush/color/size/eraser/undo/clear and real file export/share (`FileProvider`). |
@@ -70,4 +71,4 @@ Legend:
 - The shared creative-production manifest/orchestrator validates projects and delegates bounded tasks; durable production-run checkpoints still require integration with the canonical D1 task store and restart verification.
 - No Android `WorkManager` dependency is added (background task execution runs on the backend via `POST /v1/tasks/run-due`, `POST /v1/tasks/:id/run`, and Cloudflare `scheduled()`).
 - No upload keystore (`my-upload-key.jks`) for Play Store signed release AAB.
-- No physical Android device or ADB available: microphone speech recognition, offline TTS playback, Photo Picker, `FileProvider` share sheet, SAF backup export/restore, and live network sync remain untested on real hardware.
+- No physical Android device or ADB available: microphone recording/playback, speech recognition, offline TTS playback, Photo Picker, `FileProvider` share sheet, SAF backup export/restore, and live network sync remain untested on real hardware.
