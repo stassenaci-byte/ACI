@@ -141,4 +141,19 @@ class AciFoundationTest {
         }
     }
 
+
+    @Test
+    fun deletingVoiceSampleAlsoDeletesAnyDecryptedPlaybackPreview() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.audio.VoiceVaultRepository(context)
+        val sampleId = "12345678-1234-1234-1234-123456789abc"
+        val previewDirectory = java.io.File(context.cacheDir, "voice_preview").apply { mkdirs() }
+        val preview = java.io.File(previewDirectory, "$sampleId-preview.m4a")
+        preview.writeBytes(byteArrayOf(1, 2, 3))
+
+        repository.deleteSample(sampleId)
+
+        assertTrue(!preview.exists())
+    }
+
 }
