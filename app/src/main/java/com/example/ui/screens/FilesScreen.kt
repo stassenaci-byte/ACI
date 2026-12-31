@@ -66,7 +66,7 @@ import com.example.core.model.StagedFile
 import com.example.ui.MovieAnalysisUiState
 import com.example.ui.YouTubeImportUiState
 import com.example.ui.components.YouTubeSourceCard
-import org.json.JSONObject
+import com.example.ui.components.MovieReportCard
 import com.example.ui.RemoteFilesUiState
 import com.example.ui.components.AciCard
 import com.example.ui.components.HonestStateCard
@@ -222,21 +222,8 @@ fun FilesScreen(
                 val report = movieAnalysisState.result
                 if (movieAnalysisState.errorMessage != null || report != null) {
                     AciCard(elevated = true) {
-                        Text(
-                            text = if (report != null) "Movie understanding: ${report.title}" else "Movie analysis failed",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
                         if (report != null) {
-                            Text(
-                                text = "${report.sampledFrameCount} frames sampled · ${report.durationMs / 1000}s duration · visual analysis only",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            val formatted = remember(report.reportJson) {
-                                runCatching { JSONObject(report.reportJson).toString(2) }.getOrDefault(report.reportJson)
-                            }
-                            Text(text = formatted, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                            MovieReportCard(report = report)
                         } else {
                             Text(movieAnalysisState.errorMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = StatusError)
                         }
