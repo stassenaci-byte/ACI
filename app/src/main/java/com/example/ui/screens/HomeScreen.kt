@@ -1423,14 +1423,7 @@ private fun RichAssistantContent(
         if (cursor < content.length || result.isEmpty()) result += content.substring(cursor) to null
         result
     }
-    Column(
-        modifier = modifier.combinedClickable(
-            enabled = onLongClick != null,
-            onClick = {},
-            onLongClick = { onLongClick?.invoke() }
-        ),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEach { (text, imageUrl) ->
             if (imageUrl != null) {
                 val safeUrl = ImageUrlSafety.normalizeSafeHttpsUrl(imageUrl)
@@ -1452,10 +1445,18 @@ private fun RichAssistantContent(
                         style = MaterialTheme.typography.bodySmall, color = StatusWarning)
                 }
             } else if (text.isNotBlank()) {
-                SelectionContainer {
-                    Text(text = text.trim(), style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onBackground)
-                }
+                Text(
+                    text = text.trim(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            enabled = onLongClick != null,
+                            onClick = {},
+                            onLongClick = { onLongClick?.invoke() }
+                        )
+                )
             }
         }
     }
