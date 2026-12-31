@@ -1305,7 +1305,7 @@ class AciViewModel(
             }
         }
     }
-    fun resolveYouTubeSource(url: String) {
+    fun resolveYouTubeSource(url: String, language: String = "en") {
         viewModelScope.launch {
             val cleanUrl = url.trim()
             if (cleanUrl.isBlank()) {
@@ -1323,7 +1323,7 @@ class AciViewModel(
             }
             _youtubeSourceState.value = "Resolving public YouTube metadata and captions without an API key…"
             val taskId = taskTracker.startTask("Importing YouTube source", "Resolving metadata and public captions")
-            gateway.resolveYouTubeSource(current.workerBaseUrl, current.timeoutSeconds, cleanUrl)
+            gateway.resolveYouTubeSource(current.workerBaseUrl, current.timeoutSeconds, cleanUrl, language.trim().ifBlank { "en" })
                 .onSuccess { raw ->
                     runCatching {
                         val data = org.json.JSONObject(raw)
