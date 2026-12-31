@@ -16,6 +16,8 @@ test("isSafeHttpsUrl blocks extended SSRF vectors and non-443 ports", () => {
 
   const blocked = [
     "http://upload.wikimedia.org/a.jpg",
+    "HtTp://upload.wikimedia.org/a.jpg",
+    "FiLe:///etc/passwd",
     "https://user:pass@upload.wikimedia.org/a.jpg",
     "https://upload.wikimedia.org:8080/a.jpg",
     "https://foo.localhost/a.jpg",
@@ -26,6 +28,8 @@ test("isSafeHttpsUrl blocks extended SSRF vectors and non-443 ports", () => {
     "https://169.254.169.254/latest/meta-data/",
     "https://[::]/a.jpg",
     "https://[::1]/a.jpg",
+    "https://[0000::1]/a.jpg",
+    "https://[0:0:0:0:0:0:0:1]/a.jpg",
     "https://[::ffff:127.0.0.1]/a.jpg",
     "https://2130706433/a.jpg",
     "https://0x7f000001/a.jpg",
