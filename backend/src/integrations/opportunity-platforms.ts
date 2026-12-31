@@ -69,7 +69,7 @@ export interface OpportunityPlatformAdapter {
 }
 
 const FETCH_TIMEOUT_MS = 10_000;
-const MAX_RESPONSE_BYTES = 1_500_000; // 1.5 MB cap
+const MAX_RESPONSE_BYTES = 5_000_000; // 5 MB cap; Arbeitnow returns up to 300 detailed listings per page
 const REMOTIVE_API_URL = "https://remotive.com/api/remote-jobs?limit=40";
 const ARBEITNOW_API_URL = "https://www.arbeitnow.com/api/job-board-api";
 
@@ -428,14 +428,34 @@ async function fetchJsonCapped(
       throw new Error(`HTTP ${res.status}`);
     }
     const contentLength = Number.parseInt(res.headers.get("content-length") ?? "0", 10);
-    if (contentLength > MAX_RESPONSE_BYTES) {
+    if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
       throw new Error(`Response exceeded ${MAX_RESPONSE_BYTES} byte safety cap.`);
     }
-    const text = await res.text();
-    if (text.length > MAX_RESPONSE_BYTES) {
-      throw new Error(`Response exceeded ${MAX_RESPONSE_BYTES} byte safety cap.`);
+    if (!res.body) throw new Error("Adapter response body is unavailable.");
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_RESPONSE_BYTES) {
+          await reader.cancel("Adapter response exceeded safety cap.");
+          throw new Error(`Response exceeded ${MAX_RESPONSE_BYTES} byte safety cap.`);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
     }
-    return JSON.parse(text) as unknown;
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } finally {
     clearTimeout(timer);
   }
