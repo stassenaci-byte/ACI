@@ -26,8 +26,8 @@ object LocalFileTextExtractor {
         val isOffice = ext in setOf("docx", "xlsx", "pptx", "odt", "ods", "odp")
         val isEpub = ext == "epub" || mimeType == "application/epub+zip"
         val isArchive = ext == "zip" || isEpub || mimeType == "application/zip" || mimeType == "application/x-zip-compressed"
-        val isText = ext in setOf("txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "js", "ts", "py", "sql", "yaml", "yml", "log", "srt", "vtt", "xhtml") ||
-            mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml")
+        val isText = ext in setOf("txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "js", "ts", "py", "sql", "yaml", "yml", "log", "srt", "vtt", "xhtml", "rtf") ||
+            mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml") || mimeType.contains("rtf")
         if (!isOffice && !isArchive && !isText) return Result("", "unsupported", false)
         if (isOffice || isArchive) {
             require(file.length() <= MAX_CONTAINER_SOURCE_BYTES) { "Archive exceeds local extraction source limit." }
@@ -48,7 +48,8 @@ object LocalFileTextExtractor {
                 out.toByteArray()
             }
             String(bytes, Charsets.UTF_8).let { text ->
-                if (ext in setOf("html", "htm", "xhtml")) {
+                if (ext == "rtf" || mimeType.contains("rtf")) extractRtfText(text)
+                else if (ext in setOf("html", "htm", "xhtml")) {
                     text.replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>"), " ")
                         .replace(Regex("(?s)<[^>]+>"), " ")
                 } else text
@@ -60,7 +61,7 @@ object LocalFileTextExtractor {
             .replace(Regex("\\n{3,}"), "\\n\\n")
             .trim()
         val truncated = normalized.length > MAX_EXTRACTED_CHARS
-        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else if (isEpub) "epub" else if (isArchive) "zip" else "text", truncated)
+        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else if (isEpub) "epub" else if (isArchive) "zip" else if (ext == "rtf" || mimeType.contains("rtf")) "rtf" else "text", truncated)
     }
 
     /**
@@ -124,6 +125,125 @@ object LocalFileTextExtractor {
             }
         }
         return chunks.joinToString("\n\n").take(MAX_EXTRACTED_CHARS + 1)
+    }
+
+    /** Extracts readable RTF text while ignoring formatting and embedded object destinations. */
+    private fun extractRtfText(source: String): String {
+        val output = StringBuilder()
+        val skippedGroups = ArrayDeque<Boolean>()
+        val groupStarts = ArrayDeque<Boolean>()
+        val ignoredDestinations = setOf(
+            "fonttbl", "colortbl", "stylesheet", "info", "pict", "object",
+            "header", "footer", "filetbl", "listtable", "listoverridetable",
+            "generator", "xmlnstbl", "datastore", "themedata"
+        )
+        var skipGroup = false
+        var atGroupStart = false
+        var unicodeFallbackCount = 1
+        var fallbackRemaining = 0
+        var index = 0
+
+        while (index < source.length) {
+            val ch = source[index]
+            when (ch) {
+                '{' -> {
+                    skippedGroups.addLast(skipGroup)
+                    groupStarts.addLast(atGroupStart)
+                    skipGroup = skipGroup
+                    atGroupStart = true
+                    index++
+                }
+                '}' -> {
+                    if (skippedGroups.isNotEmpty()) skipGroup = skippedGroups.removeLast()
+                    atGroupStart = if (groupStarts.isNotEmpty()) groupStarts.removeLast() else false
+                    index++
+                }
+                '\\' -> {
+                    if (index + 1 >= source.length) break
+                    val next = source[index + 1]
+                    when {
+                        next == '\\' || next == '{' || next == '}' -> {
+                            if (!skipGroup && fallbackRemaining == 0) output.append(next)
+                            if (fallbackRemaining > 0) fallbackRemaining--
+                            atGroupStart = false
+                            index += 2
+                        }
+                        next == '\'' && index + 3 < source.length -> {
+                            val hex = source.substring(index + 2, index + 4).toIntOrNull(16)
+                            if (!skipGroup && hex != null && fallbackRemaining == 0) {
+                                output.append(String(byteArrayOf(hex.toByte()), java.nio.charset.Charset.forName("windows-1252")))
+                            }
+                            if (fallbackRemaining > 0) fallbackRemaining--
+                            atGroupStart = false
+                            index += 4
+                        }
+                        next == '*' -> {
+                            skipGroup = true
+                            atGroupStart = false
+                            index += 2
+                        }
+                        next.isLetter() -> {
+                            val wordStart = index + 1
+                            var end = wordStart
+                            while (end < source.length && source[end].isLetter()) end++
+                            val word = source.substring(wordStart, end).lowercase(Locale.ROOT)
+                            var numberEnd = end
+                            if (numberEnd < source.length && source[numberEnd] == '-') numberEnd++
+                            while (numberEnd < source.length && source[numberEnd].isDigit()) numberEnd++
+                            val parameter = source.substring(end, numberEnd).toIntOrNull()
+                            if (atGroupStart && word in ignoredDestinations) skipGroup = true
+                            if (word == "bin" && parameter != null) {
+                                val binaryStart = if (numberEnd < source.length && source[numberEnd] == ' ') {
+                                    numberEnd + 1
+                                } else numberEnd
+                                index = (binaryStart + parameter.coerceAtLeast(0)).coerceAtMost(source.length)
+                                atGroupStart = false
+                                continue
+                            }
+                            if (!skipGroup) {
+                                when (word) {
+                                    "par", "line" -> if (fallbackRemaining == 0) output.append('\n')
+                                    "tab" -> if (fallbackRemaining == 0) output.append('\t')
+                                    "uc" -> if (parameter != null) unicodeFallbackCount = parameter.coerceIn(0, 8)
+                                    "u" -> if (parameter != null) {
+                                        if (fallbackRemaining == 0) output.append(parameter.toChar())
+                                        fallbackRemaining = unicodeFallbackCount
+                                    }
+                                    "emdash" -> if (fallbackRemaining == 0) output.append('—')
+                                    "endash" -> if (fallbackRemaining == 0) output.append('–')
+                                    "lquote" -> if (fallbackRemaining == 0) output.append('‘')
+                                    "rquote" -> if (fallbackRemaining == 0) output.append('’')
+                                    "ldblquote" -> if (fallbackRemaining == 0) output.append('“')
+                                    "rdblquote" -> if (fallbackRemaining == 0) output.append('”')
+                                }
+                            }
+                            atGroupStart = false
+                            index = if (numberEnd < source.length && source[numberEnd] == ' ') numberEnd + 1 else numberEnd
+                        }
+                        next == '~' || next == '-' || next == '_' -> {
+                            if (!skipGroup && fallbackRemaining == 0) {
+                                output.append(when (next) { '~' -> ' '; '-' -> '\u00ad'; else -> '‑' })
+                            }
+                            if (fallbackRemaining > 0) fallbackRemaining--
+                            atGroupStart = false
+                            index += 2
+                        }
+                        else -> {
+                            atGroupStart = false
+                            index += 2
+                        }
+                    }
+                }
+                '\r', '\n' -> index++
+                else -> {
+                    if (!skipGroup && fallbackRemaining == 0) output.append(ch)
+                    if (fallbackRemaining > 0) fallbackRemaining--
+                    atGroupStart = false
+                    index++
+                }
+            }
+        }
+        return output.toString()
     }
 
     private fun extractOfficeXml(file: File, extension: String): String {
