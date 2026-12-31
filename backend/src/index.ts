@@ -206,6 +206,7 @@ import { handleReasoningAnalyze } from "./routes/reasoning.js";
 import { handleScienceAnalyze } from "./routes/science.js";
 import { handleCompileSubtitles, handleMediaPlan } from "./routes/media.js";
 import { handleExecuteCognitiveGoal, handleListCognitiveEngines } from "./routes/cognitive.js";
+import { acquireSchedulerLease, releaseSchedulerLease } from "./ai/scheduler-lease.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
   return async (ctx) => {
@@ -605,9 +606,48 @@ export default {
     return handleWorkerRequest(request, env);
   },
   async scheduled(event: ScheduledController, env: Env): Promise<void> {
-    await runScheduledTick(env, {
-      scheduledTime: event.scheduledTime,
-      cron: event.cron,
-    });
+    if (!env.DB || typeof env.DB.prepare !== "function") return;
+    let ownerId: string | null = null;
+    try {
+      const owner = await env.DB
+        .prepare("SELECT id FROM aci_owners LIMIT 1")
+        .first<{ id: string }>();
+      ownerId = owner?.id ?? null;
+    } catch (err) {
+      console.error("Scheduled ACI lease owner lookup failed:", err instanceof Error ? err.message : "unknown");
+      return;
+    }
+    if (!ownerId) return;
+
+    const leaseOwner = `cloudflare-cron:${event.scheduledTime}:${crypto.randomUUID()}`;
+    let acquired = false;
+    try {
+      acquired = await acquireSchedulerLease(
+        env.DB,
+        ownerId,
+        "main-cycle",
+        leaseOwner,
+        Date.now()
+      );
+      if (!acquired) {
+        console.info("Scheduled ACI cycle skipped: another scheduler invocation holds the lease.");
+        return;
+      }
+      await runScheduledTick(env, {
+        scheduledTime: event.scheduledTime,
+        cron: event.cron,
+      });
+    } catch (err) {
+      console.error("Scheduled ACI cycle failed:", err instanceof Error ? err.message : "unknown");
+      throw err;
+    } finally {
+      if (acquired) {
+        try {
+          await releaseSchedulerLease(env.DB, ownerId, "main-cycle", leaseOwner);
+        } catch (err) {
+          console.error("Could not release ACI scheduler lease:", err instanceof Error ? err.message : "unknown");
+        }
+      }
+    }
   },
 };
