@@ -100,9 +100,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     });
   } catch (err) {
     return jsonError(
-      400,
+      500,
       "COGNITIVE_EXECUTION_ERROR",
-      err instanceof Error ? err.message : "Cognitive goal execution failed."
+      err instanceof Error ? err.message : "Unknown error"
     );
   }
 }
