@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.zip.DeflaterOutputStream
 import java.util.Locale
 import java.util.UUID
 
@@ -76,6 +77,9 @@ class LocalFileRepository(private val context: Context) {
                     throw error
                 }
             }
+            // Keep originals on the device. A compact sidecar records a whole-file digest,
+            // byte-frequency profile and entropy without copying the file to cloud storage.
+            writeCompactSignalSidecar(target)
             entities.add(
                 StagedFileEntity(
                     id = existing?.id ?: UUID.randomUUID().toString(),
@@ -160,6 +164,46 @@ class LocalFileRepository(private val context: Context) {
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         dao.clearAll()
+    }
+
+    private fun writeCompactSignalSidecar(file: File) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val bins = LongArray(16)
+        var total = 0L
+        var entropy = 0.0
+        file.inputStream().buffered(64 * 1024).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+                for (index in 0 until count) {
+                    bins[(buffer[index].toInt() and 0xff) ushr 4]++
+                }
+                total += count
+            }
+        }
+        if (total > 0L) {
+            for (count in bins) {
+                if (count > 0L) {
+                    val probability = count.toDouble() / total.toDouble()
+                    entropy -= probability * (kotlin.math.ln(probability) / kotlin.math.ln(2.0))
+                }
+            }
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
+        val compact = buildString {
+            append("ACI-SIGNAL-1|")
+            append(total).append('|').append(hash).append('|')
+            append(String.format(Locale.US, "%.4f", entropy)).append('|')
+            append(bins.joinToString(","))
+        }
+        val sidecar = File(file.parentFile, file.name + ".acisig")
+        sidecar.outputStream().buffered().use { output ->
+            DeflaterOutputStream(output).buffered().use { compressed ->
+                compressed.write(compact.toByteArray(Charsets.UTF_8))
+            }
+        }
     }
 
     private data class UriMetadata(

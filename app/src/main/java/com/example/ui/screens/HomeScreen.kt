@@ -208,6 +208,8 @@ fun HomeScreen(
     var showSaveCreationDialog by remember { mutableStateOf(false) }
     var showConversationsSheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val voiceOutput = rememberAciTtsPlayer()
+    val latestAssistantReply = turns.lastOrNull { it.role == TurnRole.Assistant && it.content.isNotBlank() }?.content
 
     val documentPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -716,6 +718,25 @@ fun HomeScreen(
                             .weight(1f)
                             .testTag("home_prompt_input")
                     )
+
+                    IconButton(
+                        onClick = {
+                            if (voiceOutput.isSpeaking) voiceOutput.stop()
+                            else latestAssistantReply?.let { voiceOutput.speak(it) }
+                        },
+                        enabled = latestAssistantReply != null,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CharcoalSurface)
+                            .testTag("home_voice_output_button")
+                    ) {
+                        Icon(
+                            imageVector = if (voiceOutput.isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                            contentDescription = if (voiceOutput.isSpeaking) "Stop voice playback" else "Read latest ACI reply aloud",
+                            tint = if (latestAssistantReply != null) AciBlueBright else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     IconButton(
                         onClick = {
