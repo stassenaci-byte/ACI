@@ -383,7 +383,7 @@ export async function executeTaskById(
             env,
             {
               projectName: project.projectName,
-              projectSlug: project.slug,
+              projectSlug: project.files.find((file) => file.path.endsWith("/MainActivity.kt"))?.path.split("/").slice(-2, -1)[0] ?? project.slug,
               creationId,
               archiveBytes: artifact.bytes,
             },
