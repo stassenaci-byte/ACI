@@ -126,13 +126,13 @@ class AciTtsPlayer(context: Context) {
 
     fun applySpeechRate(value: Float) {
         speechRate = value.coerceIn(0.75f, 1.25f)
-        tts?.applySpeechRate(speechRate)
+        tts?.setSpeechRate(speechRate)
         preferences.edit().putFloat("speech_rate", speechRate).apply()
     }
 
     fun applyPitch(value: Float) {
         pitch = value.coerceIn(0.85f, 1.15f)
-        tts?.applyPitch(pitch)
+        tts?.setPitch(pitch)
         preferences.edit().putFloat("pitch", pitch).apply()
     }
     fun speak(text: String, tagId: String = UUID.randomUUID().toString()) {
