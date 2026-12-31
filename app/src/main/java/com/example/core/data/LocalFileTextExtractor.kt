@@ -13,17 +13,21 @@ object LocalFileTextExtractor {
 
     private const val MAX_SOURCE_BYTES = 8 * 1024 * 1024
     private const val MAX_ZIP_ENTRY_BYTES = 2 * 1024 * 1024
+    private const val MAX_ARCHIVE_ENTRIES = 128
+    private const val MAX_ARCHIVE_ENTRY_BYTES = 1024 * 1024
+    private const val MAX_ARCHIVE_EXPANDED_BYTES = 8L * 1024 * 1024
     private const val MAX_EXTRACTED_CHARS = 240_000
 
     fun extract(file: File, mimeType: String): Result {
         require(file.isFile && file.length() > 0L) { "File is empty or unavailable." }
         val ext = file.extension.lowercase(Locale.ROOT)
         val isOffice = ext in setOf("docx", "xlsx", "pptx")
+        val isArchive = ext == "zip" || mimeType == "application/zip" || mimeType == "application/x-zip-compressed"
         val isText = ext in setOf("txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "js", "ts", "py", "sql", "yaml", "yml", "log", "srt", "vtt") ||
             mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml")
-        if (!isOffice && !isText) return Result("", "unsupported", false)
+        if (!isOffice && !isArchive && !isText) return Result("", "unsupported", false)
 
-        val raw = if (isOffice) extractOfficeXml(file, ext) else {
+        val raw = if (isOffice) extractOfficeXml(file, ext) else if (isArchive) extractArchiveText(file) else {
             val bytes = file.inputStream().use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(16 * 1024)
@@ -50,7 +54,62 @@ object LocalFileTextExtractor {
             .replace(Regex("\\n{3,}"), "\\n\\n")
             .trim()
         val truncated = normalized.length > MAX_EXTRACTED_CHARS
-        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else "text", truncated)
+        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else if (isArchive) "zip" else "text", truncated)
+    }
+
+    /**
+     * Reads only bounded, plain-text entries from ZIP archives. Entries are never
+     * written to disk, so archive paths cannot escape the app-private directory.
+     */
+    private fun extractArchiveText(file: File): String {
+        val acceptedExtensions = setOf(
+            "txt", "md", "csv", "json", "xml", "html", "htm",
+            "kt", "java", "js", "ts", "py", "sql", "yaml", "yml",
+            "log", "srt", "vtt"
+        )
+        val chunks = mutableListOf<String>()
+        var entriesSeen = 0
+        var totalExpandedBytes = 0L
+        ZipInputStream(file.inputStream().buffered()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entriesSeen++
+                if (entriesSeen > MAX_ARCHIVE_ENTRIES) break
+                val name = entry.name.replace('\\\\', '/')
+                val safePath = !name.startsWith("/") &&
+                    !name.split('/').any { it == ".." || it == "." } &&
+                    !name.contains(':') &&
+                    !name.startsWith("__MACOSX/")
+                val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                if (!entry.isDirectory && safePath && extension in acceptedExtensions) {
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var entryBytes = 0
+                    while (true) {
+                        val count = zip.read(buffer)
+                        if (count < 0) break
+                        entryBytes += count
+                        totalExpandedBytes += count.toLong()
+                        if (entryBytes > MAX_ARCHIVE_ENTRY_BYTES ||
+                            totalExpandedBytes > MAX_ARCHIVE_EXPANDED_BYTES) {
+                            throw IllegalArgumentException("ZIP text content exceeds local extraction limits.")
+                        }
+                        out.write(buffer, 0, count)
+                    }
+                    val text = String(out.toByteArray(), Charsets.UTF_8)
+                    val readable = if (extension == "html" || extension == "htm") {
+                        text.replace(Regex("(?is)<(script|style)\\\\b[^>]*>.*?</\\\\1>"), " ")
+                            .replace(Regex("(?s)<[^>]+>"), " ")
+                    } else text
+                    if (readable.isNotBlank()) {
+                        chunks += "[Archive entry: $name]\\n$readable"
+                    }
+                    if (chunks.sumOf { it.length } >= MAX_EXTRACTED_CHARS) break
+                }
+                zip.closeEntry()
+            }
+        }
+        return chunks.joinToString("\\n\\n").take(MAX_EXTRACTED_CHARS)
     }
 
     private fun extractOfficeXml(file: File, extension: String): String {
