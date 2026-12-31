@@ -134,6 +134,19 @@ suspend fun BackendGateway.fetchDriveSlots(
     response.slots.map { it.toModel() }.sortedBy { it.slotIndex }
 }
 
+suspend fun BackendGateway.startComposioDriveLink(
+    rawUrl: String,
+    timeoutSeconds: Int,
+    slotIndex: Int
+): Result<String> = executeProtected(rawUrl, timeoutSeconds) { api ->
+    api.startComposioDriveLink(slotIndex)
+}.mapCatching { body ->
+    if (!body.authorizationUrl.startsWith("https://") || body.connectedAccountId.isBlank()) {
+        throw IOException("Invalid Composio authorization response returned by Worker.")
+    }
+    body.authorizationUrl
+}
+
 suspend fun BackendGateway.startDriveOAuthWithAccessMode(
     rawUrl: String,
     timeoutSeconds: Int,
