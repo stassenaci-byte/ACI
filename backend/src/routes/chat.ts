@@ -107,6 +107,7 @@ interface ChatTurnBody extends Record<string, unknown> {
   response_mode?: "text" | "json";
   response_schema?: Record<string, unknown> | null;
   attached_file_names?: string[];
+  attached_file_ids?: string[];
   drive_context?: {
     slot_index?: number;
     file_ids?: string[];
@@ -654,6 +655,9 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     const grounding = await prepareDriveGroundingContext(ctx.env, auth.owner.ownerId, {
       driveContext,
       attachedFileNames: Array.isArray(body.attached_file_names) ? body.attached_file_names : [],
+      uploadedFileIds: Array.isArray(body.attached_file_ids)
+        ? body.attached_file_ids.filter((id): id is string => typeof id === "string").slice(0, 5)
+        : [],
       fetchImpl: ctx.fetchImpl,
     });
 
