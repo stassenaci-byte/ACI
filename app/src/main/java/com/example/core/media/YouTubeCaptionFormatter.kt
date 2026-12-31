@@ -14,7 +14,7 @@ fun formatYouTubeCaptionVtt(
     fun safeLine(value: String, max: Int): String =
         value.replace(Regex("[\\r\\n]+"), " ").trim().take(max)
 
-    val source = transcript.trimStart('\\uFEFF').trim()
+    val source = transcript.trimStart('\uFEFF').trim()
     val cueBody = if (source.startsWith("WEBVTT")) {
         source.substringAfter('\n', "").trimStart()
     } else {
