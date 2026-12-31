@@ -19,6 +19,13 @@ export async function handleListCognitiveEngines(ctx: RouteContext): Promise<Res
   });
 }
 
+function validateCognitiveGoalPayload(data: unknown): { ok: boolean; error?: string } {
+  if (!data || typeof data !== "object") {
+    return { ok: false, error: "Invalid request body structure." };
+  }
+  return { ok: true };
+}
+
 export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
@@ -49,6 +56,11 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     approved_step_ids?: string[];
   }>(ctx.request);
   if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
+  const validation = validateCognitiveGoalPayload(parsed.data);
+  if (!validation.ok) {
+    return jsonError(400, "INVALID_REQUEST_PAYLOAD", validation.error ?? "Invalid payload structure");
+  }
 
   const rawObjective = String(parsed.data.objective ?? "");
   const objective = rawObjective.replace(/[\x00-\x1F\x7F]/g, "").normalize("NFC").trim();
