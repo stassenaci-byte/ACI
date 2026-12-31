@@ -776,9 +776,77 @@ function generateStl(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview
   };
 }
 
+function generateComposedWav(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
+  const plan = buildMusicCompositionPlan({
+    root: spec.musicRoot ?? "C",
+    scale: spec.musicScale ?? "minor",
+    bpm: spec.musicBpm ?? 108,
+    bars: spec.musicBars ?? 4,
+    octave: 4,
+  });
+  const sampleRate = 22050;
+  const durationSec = (plan.bar_duration_ms * plan.chord_progression.length) / 1000;
+  const sampleCount = Math.floor(sampleRate * durationSec);
+  const mixed = new Float32Array(sampleCount);
+  const beatSec = 60 / plan.bpm;
+  const events: Array<{ start: number; end: number; frequency: number; amplitude: number; decay: number }> = [];
+  plan.chord_progression.forEach((chord, bar) => {
+    const start = bar * 4 * beatSec;
+    chord.frequencies_hz.forEach((frequency, index) => {
+      events.push({ start, end: start + 3 * beatSec, frequency, amplitude: index === 0 ? 0.13 : 0.095, decay: 1.5 });
+    });
+    for (let beat = 0; beat < 4; beat += 1) {
+      const note = plan.scale_notes[(bar * 4 + beat) % plan.scale_notes.length]!;
+      events.push({
+        start: start + beat * beatSec,
+        end: start + (beat + 0.78) * beatSec,
+        frequency: note.frequency_hz * 2,
+        amplitude: 0.20,
+        decay: 3.2,
+      });
+    }
+  });
+  for (const event of events) {
+    const first = Math.max(0, Math.floor(event.start * sampleRate));
+    const last = Math.min(sampleCount, Math.floor(event.end * sampleRate));
+    const phaseStart = event.start;
+    for (let i = first; i < last; i += 1) {
+      const local = i / sampleRate - phaseStart;
+      const attack = Math.min(1, local * 35);
+      const envelope = attack * Math.exp(-local * event.decay);
+      mixed[i] = mixed[i]! + Math.sin(2 * Math.PI * event.frequency * (i / sampleRate)) * event.amplitude * envelope;
+    }
+  }
+  let peak = 0;
+  for (const sample of mixed) peak = Math.max(peak, Math.abs(sample));
+  const gain = peak > 0 ? Math.min(1, 0.88 / peak) : 1;
+  const dataSize = sampleCount * 2;
+  const bytes = new Uint8Array(44 + dataSize);
+  const view = new DataView(bytes.buffer);
+  const writeAscii = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) bytes[offset + i] = value.charCodeAt(i);
+  };
+  writeAscii(0, "RIFF"); view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, "WAVE"); writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true); writeAscii(36, "data"); view.setUint32(40, dataSize, true);
+  for (let i = 0; i < sampleCount; i += 1) {
+    view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, mixed[i]! * gain)) * 32767), true);
+  }
+  return {
+    bytes,
+    preview: spec.title + " (original procedural composition; " + plan.root + " " + plan.scale + ", " + plan.bpm + " BPM, " + plan.chord_progression.length + " bars)",
+  };
+}
+
 function generateWav(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
   const sampleRate = 22050;
-  const style = spec.audioStyle ?? "chime";
+  const prompt = `${spec.title} ${spec.body ?? ""}`.toLowerCase();
+  const wantsComposition = ["music", "composition", "compose", "melody", "song"].some((word) => prompt.includes(word));
+  const style = spec.audioStyle ?? (wantsComposition ? "composition" : "chime");
+  if (style === "composition") return generateComposedWav(spec);
   const durationSec = style === "melody" ? 2.4 : 1.5;
   const numSamples = Math.floor(sampleRate * durationSec);
   const dataSize = numSamples * 2; // 16-bit mono PCM
