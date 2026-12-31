@@ -107,7 +107,10 @@ class LocalFileRepository(private val context: Context) {
         runCatching {
             val dir = File(context.filesDir, "staged_downloads").apply { mkdirs() }
             val safeName = displayName.replace(Regex("[/\\\\:*?\"<>|\\r\n]"), "_").ifBlank { "download.bin" }
-            val target = File(dir, "${System.currentTimeMillis()}_$safeName")
+            require(bytes.size.toLong() <= MAX_LOCAL_ARCHIVE_BYTES) {
+                "Downloaded file exceeds the ACI local archive limit of ${formatBytes(MAX_LOCAL_ARCHIVE_BYTES)}."
+            }
+            val target = File(dir, "${System.currentTimeMillis()}_${safeName.take(120)}")
             target.writeBytes(bytes)
             val uriString = Uri.fromFile(target).toString()
             val entity = StagedFileEntity(
@@ -160,7 +163,8 @@ class LocalFileRepository(private val context: Context) {
 
     /** Search extracted text sidecars locally; originals and extracted text never leave the device. */
     suspend fun searchLocalKnowledge(query: String, limit: Int = 5, onlyFileNames: Set<String>? = null): List<LocalFileMatch> = withContext(Dispatchers.IO) {
-        val terms = query.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+"))
+        val normalizedQuery = query.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
+        val terms = normalizedQuery.split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 2 }.distinct().take(24)
         if (terms.isEmpty()) return@withContext emptyList()
         dao.getAll().filter { onlyFileNames == null || it.displayName in onlyFileNames }.mapNotNull { entity ->
@@ -170,13 +174,18 @@ class LocalFileRepository(private val context: Context) {
             val extracted = readExtractedTextSidecar(sidecar)
             if (extracted.isBlank()) return@mapNotNull null
             val lower = extracted.lowercase(Locale.ROOT)
-            val score = terms.sumOf { term -> Regex(Regex.escape(term)).findAll(lower).count().coerceAtMost(20) }
+            val contentScore = terms.sumOf { term -> Regex(Regex.escape(term)).findAll(lower).count().coerceAtMost(20) }
+            val name = entity.displayName.lowercase(Locale.ROOT)
+            val nameScore = terms.count { name.contains(it) } * 8
+            val phraseScore = if (normalizedQuery.length >= 4 && lower.contains(normalizedQuery)) 30 else 0
+            val score = contentScore + nameScore + phraseScore
             if (score == 0) return@mapNotNull null
             val first = terms.map { lower.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: 0
             val start = (first - 180).coerceAtLeast(0)
             val end = (first + 520).coerceAtMost(extracted.length)
             LocalFileMatch(entity.displayName, extracted.substring(start, end).trim(), score)
-        }.sortedByDescending { it.score }.take(limit.coerceIn(1, 10))
+        }.sortedWith(compareByDescending<LocalFileMatch> { it.score }.thenBy { it.fileName.lowercase(Locale.ROOT) })
+            .take(limit.coerceIn(1, 10))
     }
 
     private fun writeExtractedTextSidecar(file: File, mimeType: String) {
@@ -207,11 +216,22 @@ class LocalFileRepository(private val context: Context) {
     }
 
     suspend fun removeFile(id: String) = withContext(Dispatchers.IO) {
+        val entity = dao.getAll().firstOrNull { it.id == id } ?: return@withContext
+        deleteStoredFileAndSidecars(entity.uriString)
         dao.deleteById(id)
     }
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
+        dao.getAll().forEach { deleteStoredFileAndSidecars(it.uriString) }
         dao.clearAll()
+    }
+
+    private fun deleteStoredFileAndSidecars(uriString: String) {
+        val file = Uri.parse(uriString).path?.let(::File) ?: return
+        if (!file.canonicalPath.startsWith(context.filesDir.canonicalPath + File.separator)) return
+        file.delete()
+        File(file.parentFile, file.name + ".acisig").delete()
+        File(file.parentFile, file.name + ".acitext").delete()
     }
 
     private fun writeCompactSignalSidecar(file: File) {
