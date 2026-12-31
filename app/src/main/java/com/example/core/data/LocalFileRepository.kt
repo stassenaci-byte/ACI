@@ -23,7 +23,8 @@ data class LocalUploadPayload(
     val bytes: ByteArray
 )
 
-data class LocalFileMatch(val fileName: String, val snippet: String, val score: Int)\ndata class LocalFileDocument(val fileName: String, val content: String, val truncated: Boolean)
+data class LocalFileMatch(val fileName: String, val snippet: String, val score: Int)
+data class LocalFileDocument(val fileName: String, val content: String, val truncated: Boolean)
 
 class LocalFileRepository(private val context: Context) {
 
@@ -43,7 +44,8 @@ class LocalFileRepository(private val context: Context) {
                 .digest(sourceUri.toString().toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(Locale.US, it) }
             val safeName = metadata.displayName
-                .replace(Regex("[/\\\\:*?\"<>|\\r\n]"), "_")
+                .replace(Regex("[/\\\\:*?\"<>|\\r
+]"), "_")
                 .take(120)
                 .ifBlank { "stored_file" }
             val archiveDir = File(context.filesDir, "staged_files").apply { mkdirs() }
@@ -106,7 +108,8 @@ class LocalFileRepository(private val context: Context) {
     ): Result<StagedFile> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(context.filesDir, "staged_downloads").apply { mkdirs() }
-            val safeName = displayName.replace(Regex("[/\\\\:*?\"<>|\\r\n]"), "_").ifBlank { "download.bin" }
+            val safeName = displayName.replace(Regex("[/\\\\:*?\"<>|\\r
+]"), "_").ifBlank { "download.bin" }
             val target = File(dir, "${System.currentTimeMillis()}_$safeName")
             target.writeBytes(bytes)
             val uriString = Uri.fromFile(target).toString()
@@ -203,7 +206,8 @@ class LocalFileRepository(private val context: Context) {
                 val sidecar = File(file.parentFile, file.name + ".acitext")
                 sidecar.outputStream().buffered().use { raw ->
                     DeflaterOutputStream(raw).buffered().use { compressed ->
-                        val header = "ACI-TEXT-1|${extracted.format}|${if (extracted.truncated) 1 else 0}\n"
+                        val header = "ACI-TEXT-1|${extracted.format}|${if (extracted.truncated) 1 else 0}
+"
                         compressed.write(header.toByteArray(Charsets.UTF_8))
                         compressed.write(extracted.text.toByteArray(Charsets.UTF_8))
                     }
