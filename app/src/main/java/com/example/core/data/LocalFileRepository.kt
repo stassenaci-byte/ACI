@@ -44,8 +44,7 @@ class LocalFileRepository(private val context: Context) {
                 .digest(sourceUri.toString().toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(Locale.US, it) }
             val safeName = metadata.displayName
-                .replace(Regex("[/\\\\:*?\"<>|\\r
-]"), "_")
+                .replace(Regex("""[/\\:*?"<>|\r\n]"""), "_")
                 .take(120)
                 .ifBlank { "stored_file" }
             val archiveDir = File(context.filesDir, "staged_files").apply { mkdirs() }
@@ -108,8 +107,7 @@ class LocalFileRepository(private val context: Context) {
     ): Result<StagedFile> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(context.filesDir, "staged_downloads").apply { mkdirs() }
-            val safeName = displayName.replace(Regex("[/\\\\:*?\"<>|\\r
-]"), "_").ifBlank { "download.bin" }
+            .replace(Regex("""[/\\:*?"<>|\r\n]"""), "_")
             val target = File(dir, "${System.currentTimeMillis()}_$safeName")
             target.writeBytes(bytes)
             val uriString = Uri.fromFile(target).toString()
