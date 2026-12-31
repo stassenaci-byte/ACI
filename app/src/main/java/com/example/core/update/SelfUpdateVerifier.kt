@@ -17,6 +17,7 @@ object SelfUpdateVerifier {
     private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
     private val APK_FILENAME_REGEX = Regex("^[A-Za-z0-9._-]{1,120}\\.apk$")
     private val TAG_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+    private val VERSION_NAME_REGEX = Regex("^[A-Za-z0-9._+-]{1,64}$")
     private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
     fun validateManifest(
@@ -29,8 +30,8 @@ object SelfUpdateVerifier {
         if (manifest.applicationId != expectedApplicationId) {
             return "Update package ID (${manifest.applicationId}) does not match installed ACI ($expectedApplicationId)."
         }
-        if (manifest.versionName.isBlank()) {
-            return "Update manifest is missing version_name."
+        if (manifest.versionName.isBlank() || !VERSION_NAME_REGEX.matches(manifest.versionName) || manifest.versionName.contains("..")) {
+            return "Update manifest has invalid version_name."
         }
         if (manifest.versionCode <= 0) {
             return "Update manifest has invalid version_code (${manifest.versionCode})."
