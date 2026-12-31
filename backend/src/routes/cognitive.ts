@@ -39,7 +39,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       429,
       "RATE_LIMIT_EXCEEDED",
       "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
+      { "Retry-After": "60", "X-RateLimit-Retry-Seconds": "60" }
     );
   }
 
