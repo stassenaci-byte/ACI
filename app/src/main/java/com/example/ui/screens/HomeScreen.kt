@@ -103,6 +103,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.audio.AciTtsPlayer
 import com.example.core.audio.rememberAciTtsPlayer
@@ -628,38 +629,74 @@ fun HomeScreen(
                         }
 
                         items(attachedFiles, key = { it.id }) { file ->
-                            InputChip(
-                                selected = true,
-                                onClick = { onToggleAttachFile(file.id) },
-                                label = {
-                                    Text(
-                                        text = file.displayName,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AttachFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = stringResource(R.string.cd_remove_file),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                },
-                                colors = InputChipDefaults.inputChipColors(
-                                    selectedContainerColor = AciBlueContainer,
-                                    selectedLabelColor = AciBlueBright,
-                                    selectedLeadingIconColor = AciBlueBright,
-                                    selectedTrailingIconColor = AciBlueBright
-                                )
-                            )
+                            Surface(
+                                color = AciBlueContainer.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, AciBlueBright.copy(alpha = 0.35f)),
+                                modifier = Modifier.widthIn(min = 170.dp, max = 230.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    if (file.mimeType.startsWith("image/")) {
+                                        AsyncImage(
+                                            model = Uri.parse(file.uriString),
+                                            contentDescription = file.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp))
+                                        )
+                                    } else {
+                                        Surface(
+                                            color = CharcoalSurface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.size(52.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (file.mimeType.contains("pdf") ||
+                                                        file.mimeType.contains("document")) {
+                                                        Icons.Outlined.Description
+                                                    } else {
+                                                        Icons.Outlined.AttachFile
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = AciBlueBright,
+                                                    modifier = Modifier.size(25.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = file.displayName,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = file.mimeType.substringAfter('/').take(18),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleAttachFile(file.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = stringResource(R.string.cd_remove_file),
+                                            tint = AciBlueBright,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
