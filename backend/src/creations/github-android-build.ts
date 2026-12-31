@@ -48,27 +48,36 @@ export async function dispatchGeneratedAndroidBuild(
     return { queued: false, workflowUrl, reason: "Generated source archive exceeds the safe GitHub workflow-dispatch input limit; source archive remains available for download." };
   }
 
-  const response = await fetchImpl(
-    `https://api.github.com/repos/${repo}/actions/workflows/aci-build-generated-android.yml/dispatches`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        ref: env.GITHUB_BASE_BRANCH?.trim() || "main",
-        inputs: {
-          project_name: params.projectName.slice(0, 80),
-          project_slug: params.projectSlug,
-          creation_id: params.creationId,
-          source_archive_base64: encoded,
+  let response: Response;
+  try {
+    response = await fetchImpl(
+      `https://api.github.com/repos/${repo}/actions/workflows/aci-build-generated-android.yml/dispatches`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json",
         },
-      }),
-    }
-  );
+        body: JSON.stringify({
+          ref: env.GITHUB_BASE_BRANCH?.trim() || "main",
+          inputs: {
+            project_name: params.projectName.slice(0, 80),
+            project_slug: params.projectSlug,
+            creation_id: params.creationId,
+            source_archive_base64: encoded,
+          },
+        }),
+      }
+    );
+  } catch (error) {
+    return {
+      queued: false,
+      workflowUrl,
+      reason: `GitHub Actions dispatch could not reach GitHub: ${error instanceof Error ? error.message : "network error"}`,
+    };
+  }
 
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 500);
