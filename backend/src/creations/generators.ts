@@ -553,7 +553,8 @@ function generateHtml(spec: ArtifactGenerationSpec): { bytes: Uint8Array; previe
 
 function generateSvg(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
   const prompt = `${spec.title} ${spec.body ?? ""}`.toLowerCase();
-  const inferredStyle = /\\b(logo|brand|identity)\\b/.test(prompt) ? "logo" : /\\b(poster|cover|flyer)\\b/.test(prompt) ? "poster" : /\\b(icon|app icon|symbol)\\b/.test(prompt) ? "icon" : "geometric";
+  const words = prompt.split(/[^a-z0-9]+/);
+  const inferredStyle = words.some((word) => ["logo", "brand", "identity"].includes(word)) ? "logo" : words.some((word) => ["poster", "cover", "flyer"].includes(word)) ? "poster" : words.some((word) => ["icon", "symbol"].includes(word)) ? "icon" : "geometric";
   const style = spec.svgStyle ?? inferredStyle;
   let content = "";
   if (style === "bar_chart") {
@@ -597,14 +598,14 @@ function generateSvg(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview
       })
       .join("\n    ");
   } else if (style === "logo") {
-    const initials = spec.title.trim().split(/\\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "A";
+    const initials = spec.title.trim().split(" ").filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "A";
     content = `<defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#67e8f9"/><stop offset="1" stop-color="#6366f1"/></linearGradient></defs>
     <circle cx="400" cy="205" r="116" fill="#111d2b" stroke="url(#brand)" stroke-width="8"/>
     <path d="M400 105 L485 255 L315 255 Z" fill="#38bdf8" fill-opacity=".12" stroke="#7dd3fc" stroke-width="3"/>
     <text x="400" y="230" text-anchor="middle" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="76" font-weight="800">${xmlEscape(initials)}</text>
     <text x="400" y="365" text-anchor="middle" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="18" letter-spacing="5">BRAND MARK</text>`;
   } else if (style === "poster") {
-    const subtitle = (spec.body ?? "An original visual concept").split(/\\r?\\n/)[0]!.slice(0, 100);
+    const subtitle = (spec.body ?? "An original visual concept").split("\n")[0]!.slice(0, 100);
     content = `<rect x="54" y="96" width="692" height="270" rx="20" fill="#142235" stroke="#334e68"/>
     <circle cx="610" cy="225" r="92" fill="#38bdf8" fill-opacity=".12" stroke="#38bdf8" stroke-width="2"/>
     <path d="M545 270 L610 145 L675 270 Z" fill="#38bdf8" fill-opacity=".22" stroke="#7dd3fc" stroke-width="2"/>
@@ -742,7 +743,8 @@ function build3dMesh(shape: NonNullable<ArtifactGenerationSpec["shape"]>): Mesh 
 function infer3dShape(spec: ArtifactGenerationSpec): NonNullable<ArtifactGenerationSpec["shape"]> {
   const prompt = `${spec.title} ${spec.body ?? ""}`.toLowerCase();
   const options = ["octahedron", "sphere", "torus", "pyramid", "cylinder", "tower", "cone", "cube"] as const;
-  return options.find((shape) => new RegExp("\\\\b" + shape + "\\\\b").test(prompt)) ?? "cube";
+  const words = prompt.split(/[^a-z0-9]+/);
+  return options.find((shape) => words.includes(shape)) ?? "cube";
 }
 
 function generateObj(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
