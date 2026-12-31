@@ -58,9 +58,9 @@ test("Android build dispatch sends bounded source archive to the configured priv
     }
   );
   assert.equal(result.queued, true);
-  assert.match(capturedUrl, /actions\/workflows\/aci-build-generated-android\.yml\/dispatches$/);
-  assert.equal(capturedBody?.ref, "main");
-  const inputs = capturedBody?.inputs as Record<string, string>;
+  assert.match(captured.url, /actions\/workflows\/aci-build-generated-android\.yml\/dispatches$/);
+  assert.equal(captured.body?.ref, "main");
+  const inputs = captured.body?.inputs as Record<string, string>;
   assert.equal(inputs.project_name, "Field Notes");
   assert.equal(inputs.creation_id, "creation-123");
   assert.equal(inputs.source_archive_base64, "UEsDBAECAw==");
