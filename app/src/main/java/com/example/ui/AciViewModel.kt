@@ -843,7 +843,7 @@ class AciViewModel(
                         val safeName = title.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().take(72).ifBlank { "youtube-transcript" }
                         val staged = container.stageDownloadedFile("$safeName.vtt", "text/vtt", content.toByteArray(Charsets.UTF_8))
                         staged.onSuccess {
-                            val message = "Imported captions for $title and staged the transcript locally for ACI knowledge and chat attachments."
+                            val message = "Imported captions for $title and saved the transcript in Files for later chat attachment."
                             _youtubeImportState.value = YouTubeImportUiState(message = message)
                             taskTracker.completeTask(taskId, "Caption transcript staged locally")
                         }.onFailure { error ->
