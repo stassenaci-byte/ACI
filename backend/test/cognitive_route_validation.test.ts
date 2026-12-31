@@ -112,7 +112,7 @@ test("cognitive objective length is checked after Unicode NFC normalization", as
     new Request("https://aci.example.workers.dev/v1/cognitive/execute", {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ objective: "A\\u030A" }),
+      body: JSON.stringify({ objective: "A\u030A" }),
     }),
     env
   );
