@@ -306,7 +306,7 @@ export function buildLongFormVideoPlan(params: {
     const pattern = scenePatterns[index % scenePatterns.length]!;
     const sceneSeconds = Math.min(sceneLength, duration - index * sceneLength);
     const text = chunks[index]!.trim();
-    const sceneWords = text.match(/[\\p{L}\\p{N}’'-]+/gu)?.length ?? 0;
+    const sceneWords = text.match(/[\p{L}\p{N}’'-]+/gu)?.length ?? 0;
     const estimatedNarrationMs = Math.round((sceneWords / wpm) * 60_000);
     const boundedNarrationMs = Math.min(sceneSeconds * 1000, estimatedNarrationMs);
     const visualHoldMs = Math.max(0, sceneSeconds * 1000 - boundedNarrationMs);
