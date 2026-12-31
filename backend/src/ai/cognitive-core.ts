@@ -29,6 +29,8 @@ export interface CognitivePlanStep {
   input: Record<string, unknown>;
   dependsOn?: string[];
   requiresOwnerApproval?: boolean;
+  /** Stable caller-provided key for safe retries across scheduler invocations. */
+  idempotencyKey?: string;
 }
 
 export interface CognitivePlan {
@@ -108,7 +110,9 @@ function validatePlan(plan: CognitivePlan): void {
   const ids = new Set<string>();
   for (const step of plan.steps) {
     if (!step.id.trim() || !step.engineId.trim() || ids.has(step.id) ||
-        !step.input || typeof step.input !== "object" || Array.isArray(step.input)) {
+        !step.input || typeof step.input !== "object" || Array.isArray(step.input) ||
+        (step.idempotencyKey !== undefined &&
+          (typeof step.idempotencyKey !== "string" || !step.idempotencyKey.trim() || step.idempotencyKey.length > 160))) {
       throw new CognitiveCoreError("Plan contains an invalid or duplicate step.", "INVALID_PLAN");
     }
     ids.add(step.id);
@@ -220,7 +224,7 @@ export async function executeCognitivePlan(
           step,
           dependencyOutputs: { ...outputs },
           signal: options.signal,
-          idempotencyKey: `${plan.goal.id}:${step.id}`,
+          idempotencyKey: step.idempotencyKey ?? `${plan.goal.id}:${step.id}`,
         });
         return {
           step, output,
