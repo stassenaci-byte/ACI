@@ -52,6 +52,38 @@ class MicroworkerTaskPreflightTest {
     }
 
     @Test
+    fun flagsMalformedAndMissingTaskLinksWithoutTreatingThemAsStop() {
+        val malformed = MicroworkerTaskPreflight.evaluate(
+            title = "Check a page",
+            instructions = "Read the public page and summarize it.",
+            rewardUsd = 0.25,
+            sourceUrl = "http://example.com/task"
+        )
+        assertTrue(malformed.any { it.title == "Task link cannot be verified" })
+        assertFalse(malformed.any { it.isStop })
+
+        val missing = MicroworkerTaskPreflight.evaluate(
+            title = "Check a page",
+            instructions = "Read the public page and summarize it.",
+            rewardUsd = 0.25,
+            sourceUrl = ""
+        )
+        assertTrue(missing.any { it.title == "Original listing link missing" })
+        assertFalse(missing.any { it.isStop })
+    }
+
+    @Test
+    fun warnsWhenTaskRequestsSensitiveIdentityOrFinancialData() {
+        val findings = MicroworkerTaskPreflight.evaluate(
+            title = "Verify identity",
+            instructions = "Upload a passport and bank account details.",
+            rewardUsd = 1.0,
+            sourceUrl = "https://microworker.app/tasks/123"
+        )
+        assertTrue(findings.any { !it.isStop && it.title == "Sensitive personal or financial data" })
+    }
+
+    @Test
     fun flagsFabricatedReviews() {
         val findings = MicroworkerTaskPreflight.evaluate(
             title = "Write a five-star review",
