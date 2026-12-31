@@ -110,21 +110,29 @@ class LocalFileRepository(private val context: Context) {
             require(bytes.size.toLong() <= MAX_LOCAL_ARCHIVE_BYTES) {
                 "Downloaded file exceeds the ACI local archive limit of ${formatBytes(MAX_LOCAL_ARCHIVE_BYTES)}."
             }
-            val target = File(dir, "${System.currentTimeMillis()}_${safeName.take(120)}")
-            target.writeBytes(bytes)
-            val uriString = Uri.fromFile(target).toString()
-            val entity = StagedFileEntity(
-                id = UUID.randomUUID().toString(),
-                uriString = uriString,
-                displayName = safeName,
-                mimeType = mimeType,
-                sizeBytes = bytes.size.toLong(),
-                addedAtMillis = System.currentTimeMillis(),
-                syncState = FileSyncState.StagedLocally.name
-            )
-            dao.upsertAll(listOf(entity))
-            writeExtractedTextSidecar(target, mimeType)
-            entity.toModel()
+            val target = File(dir, "${System.currentTimeMillis()}_${UUID.randomUUID()}_${safeName.take(120)}")
+            try {
+                target.writeBytes(bytes)
+                val uriString = Uri.fromFile(target).toString()
+                val entity = StagedFileEntity(
+                    id = UUID.randomUUID().toString(),
+                    uriString = uriString,
+                    displayName = safeName,
+                    mimeType = mimeType,
+                    sizeBytes = bytes.size.toLong(),
+                    addedAtMillis = System.currentTimeMillis(),
+                    syncState = FileSyncState.StagedLocally.name
+                )
+                dao.upsertAll(listOf(entity))
+                writeCompactSignalSidecar(target)
+                writeExtractedTextSidecar(target, mimeType)
+                entity.toModel()
+            } catch (error: Throwable) {
+                target.delete()
+                File(target.parentFile, target.name + ".acisig").delete()
+                File(target.parentFile, target.name + ".acitext").delete()
+                throw error
+            }
         }
     }
 
