@@ -49,7 +49,9 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
     var isRecording by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Your recordings stay encrypted on this device.") }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    var previewFile by remember { mutableStateOf<java.io.File?>(null) }\n    val latestPlayer by rememberUpdatedState(player)\n    val latestPreviewFile by rememberUpdatedState(previewFile)
+    var previewFile by remember { mutableStateOf<java.io.File?>(null) }
+    val latestPlayer by rememberUpdatedState(player)
+    val latestPreviewFile by rememberUpdatedState(previewFile)
     LaunchedEffect(repository) { samples = runCatching { repository.listSamples() }.getOrDefault(emptyList()) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
