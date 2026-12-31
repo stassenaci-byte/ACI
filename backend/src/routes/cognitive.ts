@@ -36,10 +36,10 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }
 
   const rawSteps = parsed.data.steps;
+  if (rawSteps !== undefined && (!Array.isArray(rawSteps) || rawSteps.length > 50)) {
+    return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
+  }
   if (rawSteps !== undefined) {
-    if (!Array.isArray(rawSteps)) {
-      return jsonError(400, "INVALID_STEPS", "steps must be an array of plan steps.");
-    }
     for (const step of rawSteps) {
       if (!step || typeof step !== "object") {
         return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
@@ -51,6 +51,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }
 
   const rawApproved = parsed.data.approved_step_ids;
+  if (rawApproved !== undefined && (!Array.isArray(rawApproved) || rawApproved.length > 50)) {
+    return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array with at most 50 items.");
+  }
   const approvedStepIds = Array.isArray(rawApproved)
     ? new Set(
         rawApproved
