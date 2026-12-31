@@ -23,6 +23,13 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
+  const parsed = await readJsonBody<{
+    objective?: string;
+    steps?: CognitivePlanStep[];
+    approved_step_ids?: string[];
+  }>(ctx.request);
+  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+
   // D1 provides a shared atomic window across all Worker isolates and regions.
   const now = Date.now();
   const windowStart = now - 60_000;
@@ -42,13 +49,6 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       { "Retry-After": "60" }
     );
   }
-
-  const parsed = await readJsonBody<{
-    objective?: string;
-    steps?: CognitivePlanStep[];
-    approved_step_ids?: string[];
-  }>(ctx.request);
-  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
 
   const rawObjective = String(parsed.data.objective ?? "");
   const objective = rawObjective.replace(/[\x00-\x1F\x7F]/g, "").normalize("NFC").trim();
