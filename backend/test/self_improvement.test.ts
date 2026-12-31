@@ -373,25 +373,43 @@ test("verified routine merge fails closed for draft PRs before any merge request
   assert.equal(calls, 1, "must stop before comparing branches or attempting a merge");
 });
 
-test("scheduler promotes a verified draft PR to ready-for-review", async () => {
+test("scheduler promotes a verified draft PR through GitHub GraphQL", async () => {
   const { env } = createTestEnv({
     GITHUB_TOKEN: "test-gh-token-placeholder",
     GITHUB_REPO: "stassenaci-byte/ACI",
     GITHUB_BASE_BRANCH: "main",
   });
-  let calledUrl = "";
-  let calledMethod = "";
-  let calledUserAgent = "";
+  const requests: Array<{ url: string; method: string; userAgent: string; body: Record<string, unknown> }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
-    calledUrl = String(input);
-    calledMethod = String(init?.method ?? "GET");
-    calledUserAgent = new Headers(init?.headers).get("User-Agent") ?? "";
-    return new Response(null, { status: 204 });
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    requests.push({
+      url: String(input),
+      method: String(init?.method ?? "GET"),
+      userAgent: new Headers(init?.headers).get("User-Agent") ?? "",
+      body,
+    });
+    if (body.query && String(body.query).includes("query PullRequestNode")) {
+      assert.deepEqual(body.variables, { owner: "stassenaci-byte", name: "ACI", number: 7 });
+      return new Response(JSON.stringify({
+        data: { repository: { pullRequest: { id: "PR_node_7", isDraft: true } } },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (body.query && String(body.query).includes("markPullRequestReadyForReview")) {
+      assert.deepEqual(body.variables, { id: "PR_node_7" });
+      return new Response(JSON.stringify({
+        data: { markPullRequestReadyForReview: { pullRequest: { number: 7, isDraft: false } } },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ errors: [{ message: "Unexpected GraphQL operation" }] }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
   };
   await markGitHubPullRequestReadyForReview(env, 7, fetchImpl);
-  assert.equal(calledMethod, "POST");
-  assert.ok(calledUrl.endsWith("/repos/stassenaci-byte/ACI/pulls/7/ready_for_review"));
-  assert.equal(calledUserAgent, "ACI-Self-Improvement/1.0");
+  assert.equal(requests.length, 2, "must look up the PR node before running the ready-for-review mutation");
+  assert.ok(requests.every((request) => request.url === "https://api.github.com/graphql"));
+  assert.ok(requests.every((request) => request.method === "POST"));
+  assert.ok(requests.every((request) => request.userAgent === "ACI-Self-Improvement/1.0"));
 });
 
 test("GitHubClient refuses automated merges into protected branches", async () => {
