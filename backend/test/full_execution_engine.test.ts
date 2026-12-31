@@ -575,3 +575,21 @@ test("verifyExtendedSchemaRows confirms migration 0010 tables and indexes exist"
   const check = verifyExtendedSchemaRows(masterRows, migrationRows);
   assert.equal(check.passed, true, JSON.stringify(check));
 });
+
+
+test("Procedural Motion Studio exports a self-contained animated HTML scene without external services", async () => {
+  const motion = await generateRealCreationArtifact({
+    title: "ACI Motion Identity",
+    body: "An original animated identity, built locally from code.",
+    format: "motion",
+  });
+  const html = new TextDecoder().decode(motion.bytes);
+  assert.equal(motion.filename, "aci-motion-identity.html");
+  assert.equal(motion.mimeType, "text/html; charset=utf-8");
+  assert.equal(motion.generatorKind, "aci_procedural_motion_html");
+  assert.ok(html.includes("@keyframes spin"));
+  assert.ok(html.includes("prefers-reduced-motion"));
+  assert.ok(html.includes("An original animated identity"));
+  assert.ok(!html.includes("https://"));
+  assert.ok(motion.sha256Hex.length === 64);
+});
