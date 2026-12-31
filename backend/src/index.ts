@@ -496,6 +496,7 @@ export async function runScheduledTick(
   const deadlineAt = startedAt + workLimits.budgetMs;
   const canStartMoreWork = (): boolean => Date.now() + workLimits.reserveMs < deadlineAt;
   const outcomes: Record<string, "completed" | "idle" | "failed"> = {};
+  const phaseReports: Record<string, unknown> = {};
   const audit = async (
     eventType: string,
     summary: string,
@@ -540,7 +541,7 @@ export async function runScheduledTick(
       return;
     }
     try {
-      await action();
+      phaseReports[name] = await action();
       if (outcomes[name] !== "idle") outcomes[name] = "completed";
       await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
         phase: name,
@@ -613,21 +614,31 @@ export async function runScheduledTick(
   );
 
   const failed = Object.values(outcomes).filter((status) => status === "failed").length;
+  const deferred = Object.entries(outcomes)
+    .filter(([, status]) => status === "idle")
+    .map(([phase]) => phase);
   await audit(
-    failed > 0 ? "scheduler_tick_completed_with_errors" : "scheduler_tick_completed",
+    failed > 0
+      ? "scheduler_tick_completed_with_errors"
+      : deferred.length > 0
+        ? "scheduler_tick_completed_with_deferred_work"
+        : "scheduler_tick_completed",
     failed > 0
       ? `ACI scheduled cycle finished with ${failed} failed phase(s).`
-      : "ACI scheduled cycle completed all phases.",
+      : deferred.length > 0
+        ? `ACI scheduled cycle saved its progress and deferred ${deferred.length} phase(s) to the next checkpoint.`
+        : "ACI scheduled cycle completed all phases.",
     failed > 0 ? "warning" : "info",
     {
       started_at: startedAt,
       completed_at: Date.now(),
       duration_ms: Date.now() - startedAt,
       outcomes,
+      phase_reports: phaseReports,
       failed_phase_count: failed,
       budget_ms: workLimits.budgetMs,
       remaining_budget_ms: Math.max(0, deadlineAt - Date.now()),
-      deferred_phases: Object.entries(outcomes).filter(([, status]) => status === "idle").map(([phase]) => phase),
+      deferred_phases: deferred,
     }
   );
 }
