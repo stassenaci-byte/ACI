@@ -127,7 +127,7 @@ test("classifyCiFailureOrigin distinguishes introduced_by_change vs pre_existing
   const { env } = createTestEnv();
   env.GITHUB_REPO = "stassenaci-byte/ACI";
   env.GITHUB_BASE_BRANCH = "main";
-  env.ACI_GH_TOKEN = "ghp_mockedOriginToken00000000000000000000";
+  env.ACI_GH_TOKEN = "[REDACTED_SECRET]";
 
   const makeMockFetch = (baseConclusion: "success" | "failure", baseFailedJob: string) =>
     (async (input: RequestInfo | URL) => {
@@ -175,6 +175,15 @@ test("classifyCiFailureOrigin distinguishes introduced_by_change vs pre_existing
     targetFiles: ["backend/src/foo.ts"],
   });
   assert.equal(preExisting.origin, "pre_existing_on_base");
+
+  // Additional validation for classifier robustness on ambiguous inputs
+  const ambiguous = await classifyCiFailureOrigin({
+    client: clientFail,
+    failedJobNames: ["unknown_job"],
+    failureLogText: "",
+    targetFiles: [],
+  });
+  assert.equal(ambiguous.origin, "pre_existing_on_base");
 });
 
 test("cross-mission file conflict check prevents parallel edits to overlapping files", async () => {
