@@ -171,6 +171,31 @@ test("Office XML extractor inflates DOCX, XLSX (sharedStrings), PPTX, and reject
   assert.equal(snippets.text.includes("MUST NOT READ"), false);
 });
 
+test("ZIP central directory parser rejects malformed directory and local-entry bounds", () => {
+  const valid = buildZipBuffer([{ name: "safe.txt", content: "safe payload", deflate: false }]);
+  assert.equal(parseZipCentralDirectoryEntries(valid).length, 1);
+
+  const eocdOffset = valid.byteLength - 22;
+  const centralOffset = new DataView(valid.buffer, valid.byteOffset, valid.byteLength).getUint32(eocdOffset + 16, true);
+
+  const oversizedDirectory = valid.slice();
+  new DataView(oversizedDirectory.buffer, oversizedDirectory.byteOffset, oversizedDirectory.byteLength)
+    .setUint32(eocdOffset + 12, 0xffffffff, true);
+  assert.deepEqual(parseZipCentralDirectoryEntries(oversizedDirectory), []);
+
+  const oversizedName = valid.slice();
+  new DataView(oversizedName.buffer, oversizedName.byteOffset, oversizedName.byteLength)
+    .setUint16(centralOffset + 28, 0xffff, true);
+  assert.deepEqual(parseZipCentralDirectoryEntries(oversizedName), []);
+
+  const invalidLocalOffset = valid.slice();
+  new DataView(invalidLocalOffset.buffer, invalidLocalOffset.byteOffset, invalidLocalOffset.byteLength)
+    .setUint32(centralOffset + 42, 0xffffffff, true);
+  assert.deepEqual(parseZipCentralDirectoryEntries(invalidLocalOffset), []);
+
+  assert.deepEqual(parseZipCentralDirectoryEntries(valid, 0), []);
+});
+
 test("Office zip extraction enforces strict decompression size cap (zip-bomb guard)", async () => {
   const bigXml = `<w:document><w:body><w:p><w:r><w:t>${"A".repeat(700_000)}</w:t></w:r></w:p></w:body></w:document>`;
   const bomb = buildZipBuffer([{ name: "word/document.xml", content: bigXml, deflate: true }]);

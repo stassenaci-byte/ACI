@@ -25,30 +25,54 @@ export function parseZipCentralDirectoryEntries(
   bytes: Uint8Array,
   maxEntries = 100
 ): ZipCentralEntry[] {
-  if (bytes.byteLength < 22) return [];
+  if (bytes.byteLength < 22 || !Number.isSafeInteger(maxEntries) || maxEntries <= 0) return [];
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
+  // EOCD must be fully present, including its declared comment. Multi-disk and
+  // ZIP64 archives are deliberately rejected: this parser only supports the
+  // bounded single-disk ZIP format used by the Office extractor.
   const minOffset = Math.max(0, bytes.byteLength - 65557);
   let eocdOffset = -1;
   for (let i = bytes.byteLength - 22; i >= minOffset; i--) {
     if (view.getUint32(i, true) === 0x06054b50) {
-      eocdOffset = i;
-      break;
+      const commentLength = view.getUint16(i + 20, true);
+      if (i + 22 + commentLength === bytes.byteLength) {
+        eocdOffset = i;
+        break;
+      }
     }
   }
   if (eocdOffset < 0) return [];
 
+  const diskNumber = view.getUint16(eocdOffset + 4, true);
+  const centralDirectoryDisk = view.getUint16(eocdOffset + 6, true);
+  const entriesOnDisk = view.getUint16(eocdOffset + 8, true);
   const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdSize = view.getUint32(eocdOffset + 12, true);
   const cdOffset = view.getUint32(eocdOffset + 16, true);
-  if (cdOffset >= bytes.byteLength) return [];
+  if (
+    diskNumber !== 0 ||
+    centralDirectoryDisk !== 0 ||
+    entriesOnDisk !== totalEntries ||
+    totalEntries === 0xffff ||
+    cdSize === 0xffffffff ||
+    cdOffset === 0xffffffff ||
+    cdOffset > eocdOffset ||
+    cdSize > eocdOffset - cdOffset
+  ) return [];
 
+  const cdEnd = cdOffset + cdSize;
   const decoder = new TextDecoder("utf-8");
   const entries: ZipCentralEntry[] = [];
   let cursor = cdOffset;
-  const limit = Math.min(totalEntries, maxEntries);
+  const limit = Math.min(totalEntries, Math.floor(maxEntries));
 
-  for (let i = 0; i < limit && cursor + 46 <= bytes.byteLength; i++) {
-    if (view.getUint32(cursor, true) !== 0x02014b50) break;
+  for (let i = 0; i < limit; i++) {
+    // Every fixed header and its variable-length fields must fit wholly inside
+    // the declared central-directory region, not merely somewhere in the ZIP.
+    if (cursor > cdEnd || cdEnd - cursor < 46) return [];
+    if (view.getUint32(cursor, true) !== 0x02014b50) return [];
+
     const compressionMethod = view.getUint16(cursor + 10, true);
     const compressedSize = view.getUint32(cursor + 20, true);
     const uncompressedSize = view.getUint32(cursor + 24, true);
@@ -56,8 +80,24 @@ export function parseZipCentralDirectoryEntries(
     const extraLen = view.getUint16(cursor + 30, true);
     const commentLen = view.getUint16(cursor + 32, true);
     const localHeaderOffset = view.getUint32(cursor + 42, true);
+    const variableLength = nameLen + extraLen + commentLen;
     const nameStart = cursor + 46;
-    if (nameStart + nameLen > bytes.byteLength) break;
+
+    if (
+      variableLength > cdEnd - nameStart ||
+      localHeaderOffset === 0xffffffff ||
+      localHeaderOffset > cdOffset ||
+      cdOffset - localHeaderOffset < 30 ||
+      view.getUint32(localHeaderOffset, true) !== 0x04034b50
+    ) return [];
+
+    const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const localDataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    if (
+      localDataStart > cdOffset ||
+      compressedSize > cdOffset - localDataStart
+    ) return [];
 
     const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
     entries.push({
@@ -67,7 +107,7 @@ export function parseZipCentralDirectoryEntries(
       compressionMethod,
       localHeaderOffset,
     });
-    cursor = nameStart + nameLen + extraLen + commentLen;
+    cursor = nameStart + variableLength;
   }
 
   return entries;
