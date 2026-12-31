@@ -23,7 +23,8 @@ fun YouTubeSourceCard(
     onResolve: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var url by remember { mutableStateOf("") }\n    var language by remember { mutableStateOf("en") }
+    var url by remember { mutableStateOf("") }
+    var language by remember { mutableStateOf("en") }
     AciCard(modifier = modifier) {
         Text("YouTube Research Import", style = MaterialTheme.typography.titleMedium)
         Text(
