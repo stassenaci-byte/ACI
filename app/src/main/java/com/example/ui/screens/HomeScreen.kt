@@ -1406,7 +1406,11 @@ private fun HomeWelcomeSurface(
 }
 
 @Composable
-private fun RichAssistantContent(content: String, modifier: Modifier = Modifier) {
+private fun RichAssistantContent(
+    content: String,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
+) {
     val imagePattern = remember { Regex("""!\[([^\]]*)\]\((https://[^\s)]+)(?:\s+[^)]*)?\)""") }
     val blocks = remember(content) {
         val result = mutableListOf<Pair<String, String?>>()
@@ -1419,7 +1423,14 @@ private fun RichAssistantContent(content: String, modifier: Modifier = Modifier)
         if (cursor < content.length || result.isEmpty()) result += content.substring(cursor) to null
         result
     }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = modifier.combinedClickable(
+            enabled = onLongClick != null,
+            onClick = {},
+            onLongClick = { onLongClick?.invoke() }
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         blocks.forEach { (text, imageUrl) ->
             if (imageUrl != null) {
                 val safeUrl = ImageUrlSafety.normalizeSafeHttpsUrl(imageUrl)
@@ -1600,9 +1611,27 @@ private fun ConversationTurnCard(
                 // Keep the long-press handler as the direct text gesture target.
                 // Wrapping this Text in SelectionContainer competes for the same
                 // long-press gesture and can prevent the explicit copy action firing.
+                val copyResponse = {
+                    val result = AciClipboard.copyPlainText(
+                        context = context,
+                        label = "ACI Response",
+                        text = turn.content
+                    )
+                    copyState = result
+                    val message = when (result) {
+                        is ClipboardCopyResult.Success -> "Response copied"
+                        is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
+                    }
+                    if (onCopyFeedback != null) {
+                        onCopyFeedback(message)
+                    } else {
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
+                }
                 RichAssistantContent(
                     content = turn.content,
-                    modifier = Modifier.fillMaxWidth().testTag("response_text")
+                    modifier = Modifier.fillMaxWidth().testTag("response_text"),
+                    onLongClick = copyResponse
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1614,23 +1643,7 @@ private fun ConversationTurnCard(
                     val isCopySuccess = copyState is ClipboardCopyResult.Success
                     val isCopyFailure = copyState is ClipboardCopyResult.Failure
                     OutlinedButton(
-                        onClick = {
-                            val result = AciClipboard.copyPlainText(
-                                context = context,
-                                label = "ACI Response",
-                                text = turn.content
-                            )
-                            copyState = result
-                            val message = when (result) {
-                                is ClipboardCopyResult.Success -> "Response copied"
-                                is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
-                            }
-                            if (onCopyFeedback != null) {
-                                onCopyFeedback(message)
-                            } else {
-                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                            }
-                        },
+                        onClick = copyResponse,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         border = BorderStroke(
                             1.dp,
