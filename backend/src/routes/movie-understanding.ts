@@ -13,10 +13,10 @@ import { handleAnalyzeImage } from "./images.js";
 export async function handleUnderstandMovie(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
-  const parsed = await readJsonBody<MovieUnderstandingInput>(ctx.request);
+  const parsed = await readJsonBody<Record<string, unknown>>(ctx.request);
   if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
   try {
-    return jsonOk(understandMovie(parsed.data));
+    return jsonOk(understandMovie(parsed.data as unknown as MovieUnderstandingInput));
   } catch (error) {
     return jsonError(400, "MOVIE_UNDERSTANDING_ERROR", error instanceof Error ? error.message : "Unable to analyse movie observations.");
   }
