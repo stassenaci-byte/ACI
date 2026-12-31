@@ -553,7 +553,7 @@ function generateHtml(spec: ArtifactGenerationSpec): { bytes: Uint8Array; previe
 
 function generateSvg(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
   const prompt = `${spec.title} ${spec.body ?? ""}`.toLowerCase();
-  const inferredStyle = /\\b(logo|brand|identity)\\b/.test(prompt) ? "logo" : /\\b(poster|cover|flyer)\\b/.test(prompt) ? "poster" : /\\b(icon|app icon|symbol)\\b/.test(prompt) ? "icon" : "geometric";
+  const inferredStyle = /\b(logo|brand|identity)\b/.test(prompt) ? "logo" : /\b(poster|cover|flyer)\b/.test(prompt) ? "poster" : /\b(icon|app icon|symbol)\b/.test(prompt) ? "icon" : "geometric";
   const style = spec.svgStyle ?? inferredStyle;
   let content = "";
   if (style === "bar_chart") {
@@ -747,7 +747,7 @@ function generateObj(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview
 }
 
 function generateStl(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
-  const shape = spec.shape ?? "cube";
+  const shape = spec.shape ?? infer3dShape(spec);
   const mesh = build3dMesh(shape);
   const lines = [`solid ${safeSlug(spec.title)}`];
   for (const [ia, ib, ic] of mesh.faces) {
