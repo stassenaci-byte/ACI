@@ -21,8 +21,9 @@ object LocalFileTextExtractor {
     fun extract(file: File, mimeType: String): Result {
         require(file.isFile && file.length() > 0L) { "File is empty or unavailable." }
         val ext = file.extension.lowercase(Locale.ROOT)
-        val isOffice = ext in setOf("docx", "xlsx", "pptx")
-        val isArchive = ext == "zip" || mimeType == "application/zip" || mimeType == "application/x-zip-compressed"
+        val isOffice = ext in setOf("docx", "xlsx", "pptx", "odt", "ods", "odp")
+        val isEpub = ext == "epub" || mimeType == "application/epub+zip"
+        val isArchive = ext == "zip" || isEpub || mimeType == "application/zip" || mimeType == "application/x-zip-compressed"
         val isText = ext in setOf("txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "js", "ts", "py", "sql", "yaml", "yml", "log", "srt", "vtt") ||
             mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml")
         if (!isOffice && !isArchive && !isText) return Result("", "unsupported", false)
@@ -54,7 +55,7 @@ object LocalFileTextExtractor {
             .replace(Regex("\\n{3,}"), "\\n\\n")
             .trim()
         val truncated = normalized.length > MAX_EXTRACTED_CHARS
-        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else if (isArchive) "zip" else "text", truncated)
+        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else if (isEpub) "epub" else if (isArchive) "zip" else "text", truncated)
     }
 
     /**
@@ -65,7 +66,7 @@ object LocalFileTextExtractor {
         val acceptedExtensions = setOf(
             "txt", "md", "csv", "json", "xml", "html", "htm",
             "kt", "java", "js", "ts", "py", "sql", "yaml", "yml",
-            "log", "srt", "vtt"
+            "log", "srt", "vtt", "xhtml", "opf", "ncx"
         )
         val chunks = mutableListOf<String>()
         var entriesSeen = 0
@@ -116,7 +117,8 @@ object LocalFileTextExtractor {
         val allowed = when (extension) {
             "docx" -> setOf("word/document.xml", "word/footnotes.xml", "word/endnotes.xml")
             "pptx" -> Regex("ppt/slides/slide[0-9]+\\.xml")
-            else -> Regex("xl/(sharedStrings.xml|worksheets/sheet[0-9]+\\.xml)")
+            "xlsx" -> Regex("xl/(sharedStrings.xml|worksheets/sheet[0-9]+\\.xml)")
+            else -> setOf("content.xml", "meta.xml")
         }
         val chunks = mutableListOf<String>()
         ZipInputStream(file.inputStream().buffered()).use { zip ->
