@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -26,7 +27,7 @@ fun YouTubeSourceCard(
 ) {
     var url by remember { mutableStateOf("") }
     var language by remember { mutableStateOf("en") }
-    AciCard(modifier = modifier) {
+    AciCard(modifier = modifier.testTag("youtube_caption_import_card")) {
         Text("YouTube Research Import", style = MaterialTheme.typography.titleMedium)
         Text(
             "Resolve public video metadata and captions without a YouTube API key. Captions are saved locally for research and script development; footage reuse still requires rights or permission.",
