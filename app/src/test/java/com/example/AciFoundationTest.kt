@@ -174,4 +174,34 @@ class AciFoundationTest {
         }
     }
 
+
+    @Test
+    fun localArchiveStagingIndexesZipAndRemovalDeletesPrivateSidecars() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.data.LocalFileRepository(context)
+        repository.clearAll()
+        val source = java.io.File(context.cacheDir, "aci-archive-source.zip")
+        java.util.zip.ZipOutputStream(source.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("docs/plan.md"))
+            zip.write("A unique quantum garden project plan".toByteArray())
+            zip.closeEntry()
+        }
+
+        val staged = repository.stageUris(listOf(android.net.Uri.fromFile(source))).getOrThrow().single()
+        val archived = java.io.File(requireNotNull(android.net.Uri.parse(staged.uriString).path))
+        val textSidecar = java.io.File(archived.parentFile, archived.name + ".acitext")
+        val signalSidecar = java.io.File(archived.parentFile, archived.name + ".acisig")
+
+        assertTrue(archived.exists())
+        assertTrue(textSidecar.exists())
+        assertTrue(signalSidecar.exists())
+        assertTrue(repository.searchLocalKnowledge("quantum garden").any { it.fileName == staged.displayName })
+
+        repository.removeFile(staged.id)
+        assertTrue(!archived.exists())
+        assertTrue(!textSidecar.exists())
+        assertTrue(!signalSidecar.exists())
+        source.delete()
+    }
+
 }
