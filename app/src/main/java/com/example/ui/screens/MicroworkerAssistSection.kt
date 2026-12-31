@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.model.MicroworkerUiState
+import com.example.ui.MicroworkerTaskPreflight
 import com.example.ui.components.AciCard
 import com.example.ui.components.AciClipboard
 import com.example.ui.components.ClipboardCopyResult
@@ -69,6 +70,13 @@ fun MicroworkerAssistSection(
 ) {
     val context = LocalContext.current
     val proofTypes = listOf("screenshot", "text", "url", "code")
+    val parsedReward = state.assistRewardText.trim().removePrefix("\$").toDoubleOrNull()
+    val preflightFindings = MicroworkerTaskPreflight.evaluate(
+        title = state.assistTitle,
+        instructions = state.assistInstructions,
+        rewardUsd = parsedReward,
+        sourceUrl = state.assistSourceUrl
+    )
 
     AciCard(elevated = true) {
         Text(
@@ -145,6 +153,46 @@ fun MicroworkerAssistSection(
                 .fillMaxWidth()
                 .testTag("microworker_assist_instructions")
         )
+        if (preflightFindings.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Before you spend time on this task",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            preflightFindings.forEach { finding ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = if (finding.isStop) "Stop warning" else "Review warning",
+                        tint = if (finding.isStop) StatusError else StatusWarning,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${if (finding.isStop) "STOP" else "CHECK"} · ${finding.title}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (finding.isStop) StatusError else StatusWarning
+                        )
+                        Text(
+                            text = finding.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "These are local caution checks, not a guarantee that a task is safe or genuine.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         if (state.assistError != null) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
