@@ -93,7 +93,7 @@ test("Cognitive Core persists cancellation detected between steps", async () => 
   const checkpoints: string[] = [];
   const report = await executeCognitivePlan(plan([
     { id: "first", engineId: "e", input: {} },
-    { id: "second", engineId: "e", input: {} },
+    { id: "second", engineId: "e", input: {}, dependsOn: ["first"] },
   ]), [engine("e", async () => "first done")], {
     signal: controller.signal,
     onCheckpoint: (checkpoint) => {
