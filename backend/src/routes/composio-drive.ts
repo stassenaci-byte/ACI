@@ -3,7 +3,7 @@ import { jsonError, jsonOk } from "../http/response.js";
 import { requireOwnerSession } from "../security/auth.js";
 
 const COMPOSIO_API = "https://backend.composio.dev/api/v3";
-const COMPOSIO_TOOLS_API = "https://backend.composio.dev/api/v3.1";
+const COMPOSIO_PROXY_API = "https://backend.composio.dev/api/v3.1";
 const DRIVE_TOOLKIT = "googledrive";
 const MAX_DRIVE_SLOTS = 5;
 
@@ -45,7 +45,7 @@ async function composioRequest<T>(
   if (!apiKey) {
     return { ok: false, response: jsonError(503, "COMPOSIO_NOT_CONFIGURED", "Composio is not configured on this ACI environment.") };
   }
-  const response = await ctx.fetchImpl(`${COMPOSIO_API}${path}`, {
+  const response = await ctx.fetchImpl(`${path === "/tools/execute/proxy" ? COMPOSIO_PROXY_API : COMPOSIO_API}${path}`, {
     ...init,
     headers: {
       "x-api-key": apiKey,
@@ -85,7 +85,7 @@ export async function handleComposioDriveAccounts(ctx: RouteContext): Promise<Re
   const active = (result.data.items ?? []).filter((account) => account.status === "ACTIVE" && account.id);
   const identities: Array<{ account: ConnectedAccount; email: string | null }> = [];
   for (const account of active) {
-    const about = await composioRequest<{ data?: unknown }>(ctx, COMPOSIO_TOOLS_API + "/tools/execute/proxy", {
+    const about = await composioRequest<{ data?: unknown }>(ctx, "/tools/execute/proxy", {
       method: "POST",
       body: JSON.stringify({
         connected_account_id: account.id,
