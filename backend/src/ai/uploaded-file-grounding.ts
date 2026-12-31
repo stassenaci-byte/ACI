@@ -70,7 +70,7 @@ export async function prepareUploadedFileGrounding(
       let note: string | null = null;
 
       if (category === "text_markdown" || category === "source_code" || metadata.mime_type.startsWith("text/")) {
-        const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        const decoded = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(bytes);
         extractedText = decoded.slice(0, MAX_TEXT_CHARS);
         mode = "extracted_text";
         if (decoded.length > MAX_TEXT_CHARS) note = `Text truncated to ${MAX_TEXT_CHARS} characters.`;
