@@ -185,6 +185,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val isSendingTurn by viewModel.isSendingTurn.collectAsStateWithLifecycle()
     val creationsState by viewModel.creationsState.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCreationCategory.collectAsStateWithLifecycle()
+    val youtubeSourceState by viewModel.youtubeSourceState.collectAsStateWithLifecycle()
     val memoryState by viewModel.memoryState.collectAsStateWithLifecycle()
     val driveSlots by viewModel.driveSlots.collectAsStateWithLifecycle()
     val driveBrowserState by viewModel.driveBrowserState.collectAsStateWithLifecycle()
@@ -529,6 +530,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onNavigateToSettings = { openSettings() },
                                 onDownloadCreation = viewModel::downloadCreationArtifact,
                                 onCreateCreation = viewModel::createNewCreation,
+                                youtubeSourceState = youtubeSourceState,
+                                onResolveYouTubeSource = viewModel::resolveYouTubeSource,
                                 onPublishToDrive = viewModel::publishCreationToDrive,
                                 onOpenDrawingStudio = {
                                     navController.navigate(AciRoutes.ROUTE_DRAWING) { launchSingleTop = true }
