@@ -36,8 +36,7 @@ test("Android build dispatch sends bounded source archive to the configured priv
     ACI_GH_TOKEN: "test-token",
     GITHUB_BASE_BRANCH: "main",
   } as Env;
-  let capturedUrl = "";
-  let capturedBody: Record<string, unknown> | null = null;
+  const captured: { url: string; body?: Record<string, unknown> } = { url: "" };
   const result = await dispatchGeneratedAndroidBuild(
     env,
     {
@@ -47,8 +46,8 @@ test("Android build dispatch sends bounded source archive to the configured priv
       archiveBytes: new Uint8Array([80, 75, 3, 4, 1, 2, 3]),
     },
     async (input, init) => {
-      capturedUrl = String(input);
-      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      captured.url = String(input);
+      captured.body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-token");
       return new Response(null, { status: 204 });
     }
