@@ -62,7 +62,8 @@ function toPascal(raw: string): string {
     .split(/\s+/)
     .filter(Boolean);
   const joined = parts.map((p) => p[0]!.toUpperCase() + p.slice(1).toLowerCase()).join("");
-  return joined || "AciProject";
+  if (!joined) return "AciProject";
+  return /^[A-Z]/.test(joined) ? joined : `Aci${joined}`;
 }
 
 function kotlinString(raw: string): string {
@@ -105,7 +106,9 @@ export function scaffoldSoftwareProject(params: {
   const slug = toSlug(projectName);
   const pascal = toPascal(projectName);
   const version = (params.version?.trim() || "0.1.0").slice(0, 24);
-  const pkgId = `com.aistudio.${slug.replace(/-/g, "").slice(0, 18) || "app"}`;
+  const rawPackageSegment = slug.replace(/-/g, "").slice(0, 18) || "app";
+  const packageSegment = /^[a-z]/i.test(rawPackageSegment) ? rawPackageSegment : `app${rawPackageSegment}`;
+  const pkgId = `com.aistudio.${packageSegment}`;
 
   const requirements = [
     `Deliver core product objective: ${goal}`,
