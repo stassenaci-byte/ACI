@@ -43,6 +43,7 @@ interface AciDependencies {
     suspend fun updateStagedFileSyncState(id: String, syncState: FileSyncState) {}
 
     suspend fun searchLocalKnowledge(query: String, limit: Int, onlyFileNames: Set<String>): List<com.example.core.data.LocalFileMatch> = emptyList()
+    suspend fun readLocalKnowledge(fileNames: Set<String>, maxChars: Int): List<com.example.core.data.LocalFileDocument> = emptyList()
 }
 
 /**
@@ -109,6 +110,9 @@ class AciAppContainer(
 
     override suspend fun searchLocalKnowledge(query: String, limit: Int, onlyFileNames: Set<String>) =
         localFileRepository.searchLocalKnowledge(query, limit, onlyFileNames)
+
+    override suspend fun readLocalKnowledge(fileNames: Set<String>, maxChars: Int) =
+        localFileRepository.readLocalKnowledge(fileNames, maxChars)
 
     override suspend fun removeStagedFile(id: String) =
         localFileRepository.removeFile(id)

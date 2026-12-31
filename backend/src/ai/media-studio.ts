@@ -213,6 +213,167 @@ export function buildVideoProductionPlan(params: {
   };
 }
 
+
+export interface LongFormVideoScene extends StoryboardScene {
+  start_ms: number;
+  end_ms: number;
+  narration_word_count: number;
+  estimated_narration_ms: number;
+  visual_hold_ms: number;
+  continuity_anchor: string;
+  transition: "match_cut" | "motivated_cut" | "dissolve" | "hard_cut";
+}
+
+export interface LongFormVideoPlan {
+  asset_type: "aci_long_form_edit_timeline";
+  rendered_video_included: false;
+  title: string;
+  duration_seconds: number;
+  duration_label: string;
+  aspect_ratio: string;
+  frame_rate: number;
+  scene_count: number;
+  voice_mode: "recorded_user_voice" | "android_tts" | "studio_voice";
+  speech_rate_wpm: number;
+  script_word_count: number;
+  estimated_speech_seconds: number;
+  estimated_visual_hold_seconds: number;
+  script_coverage: "sufficient" | "short_script" | "overlong_script";
+  scenes: LongFormVideoScene[];
+  subtitle_preview_srt: string;
+  realism_checks: string[];
+  sync_policy: string;
+  disclaimer: string;
+}
+
+/**
+ * Builds a time-accurate, long-form editorial timeline. It never pads a short script
+ * by repeating it: script coverage and estimated visual holds are reported explicitly.
+ */
+export function buildLongFormVideoPlan(params: {
+  title: string;
+  script: string;
+  durationSeconds?: number;
+  sceneLengthSeconds?: number;
+  aspectRatio?: "16:9" | "9:16" | "1:1" | "2.39:1";
+  frameRate?: 24 | 25 | 30 | 50 | 60;
+  voiceMode?: "recorded_user_voice" | "android_tts" | "studio_voice";
+  speechRateWpm?: number;
+}): LongFormVideoPlan {
+  const duration = Math.round(params.durationSeconds ?? 5_400);
+  if (!Number.isFinite(duration) || duration < 60 || duration > 21_600) {
+    throw new Error("Long-form duration must be between 60 seconds and 6 hours.");
+  }
+  const sceneLength = Math.round(params.sceneLengthSeconds ?? 30);
+  if (sceneLength < 8 || sceneLength > 90) throw new Error("Scene length must be between 8 and 90 seconds.");
+  const wpm = Math.round(params.speechRateWpm ?? 145);
+  if (wpm < 90 || wpm > 220) throw new Error("Narration pace must be between 90 and 220 words per minute.");
+  const title = params.title.trim().slice(0, 120) || "ACI Long-form Production";
+  const script = params.script.trim().slice(0, 2_000_000);
+  const words = script.match(/[\p{L}\p{N}’'-]+/gu) ?? [];
+  const sceneCount = Math.ceil(duration / sceneLength);
+  if (sceneCount > 2_700) throw new Error("Timeline would exceed the 2,700-scene safety limit.");
+  const sentences = script.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const chunks: string[] = Array.from({ length: sceneCount }, () => "");
+  if (sentences.length === 1 && words.length > sceneCount * 10) {
+    const tokens = script.split(/\s+/);
+    const perScene = Math.ceil(tokens.length / sceneCount);
+    for (let index = 0; index < sceneCount; index += 1) {
+      chunks[index] = tokens.slice(index * perScene, (index + 1) * perScene).join(" ");
+    }
+  } else {
+    let consumedWords = 0;
+    sentences.forEach((sentence) => {
+      const sentenceWords = sentence.match(/[\p{L}\p{N}’'-]+/gu)?.length ?? 0;
+      const target = Math.min(sceneCount - 1, Math.floor((consumedWords / Math.max(1, words.length)) * sceneCount));
+      chunks[target] = (chunks[target] ? chunks[target] + " " : "") + sentence;
+      consumedWords += sentenceWords;
+    });
+  }
+  const scenePatterns = [
+    { framing: "Wide establishing shot", motion: "Measured dolly or stabilized push-in", transition: "motivated_cut" as const },
+    { framing: "Medium presenter or context shot", motion: "Locked frame with subtle motivated parallax", transition: "match_cut" as const },
+    { framing: "Macro detail / chart close-up", motion: "Slow controlled lateral track", transition: "hard_cut" as const },
+    { framing: "Over-shoulder evidence view", motion: "Gentle rack-focus simulation", transition: "dissolve" as const },
+    { framing: "Wide reset / visual breathing room", motion: "Slow pull-back with restrained motion", transition: "motivated_cut" as const },
+  ];
+  const scenes: LongFormVideoScene[] = [];
+  const cues: SubtitleCue[] = [];
+  let cursorMs = 0;
+  let spokenMsTotal = 0;
+  let visualHoldMsTotal = 0;
+  for (let index = 0; index < sceneCount; index += 1) {
+    const pattern = scenePatterns[index % scenePatterns.length]!;
+    const sceneSeconds = Math.min(sceneLength, duration - index * sceneLength);
+    const text = chunks[index]!.trim();
+    const sceneWords = text.match(/[\p{L}\p{N}’'-]+/gu)?.length ?? 0;
+    const estimatedNarrationMs = Math.round((sceneWords / wpm) * 60_000);
+    const boundedNarrationMs = Math.min(sceneSeconds * 1000, estimatedNarrationMs);
+    const visualHoldMs = Math.max(0, sceneSeconds * 1000 - boundedNarrationMs);
+    spokenMsTotal += boundedNarrationMs;
+    visualHoldMsTotal += visualHoldMs;
+    const startMs = cursorMs;
+    const endMs = cursorMs + sceneSeconds * 1000;
+    const anchor = "Keep title-safe typography, color grade, screen direction, voice identity, ambience and character wardrobe consistent.";
+    scenes.push({
+      scene_number: index + 1,
+      title: `Sequence ${String(index + 1).padStart(3, "0")}`,
+      location: "Production environment defined by the scene brief",
+      time_of_day: "Match lighting continuity with adjacent shots",
+      duration_seconds: sceneSeconds,
+      camera_framing: pattern.framing,
+      camera_motion: pattern.motion,
+      character_ids: ["lead_narrator"],
+      action: text || "Use a purposeful visual demonstration, chart, licensed B-roll or establishing shot; do not duplicate a previous shot.",
+      dialogue_or_vo: text,
+      audio_cue: index === 0 ? "Establish clean dialogue, room tone and restrained score" : "Preserve room tone and continuous narration; duck music under speech",
+      subtitle_text: text,
+      start_ms: startMs,
+      end_ms: endMs,
+      narration_word_count: sceneWords,
+      estimated_narration_ms: boundedNarrationMs,
+      visual_hold_ms: visualHoldMs,
+      continuity_anchor: anchor,
+      transition: pattern.transition,
+    });
+    if (text && boundedNarrationMs > 0) {
+      cues.push({ start_ms: startMs, end_ms: startMs + boundedNarrationMs, text, speaker: "Narrator" });
+    }
+    cursorMs = endMs;
+  }
+  const estimatedSpeechSeconds = Math.round(spokenMsTotal / 1000);
+  const targetSpeechSeconds = (words.length / wpm) * 60;
+  const coverage = targetSpeechSeconds > duration * 1.05 ? "overlong_script" : targetSpeechSeconds < duration * 0.75 ? "short_script" : "sufficient";
+  return {
+    asset_type: "aci_long_form_edit_timeline",
+    rendered_video_included: false,
+    title,
+    duration_seconds: duration,
+    duration_label: `${Math.floor(duration / 3600)}h ${Math.floor((duration % 3600) / 60)}m ${duration % 60}s`,
+    aspect_ratio: params.aspectRatio ?? "16:9",
+    frame_rate: params.frameRate ?? 24,
+    scene_count: scenes.length,
+    voice_mode: params.voiceMode ?? "recorded_user_voice",
+    speech_rate_wpm: wpm,
+    script_word_count: words.length,
+    estimated_speech_seconds: estimatedSpeechSeconds,
+    estimated_visual_hold_seconds: Math.round(visualHoldMsTotal / 1000),
+    script_coverage: coverage,
+    scenes,
+    subtitle_preview_srt: cues.length ? compileSubtitles(cues, "srt").content : "",
+    realism_checks: [
+      "Do not time-stretch dialogue to force lip-sync; use recorded speech timing and cut visuals to the waveform.",
+      "Align subtitles to measured spoken phrase boundaries, not uniform guessed intervals.",
+      "Use consistent character, wardrobe, lighting, lens and screen-direction continuity.",
+      "Use motivated cuts, restrained camera motion, natural pauses and room tone; avoid repeated generic slow pans.",
+      "Keep score below dialogue and preserve transient detail; do not slow narration to fill runtime.",
+      "Flag any scene without source footage, generated frames or licensed B-roll as an unresolved visual asset.",
+    ],
+    sync_policy: "Estimated timing is a pre-edit guide. Final synchronization must be measured from the chosen recorded voice track or synthesized audio waveform; preserve natural cadence and never stretch speech.",
+    disclaimer: "This is an editorial timeline and subtitle draft, not a rendered MP4. A real export still requires the video renderer and the selected narration track.",
+  };
+}
+
 // --- Music Theory & Composition Engine ---
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
