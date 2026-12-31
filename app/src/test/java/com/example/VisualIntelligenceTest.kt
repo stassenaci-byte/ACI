@@ -222,7 +222,7 @@ class VisualIntelligenceTest {
 
         val result = VisualBlockParser.parseResponse(
             content = "Here is the requested image.",
-            retrievedImages = listOf(image)
+            retrievedImages = listOf(image, image.copy(id = "duplicate-earth"))
         )
         val gallery = result.blocks.filterIsInstance<ImageGalleryBlock>().single()
         assertEquals("Retrieved images", gallery.title)
