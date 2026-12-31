@@ -613,3 +613,30 @@ test("Procedural Music Studio exports a valid Standard MIDI composition with tem
   assert.equal(new TextDecoder().decode(midi.bytes.subarray(14, 18)), "MTrk");
   assert.ok(midi.sha256Hex.length === 64);
 });
+
+
+test("Parametric 3D generator creates distinct sphere and torus meshes from prompts", async () => {
+  const sphere = await generateRealCreationArtifact({ title: "Sphere model", body: "Create a smooth sphere mesh.", format: "obj" });
+  const torus = await generateRealCreationArtifact({ title: "Torus model", body: "Create a torus mesh.", format: "stl" });
+  const sphereText = new TextDecoder().decode(sphere.bytes);
+  const torusText = new TextDecoder().decode(torus.bytes);
+  assert.match(sphereText, /Shape: sphere/);
+  assert.match(torusText, /solid torus-model/);
+  assert.match(torusText, /facet normal/);
+  assert.ok((sphereText.match(/^v /gm) ?? []).length > 100);
+  assert.ok((torusText.match(/facet normal/g) ?? []).length > 400);
+});
+
+test("Vector Design Studio infers and renders logo and poster templates as SVG", async () => {
+  const logo = await generateRealCreationArtifact({ title: "North Star Studio", body: "Design a clean brand logo.", format: "svg" });
+  const poster = await generateRealCreationArtifact({ title: "Launch Day", body: "Create a poster for our new product.", format: "svg" });
+  const logoSvg = new TextDecoder().decode(logo.bytes);
+  const posterSvg = new TextDecoder().decode(poster.bytes);
+  assert.ok(logoSvg.includes("BRAND MARK"));
+  assert.ok(logoSvg.includes(">NS</text>"));
+  assert.ok(posterSvg.includes("CREATED WITH ACI"));
+  assert.ok(posterSvg.includes("Launch Day"));
+  assert.equal(logo.mimeType, "image/svg+xml");
+  assert.equal(poster.mimeType, "image/svg+xml");
+});
+
