@@ -265,12 +265,20 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
     name: "Configurable OpenAI Adapter with Budget Safeguards",
     matchPaths: ["backend/src/ai/openai.ts"],
     testPaths: ["backend/test/model_router_and_adapters.test.ts"],
-  },  {
+  },
+  {
     key: "perception_file_intake",
     domain: "perception",
     name: "Local and Server-Side File Intake",
     matchPaths: ["backend/src/routes/files.ts", "backend/src/db/files.ts"],
     testPaths: ["backend/test/integration_diagnostics_and_edges.test.ts"],
+  },
+  {
+    key: "cognitive_synthesis",
+    domain: "synthesis",
+    name: "Structured Reasoning and Knowledge-Graph Synthesis",
+    matchPaths: ["backend/src/ai/reasoning-engine.ts", "backend/src/ai/knowledge-synthesis-engine.ts"],
+    testPaths: ["backend/test/reasoning_and_synthesis.test.ts"],
   },
   {
     key: "research_evidence_synthesis",
