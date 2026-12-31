@@ -31,6 +31,8 @@ fun MovieReportCard(
     val scenes = parsed?.optJSONArray("scenes")
     val characters = parsed?.optJSONArray("characters")
     val moments = parsed?.optJSONArray("searchable_moments")
+    val themes = parsed?.optJSONArray("themes_and_interpretations")
+    val limitations = parsed?.optJSONArray("limitations")
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -46,6 +48,18 @@ fun MovieReportCard(
         outline?.optString("synopsis")?.takeIf { it.isNotBlank() }?.let { synopsis ->
             Text("Evidence-grounded outline", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Text(synopsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        }
+        val storyArc = listOf(
+            "Opening" to outline?.optString("opening").orEmpty(),
+            "Development" to outline?.optString("development").orEmpty(),
+            "Climax candidate" to outline?.optString("climax_candidate").orEmpty(),
+            "Resolution candidate" to outline?.optString("resolution_candidate").orEmpty()
+        ).filter { it.second.isNotBlank() }
+        if (storyArc.isNotEmpty()) {
+            Text("Story arc", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            storyArc.forEach { (label, detail) ->
+                Text("$label: $detail", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            }
         }
         if (scenes != null && scenes.length() > 0) {
             Text("Scene timeline", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -78,6 +92,27 @@ fun MovieReportCard(
                     if (names.isNotEmpty()) Text("Characters: ${names.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
                     val dialogue = scene.optJSONArray("dialogue").toTextList()
                     if (dialogue.isNotEmpty()) Text("Dialogue: ${dialogue.joinToString(" · ")}", style = MaterialTheme.typography.bodySmall)
+                    val audioEvents = scene.optJSONArray("audio_events")
+                    if (audioEvents != null && audioEvents.length() > 0) {
+                        val eventLabels = buildList {
+                            for (eventIndex in 0 until audioEvents.length()) {
+                                val event = audioEvents.optJSONObject(eventIndex) ?: continue
+                                val kind = event.optString("kind").takeIf { it.isNotBlank() }
+                                val detail = event.optString("text").takeIf { it.isNotBlank() } ?: continue
+                                add(if (kind == null) detail else "$kind: $detail")
+                            }
+                        }
+                        if (eventLabels.isNotEmpty()) Text("Audio: ${eventLabels.joinToString(" · ")}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    val evidenceFrames = scene.optJSONArray("evidence_frame_timestamps_ms")
+                    if (evidenceFrames != null && evidenceFrames.length() > 0) {
+                        val evidenceTimes = buildList {
+                            for (frameIndex in 0 until evidenceFrames.length()) add(formatMovieTime(evidenceFrames.optLong(frameIndex)))
+                        }
+                        Text("Evidence frames: ${evidenceTimes.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val confidence = scene.optDouble("confidence", Double.NaN)
+                    if (confidence.isFinite()) Text("Confidence: ${(confidence * 100).toInt().coerceIn(0, 100)}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -101,6 +136,18 @@ fun MovieReportCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+        }
+        if (themes != null && themes.length() > 0) {
+            Text("Themes & interpretation", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            themes.toTextList().forEach { theme ->
+                Text("• $theme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        if (limitations != null && limitations.length() > 0) {
+            Text("Analysis limits", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            limitations.toTextList().forEach { limit ->
+                Text("• $limit", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (parsed == null) {
