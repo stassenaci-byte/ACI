@@ -98,7 +98,7 @@ object LocalFileTextExtractor {
                         out.write(buffer, 0, count)
                     }
                     val text = String(out.toByteArray(), Charsets.UTF_8)
-                    val readable = if (extension == "html" || extension == "htm") {
+                    val readable = if (extension in setOf("html", "htm", "xhtml")) {
                         text.replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>"), " ")
                             .replace(Regex("(?s)<[^>]+>"), " ")
                     } else text
