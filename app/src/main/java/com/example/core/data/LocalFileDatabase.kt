@@ -102,6 +102,9 @@ interface StagedFileDao {
     @Query("SELECT * FROM staged_files WHERE uriString = :uriString LIMIT 1")
     suspend fun findByUri(uriString: String): StagedFileEntity?
 
+    @Query("SELECT * FROM staged_files ORDER BY addedAtMillis DESC")
+    suspend fun getAll(): List<StagedFileEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<StagedFileEntity>)
 

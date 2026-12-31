@@ -41,6 +41,8 @@ interface AciDependencies {
         Result.failure(UnsupportedOperationException("File reading unavailable."))
 
     suspend fun updateStagedFileSyncState(id: String, syncState: FileSyncState) {}
+
+    suspend fun searchLocalKnowledge(query: String, limit: Int, onlyFileNames: Set<String>): List<com.example.core.data.LocalFileMatch> = emptyList()
 }
 
 /**
@@ -104,6 +106,9 @@ class AciAppContainer(
 
     override suspend fun updateStagedFileSyncState(id: String, syncState: FileSyncState) =
         localFileRepository.updateFileSyncState(id, syncState)
+
+    override suspend fun searchLocalKnowledge(query: String, limit: Int, onlyFileNames: Set<String>) =
+        localFileRepository.searchLocalKnowledge(query, limit, onlyFileNames)
 
     override suspend fun removeStagedFile(id: String) =
         localFileRepository.removeFile(id)
