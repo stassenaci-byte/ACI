@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -20,6 +21,8 @@ import java.util.UUID
  * Dispatches UtteranceProgressListener callbacks onto the main thread and guards against
  * stale utterance callbacks overwriting a newer utterance's state.
  */
+data class AciVoiceOption(val name: String, val localeLabel: String, val quality: Int, val requiresNetwork: Boolean)
+
 class AciTtsPlayer(context: Context) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -31,6 +34,14 @@ class AciTtsPlayer(context: Context) {
         private set
     var activeUtteranceId: String? by mutableStateOf(null)
         private set
+    var availableVoices: List<AciVoiceOption> by mutableStateOf(emptyList())
+        private set
+    var selectedVoiceName: String? by mutableStateOf(null)
+        private set
+    var speechRate: Float by mutableStateOf(1.0f)
+        private set
+    var pitch: Float by mutableStateOf(1.0f)
+        private set
 
     init {
         runCatching {
@@ -38,6 +49,7 @@ class AciTtsPlayer(context: Context) {
                 mainHandler.post {
                     if (status == TextToSpeech.SUCCESS) {
                         tts?.language = Locale.getDefault()
+                        refreshVoices()
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 mainHandler.post {
@@ -79,6 +91,31 @@ class AciTtsPlayer(context: Context) {
         }
     }
 
+    fun refreshVoices() {
+        val engine = tts ?: return
+        availableVoices = runCatching {
+            engine.voices.orEmpty().map { voice ->
+                AciVoiceOption(voice.name, voice.locale.toLanguageTag(), voice.quality, voice.isNetworkConnectionRequired)
+            }.sortedWith(compareBy<AciVoiceOption> { it.requiresNetwork }.thenByDescending { it.quality }.thenBy { it.localeLabel })
+        }.getOrDefault(emptyList())
+    }
+
+    fun selectVoice(name: String): Boolean {
+        val voice: Voice = tts?.voices?.firstOrNull { it.name == name } ?: return false
+        val result = tts?.setVoice(voice) == TextToSpeech.SUCCESS
+        if (result) selectedVoiceName = name
+        return result
+    }
+
+    fun setSpeechRate(value: Float) {
+        speechRate = value.coerceIn(0.75f, 1.25f)
+        tts?.setSpeechRate(speechRate)
+    }
+
+    fun setPitch(value: Float) {
+        pitch = value.coerceIn(0.85f, 1.15f)
+        tts?.setPitch(pitch)
+    }
     fun speak(text: String, tagId: String = UUID.randomUUID().toString()) {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
