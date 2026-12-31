@@ -92,7 +92,7 @@ test("Cognitive Core Android creation saves a source ZIP and dispatches a real G
   const saved = await getCreationArtifactD1(env.DB, ownerId, output.creation_id, 1);
   assert.ok(saved);
   assert.equal(saved.meta.filename, output.source_artifact.filename);
-  assert.equal(saved.meta.sha256_hex, output.source_artifact && saved.meta.sha256_hex);
+  assert.equal(saved.meta.sha256_hex, output.source_artifact.sha256_hex);
   assert.equal(saved.bytes[0], 0x50);
   assert.equal(saved.bytes[1], 0x4b);
 });
