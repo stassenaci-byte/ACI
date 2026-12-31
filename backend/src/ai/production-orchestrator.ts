@@ -1,5 +1,6 @@
 import {
   executeCognitivePlan,
+  MAX_COGNITIVE_PLAN_STEPS,
   type CognitiveEngine,
   type CognitiveExecutionOptions,
   type CognitiveExecutionReport,
@@ -45,7 +46,16 @@ export function buildProductionCognitivePlan(
   if (unsafeDependency) {
     throw new Error(`Task "${unsafeDependency.id}" depends on a cancelled or blocked task.`);
   }
+  const exhausted = project.tasks.find((task) =>
+    task.status === "failed" && task.attempt >= task.max_attempts,
+  );
+  if (exhausted) {
+    throw new Error(`Task "${exhausted.id}" exhausted its retry limit (${exhausted.max_attempts}).`);
+  }
   const runnable = project.tasks.filter((task) => task.status !== "completed");
+  if (runnable.length > MAX_COGNITIVE_PLAN_STEPS) {
+    throw new Error(`Production run contains ${runnable.length} pending tasks; the current scheduler limit is ${MAX_COGNITIVE_PLAN_STEPS}. Split the project into smaller dependency-safe production batches.`);
+  }
   const runnableIds = new Set(runnable.map((task) => task.id));
   const steps = runnable.map((task) => ({
     id: task.id,
@@ -66,6 +76,7 @@ export function buildProductionCognitivePlan(
     },
     dependsOn: task.depends_on.filter((dependency) => runnableIds.has(dependency)),
     requiresOwnerApproval: task.requires_owner_approval === true,
+    idempotencyKey: task.idempotency_key,
   }));
   return {
     schemaVersion: 1,
