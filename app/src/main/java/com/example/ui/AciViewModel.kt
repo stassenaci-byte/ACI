@@ -5,6 +5,7 @@ import android.net.Uri
 import java.io.File
 import android.os.Build
 import androidx.lifecycle.ViewModel
+import org.json.JSONObject
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.di.AciDependencies
@@ -1297,7 +1298,15 @@ class AciViewModel(
                 val saved = container.stageDownloadedFile(
                     "aci_longform_${durationMinutes}min_edit_timeline.json", "application/json", raw.toByteArray(Charsets.UTF_8)
                 )
-                _longFormPlanState.value = if (saved.isSuccess) "Timeline generated and saved to local Files. Review script coverage, 30-second scene blocks, subtitle timing and continuity checks. This is an edit timeline, not an MP4 render." else "Timeline generated, but local save failed: ${saved.exceptionOrNull()?.localizedMessage}"
+                val subtitleText = runCatching { JSONObject(raw).optString("subtitle_preview_srt") }.getOrDefault("")
+                val subtitleSaved = if (subtitleText.isNotBlank()) {
+                    container.stageDownloadedFile(
+                        "aci_longform_${durationMinutes}min_subtitles.srt", "application/x-subrip", subtitleText.toByteArray(Charsets.UTF_8)
+                    )
+                } else Result.failure(IllegalStateException("No timed narration was available to compile subtitles."))
+                _longFormPlanState.value = if (saved.isSuccess) {
+                    "Timeline saved to local Files. ${if (subtitleSaved.isSuccess) "SRT subtitles saved too." else "No SRT was generated because the script needs more narration."} Review script coverage, 30-second scene blocks and continuity checks. This is an edit package, not an MP4 render."
+                } else "Timeline generated, but local save failed: ${saved.exceptionOrNull()?.localizedMessage}"
                 taskTracker.completeTask(taskId, "Long-form edit timeline created")
             }.onFailure {
                 _longFormPlanState.value = it.localizedMessage ?: "Unable to create long-form timeline."
