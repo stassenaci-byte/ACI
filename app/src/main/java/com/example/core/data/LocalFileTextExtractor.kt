@@ -47,7 +47,7 @@ object LocalFileTextExtractor {
         val normalized = decodeEntities(raw)
             .replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]"), " ")
             .replace(Regex("[ \\t]+"), " ")
-            .replace(Regex("\\n{3,}"), "\\n\\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
         val truncated = normalized.length > MAX_EXTRACTED_CHARS
         return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else "text", truncated)
@@ -83,7 +83,7 @@ object LocalFileTextExtractor {
                 zip.closeEntry()
             }
         }
-        return chunks.joinToString("\\n")
+        return chunks.joinToString("\n")
     }
 
     private fun decodeEntities(value: String): String = value
