@@ -686,7 +686,8 @@ class BackendGateway(
     suspend fun resolveYouTubeSource(
         rawUrl: String,
         timeoutSeconds: Int,
-        videoUrl: String
+        videoUrl: String,
+        language: String = "en"
     ): Result<String> = withContext(ioDispatcher) {
         val validation = validateWorkerUrl(rawUrl)
         if (validation.isFailure) return@withContext Result.failure(
