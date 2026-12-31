@@ -52,14 +52,14 @@ object VisualBlockParser {
 
         fun appendRetrievedImages() {
             if (retrievedImages.isEmpty()) return
-            val existingUrls = blocks.filterIsInstance<ImageGalleryBlock>()
+            val seenUrls = blocks.filterIsInstance<ImageGalleryBlock>()
                 .flatMap { it.images }
                 .mapNotNull { it.originalUrl }
-                .toSet()
+                .toMutableSet()
             val items = retrievedImages.mapNotNull { image ->
                 val original = ImageUrlSafety.normalizeSafeHttpsUrl(image.originalUrl)
                     ?: return@mapNotNull null
-                if (original in existingUrls) return@mapNotNull null
+                if (!seenUrls.add(original)) return@mapNotNull null
                 val thumbnail = ImageUrlSafety.normalizeSafeHttpsUrl(image.thumbnailUrl) ?: original
                 VisualImageItem(
                     id = image.id.ifBlank { nextId("retrieved_img") },
@@ -67,7 +67,7 @@ object VisualBlockParser {
                     originalUrl = original,
                     sourcePageUrl = ImageUrlSafety.normalizeSafeHttpsUrl(image.sourcePageUrl),
                     title = image.title.ifBlank { "Retrieved image" },
-                    caption = image.attribution.ifBlank { null },
+                    caption = null,
                     provider = image.provider,
                     license = image.license,
                     attribution = image.attribution
