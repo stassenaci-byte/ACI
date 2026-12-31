@@ -541,7 +541,35 @@ export async function runScheduledTick(
       return;
     }
     try {
-      phaseReports[name] = await action();
+      const result = await action();
+      if (result && typeof result === "object") {
+        const report = result as Record<string, unknown>;
+        const summary: Record<string, unknown> = {};
+        for (const key of [
+          "status",
+          "steps",
+          "selected_count",
+          "completed_count",
+          "failed_count",
+          "retry_scheduled_count",
+          "skipped_count",
+          "budget_deferred_count",
+          "ranAnalysis",
+          "skippedReason",
+          "proposalsCreated",
+          "missionCreatedId",
+          "missionProposalId",
+          "recovered_stale_leases",
+        ]) {
+          const value = report[key];
+          if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || Array.isArray(value)) {
+            summary[key] = value;
+          }
+        }
+        phaseReports[name] = summary;
+      } else {
+        phaseReports[name] = null;
+      }
       if (outcomes[name] !== "idle") outcomes[name] = "completed";
       await audit("scheduler_phase_completed", `ACI scheduler phase '${name}' completed.`, "info", {
         phase: name,
