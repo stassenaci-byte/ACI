@@ -61,7 +61,7 @@ object LocalFileTextExtractor {
             .replace(Regex("\\n{3,}"), "\\n\\n")
             .trim()
         val truncated = normalized.length > MAX_EXTRACTED_CHARS
-        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else if (isEpub) "epub" else if (isArchive) "zip" else "text", truncated)
+        return Result(normalized.take(MAX_EXTRACTED_CHARS), if (isOffice) ext else if (isEpub) "epub" else if (isArchive) "zip" else if (ext == "rtf" || mimeType.contains("rtf")) "rtf" else "text", truncated)
     }
 
     /**
