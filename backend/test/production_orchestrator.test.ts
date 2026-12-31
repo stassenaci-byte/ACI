@@ -88,3 +88,23 @@ test("does not run a task whose prerequisite was cancelled", () => {
   value.tasks[0]!.status = "cancelled";
   assert.throws(() => buildProductionCognitivePlan(value, "owner-1"), /cancelled or blocked/);
 });
+
+
+test("rejects production task graphs larger than the Cognitive Core step limit", () => {
+  const value = project();
+  for (let index = 0; index < 19; index += 1) {
+    value.tasks.push({
+      id: `extra-${index}`, engine_id: "scene.plan", depends_on: [],
+      status: "pending", idempotency_key: `prod-1:extra-${index}`,
+      attempt: 0, max_attempts: 1,
+    });
+  }
+  assert.throws(() => buildProductionCognitivePlan(value, "owner-1"), /scheduler limit is 20/);
+});
+
+test("does not retry a failed production task after its retry budget is exhausted", () => {
+  const value = project();
+  value.tasks[0]!.status = "failed";
+  value.tasks[0]!.attempt = value.tasks[0]!.max_attempts;
+  assert.throws(() => buildProductionCognitivePlan(value, "owner-1"), /exhausted its retry limit/);
+});
