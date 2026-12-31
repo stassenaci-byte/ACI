@@ -137,22 +137,31 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
                         previewFile = null
                         previewSampleId = null
                         val file = repository.decryptForPlayback(sample.id)
-                        val media = MediaPlayer.create(context, Uri.fromFile(file))
-                            ?: throw IllegalStateException("Android could not open the decrypted voice sample.")
-                        previewFile = file
-                        previewSampleId = sample.id
-                        player = media
-                        media.setOnCompletionListener {
-                            runCatching { it.release() }
-                            file.delete()
-                            if (previewSampleId == sample.id) {
-                                player = null
-                                previewFile = null
-                                previewSampleId = null
+                        try {
+                            val media = MediaPlayer.create(context, Uri.fromFile(file))
+                                ?: throw IllegalStateException("Android could not open the decrypted voice sample.")
+                            previewFile = file
+                            previewSampleId = sample.id
+                            player = media
+                            media.setOnCompletionListener {
+                                runCatching { it.release() }
+                                file.delete()
+                                if (previewSampleId == sample.id) {
+                                    player = null
+                                    previewFile = null
+                                    previewSampleId = null
+                                }
                             }
+                            media.start()
+                            status = "Playing your original recording."
+                        } catch (error: Throwable) {
+                            runCatching { player?.release() }
+                            player = null
+                            file.delete()
+                            previewFile = null
+                            previewSampleId = null
+                            throw error
                         }
-                        media.start()
-                        status = "Playing your original recording."
                     }.onFailure { status = it.message ?: "Unable to play sample." }
                 }) { Icon(Icons.Outlined.PlayArrow, "Play voice sample") }
                 IconButton(onClick = {
