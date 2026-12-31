@@ -21,6 +21,7 @@ class TaskTracker(context: Context? = null) {
         Context.MODE_PRIVATE
     )
 
+    private val mutationLock = Any()
     private val _tasks = MutableStateFlow(loadTasks())
     val tasks: StateFlow<List<BackgroundTask>> = _tasks.asStateFlow()
 
@@ -76,12 +77,14 @@ class TaskTracker(context: Context? = null) {
     }
 
     fun clearCompleted() {
-        mutate { list -> list.filter { it.status == TaskStatus.Running } }
+        mutate { list -> list.filter { it.status != TaskStatus.Completed } }
     }
 
     private fun mutate(transform: (List<BackgroundTask>) -> List<BackgroundTask>) {
-        _tasks.update { current -> transform(current).take(MAX_TASKS) }
-        persist(_tasks.value)
+        synchronized(mutationLock) {
+            _tasks.update { current -> transform(current).take(MAX_TASKS) }
+            persist(_tasks.value)
+        }
     }
 
     private fun loadTasks(): List<BackgroundTask> {
@@ -136,7 +139,7 @@ class TaskTracker(context: Context? = null) {
                     .put("finishedAtMillis", task.finishedAtMillis ?: JSONObject.NULL)
             )
         }
-        store.edit().putString(KEY_TASKS, array.toString()).commit()
+        store.edit().putString(KEY_TASKS, array.toString()).apply()
     }
 
     private companion object {
