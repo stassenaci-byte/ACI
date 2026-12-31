@@ -32,6 +32,7 @@ import com.example.core.model.StagedFile
 import com.example.core.model.TurnEvalSummary
 import com.example.core.model.TurnRole
 import com.example.core.model.TurnStatus
+import com.example.core.media.formatYouTubeCaptionVtt
 import com.example.core.media.MovieUnderstandingResult
 import com.example.core.model.AciTaskItem
 import com.example.core.model.ImageCropPreset
@@ -832,14 +833,13 @@ class AciViewModel(
                         taskTracker.completeTask(taskId, "Metadata resolved; captions unavailable")
                     } else {
                         val author = source.optString("author_name", "Unknown channel")
-                        val content = buildString {
-                            append("Title: ").append(title).append('\n')
-                            append("Channel: ").append(author).append('\n')
-                            append("Source: ").append(source.optString("watch_url")).append('\n')
-                            append("Caption language: ").append(source.optString("transcript_language", language)).append('\n')
-                            append("Rights note: source footage reuse requires permission or an applicable licence.").append('\n\n')
-                            append(transcript)
-                        }
+                        val content = formatYouTubeCaptionVtt(
+                            title = title,
+                            author = author,
+                            watchUrl = source.optString("watch_url"),
+                            language = source.optString("transcript_language", language),
+                            transcript = transcript
+                        )
                         val safeName = title.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().take(72).ifBlank { "youtube-transcript" }
                         val staged = container.stageDownloadedFile("$safeName.vtt", "text/vtt", content.toByteArray(Charsets.UTF_8))
                         staged.onSuccess {
