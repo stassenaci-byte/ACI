@@ -2507,8 +2507,16 @@ export async function runAutonomousAssessmentCycle(
        AND p.requires_owner_approval = 0
        AND p.risk_level IN ('low', 'medium')
        AND (
-         t.checkpoint_json LIKE '%CI verification returned%skipped%CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)%'
-         OR t.checkpoint_json LIKE '%CI verification returned%skipped%Manual Deploy & Post-Deploy Verification (with Safe Rollback)%'
+         (
+           instr(t.checkpoint_json, 'CI verification returned') > 0
+           AND instr(t.checkpoint_json, 'skipped') > 0
+           AND instr(t.checkpoint_json, 'CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)') > 0
+         )
+         OR (
+           instr(t.checkpoint_json, 'CI verification returned') > 0
+           AND instr(t.checkpoint_json, 'skipped') > 0
+           AND instr(t.checkpoint_json, 'Manual Deploy & Post-Deploy Verification (with Safe Rollback)') > 0
+         )
        )
      ORDER BY t.updated_at ASC LIMIT 10`
   ).bind(ownerId).all<{
