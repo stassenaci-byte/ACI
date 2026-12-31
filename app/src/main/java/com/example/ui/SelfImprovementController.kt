@@ -102,53 +102,59 @@ class SelfImprovementController(
         scope.launch {
             val s = requireConfiguredAndSignedIn("loading self-improvement status") ?: return@launch
             _state.update { it.copy(isLoading = true, errorMessage = null) }
-            val taskId = taskTracker.startTask("Syncing self-improvement", "GET /v1/improvements/status")
+            val taskId = taskTracker.startTask("Syncing self-improvement", "Loading independent status resources in parallel")
 
-            taskTracker.updateProgress(taskId, 0.08f, "Loading readiness status")
-            val statusRes = gateway.fetchImprovementStatus(s.workerBaseUrl, s.timeoutSeconds)
-            taskTracker.updateProgress(taskId, 0.20f, "Loading proposals")
-            val proposalsRes = gateway.fetchImprovementProposals(s.workerBaseUrl, s.timeoutSeconds)
-            taskTracker.updateProgress(taskId, 0.32f, "Loading autonomous missions")
-            val missionsRes = gateway.fetchImprovementMissions(s.workerBaseUrl, s.timeoutSeconds)
-            taskTracker.updateProgress(taskId, 0.44f, "Loading capability registry")
-            val capsRes = gateway.fetchImprovementCapabilities(s.workerBaseUrl, s.timeoutSeconds)
-            taskTracker.updateProgress(taskId, 0.58f, "Searching learned procedures")
-            val learningRes = gateway.searchImprovementLearning(s.workerBaseUrl, s.timeoutSeconds, _state.value.learningQuery)
-            taskTracker.updateProgress(taskId, 0.72f, "Verifying audit history")
-            val auditRes = gateway.fetchImprovementAudit(s.workerBaseUrl, s.timeoutSeconds)
-            taskTracker.updateProgress(taskId, 0.86f, "Loading intelligence summary")
-            val intelligenceRes = gateway.fetchImprovementIntelligence(s.workerBaseUrl, s.timeoutSeconds)
-
-            val firstError = listOf(statusRes, proposalsRes, missionsRes, capsRes, learningRes, auditRes)
-                .firstNotNullOfOrNull { it.exceptionOrNull() }
-
-            if (firstError != null && statusRes.isFailure) {
-                val apiEx = firstError as? BackendApiException
-                if (apiEx?.httpCode == 401) {
-                    onRequireSignedOutState()
+            try {
+                taskTracker.updateProgress(taskId, 0.12f, "Requesting status, proposals, missions, capabilities, learning and audit data")
+                val results = kotlinx.coroutines.coroutineScope {
+                    val status = async { gateway.fetchImprovementStatus(s.workerBaseUrl, s.timeoutSeconds) }
+                    val proposals = async { gateway.fetchImprovementProposals(s.workerBaseUrl, s.timeoutSeconds) }
+                    val missions = async { gateway.fetchImprovementMissions(s.workerBaseUrl, s.timeoutSeconds) }
+                    val capabilities = async { gateway.fetchImprovementCapabilities(s.workerBaseUrl, s.timeoutSeconds) }
+                    val learning = async { gateway.searchImprovementLearning(s.workerBaseUrl, s.timeoutSeconds, _state.value.learningQuery) }
+                    val audit = async { gateway.fetchImprovementAudit(s.workerBaseUrl, s.timeoutSeconds) }
+                    val intelligence = async { gateway.fetchImprovementIntelligence(s.workerBaseUrl, s.timeoutSeconds) }
+                    listOf(status.await(), proposals.await(), missions.await(), capabilities.await(), learning.await(), audit.await(), intelligence.await())
                 }
-                val msg = apiEx?.message
-                    ?: firstError.localizedMessage
-                    ?: "Self-improvement backend unavailable."
+                val statusRes = results[0]
+                val proposalsRes = results[1]
+                val missionsRes = results[2]
+                val capsRes = results[3]
+                val learningRes = results[4]
+                val auditRes = results[5]
+                val intelligenceRes = results[6]
+                val firstError = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+
+                if (firstError != null && statusRes.isFailure) {
+                    val apiEx = firstError as? BackendApiException
+                    if (apiEx?.httpCode == 401) onRequireSignedOutState()
+                    val msg = apiEx?.message ?: firstError.localizedMessage ?: "Self-improvement backend unavailable."
+                    taskTracker.failTask(taskId, msg)
+                    _state.update { it.copy(isLoading = false, errorMessage = msg) }
+                    return@launch
+                }
+
+                taskTracker.updateProgress(taskId, 0.88f, "Applying available results and recording partial failures")
+                taskTracker.completeTask(taskId, "Self-improvement telemetry synced in parallel")
+                _state.update { prev ->
+                    prev.copy(
+                        status = statusRes.getOrNull() ?: prev.status,
+                        proposals = proposalsRes.getOrNull() ?: prev.proposals,
+                        missions = missionsRes.getOrNull() ?: prev.missions,
+                        capabilities = capsRes.getOrNull() ?: prev.capabilities,
+                        learningRecords = learningRes.getOrNull() ?: prev.learningRecords,
+                        auditChainValid = auditRes.getOrNull()?.first ?: prev.auditChainValid,
+                        auditEvents = auditRes.getOrNull()?.second ?: prev.auditEvents,
+                        intelligence = intelligenceRes.getOrNull() ?: prev.intelligence,
+                        isLoading = false,
+                        errorMessage = firstError?.let { (it as? BackendApiException)?.message ?: it.localizedMessage }
+                    )
+                }
+            } catch (err: Throwable) {
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                val msg = err.localizedMessage ?: "Self-improvement refresh failed."
                 taskTracker.failTask(taskId, msg)
                 _state.update { it.copy(isLoading = false, errorMessage = msg) }
-                return@launch
-            }
-
-            taskTracker.completeTask(taskId, "Self-improvement telemetry synced")
-            _state.update { prev ->
-                prev.copy(
-                    status = statusRes.getOrNull() ?: prev.status,
-                    proposals = proposalsRes.getOrNull() ?: prev.proposals,
-                    missions = missionsRes.getOrNull() ?: prev.missions,
-                    capabilities = capsRes.getOrNull() ?: prev.capabilities,
-                    learningRecords = learningRes.getOrNull() ?: prev.learningRecords,
-                    auditChainValid = auditRes.getOrNull()?.first ?: prev.auditChainValid,
-                    auditEvents = auditRes.getOrNull()?.second ?: prev.auditEvents,
-                    intelligence = intelligenceRes.getOrNull() ?: prev.intelligence,
-                    isLoading = false,
-                    errorMessage = firstError?.let { (it as? BackendApiException)?.message ?: it.localizedMessage }
-                )
             }
         }
     }
