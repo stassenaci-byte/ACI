@@ -82,7 +82,7 @@ function xmlAttribute(raw: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;")
-    .replace(/[\\r\\n]/g, " ");
+    .replace(/[\r\n]/g, " ");
 }
 
 function makeFile(path: string, role: ScaffoldedFile["role"], content: string): ScaffoldedFile {
@@ -163,7 +163,7 @@ export function scaffoldSoftwareProject(params: {
       )
     );
   } else if (params.template === "android_compose") {
-    const packagePath = pkgId.replace(/\\./g, "/");
+    const packagePath = pkgId.replace(/\./g, "/");
     const appLabel = xmlAttribute(projectName);
     architecture = {
       entrypoint: `app/src/main/java/${packagePath}/MainActivity.kt`,
@@ -189,7 +189,7 @@ include(":app")
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
 }
 `),
-      makeFile("gradle.properties", "config", "org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8\\nandroid.useAndroidX=true\\nkotlin.code.style=official\\n"),
+      makeFile("gradle.properties", "config", "org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nkotlin.code.style=official\n"),
       makeFile("app/build.gradle.kts", "config", `plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
