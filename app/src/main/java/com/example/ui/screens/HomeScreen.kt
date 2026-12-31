@@ -1405,8 +1405,6 @@ private fun HomeWelcomeSurface(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
-@Composable
 @Composable
 private fun RichAssistantContent(content: String, modifier: Modifier = Modifier) {
     val imagePattern = remember { Regex("""!\[([^\]]*)\]\((https://[^\s)]+)(?:\s+[^)]*)?\)""") }
@@ -1452,6 +1450,8 @@ private fun RichAssistantContent(content: String, modifier: Modifier = Modifier)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
 private fun ConversationTurnCard(
     turn: ConversationTurn,
     onRetryTurn: (ConversationTurn) -> Unit,
