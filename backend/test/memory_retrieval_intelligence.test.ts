@@ -72,12 +72,12 @@ test("memory retrieval keeps injection quarantine and excludes disputed, depreca
 
 test("memory retrieval respects item and character bounds", () => {
   const items = Array.from({ length: 8 }, (_, index) =>
-    memory({ id: `m${index}`, title: `Android app copy memory ${index}`, content: "Detailed description of clipboard operation support in mobile chat runtime." })
+    memory({ id: `m${index}`, title: `Android app copy memory ${index}` })
   );
 
   const result = rankMemoriesForQuery(items, "android app copy", {
     maxItems: 3,
-    maxContextChars: 400,
+    maxChars: 400,
   });
 
   assert.ok(result.items.length <= 3);
