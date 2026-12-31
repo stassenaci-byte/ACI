@@ -303,7 +303,7 @@ fun CreationsScreen(
             "media" to "SVG / 3D / Audio",
             "system" to "System Spec"
         )
-        val formats = listOf("docx", "xlsx", "csv", "pptx", "html", "motion", "svg", "obj", "stl", "wav", "md", "json")
+        val formats = listOf("docx", "xlsx", "csv", "pptx", "html", "motion", "svg", "obj", "stl", "wav", "mid", "md", "json")
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
@@ -354,7 +354,7 @@ fun CreationsScreen(
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (artifactFormat in listOf("svg", "motion", "obj", "stl", "wav")) {
+                    if (artifactFormat in listOf("svg", "motion", "obj", "stl", "wav", "mid")) {
                         Text(
                             text = if (artifactFormat == "motion") "Creates an original animated scene as self-contained HTML using CSS motion graphics. No paid video AI or external assets." else "Generates real procedural .${artifactFormat.uppercase()} files directly in the backend (no paid APIs).",
                             style = MaterialTheme.typography.bodySmall,
