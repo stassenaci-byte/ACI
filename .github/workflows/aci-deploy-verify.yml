@@ -65,9 +65,68 @@ jobs:
       - run: npx wrangler deploy --config wrangler.toml --dry-run
       - run: npx wrangler deploy --config wrangler.storage.toml --dry-run
 
+  generated-android-scaffold-build:
+    name: Compile and test a freshly generated Android scaffold
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies and compile the scaffold generator
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Install Android SDK platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Generate a real Android project using ACI's production scaffolder
+        working-directory: backend
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs/promises";
+          import { scaffoldSoftwareProject } from "./dist-test/src/ai/project-scaffolder.js";
+          const project = scaffoldSoftwareProject({
+            name: "ACI CI Generated App",
+            goal: "A minimal Android Compose project used to prove ACI's generated source compiles and its unit tests execute.",
+            template: "android_compose"
+          });
+          for (const file of project.files) {
+            const target = `../.aci-generated-build-check/${file.path}`;
+            await fs.mkdir(target.slice(0, target.lastIndexOf("/")), { recursive: true });
+            await fs.writeFile(target, file.content, "utf8");
+          }
+          console.log(`Generated ${project.files.length} files (${project.totalBytes} bytes) for ${project.projectName}.`);
+          NODE
+      - name: Compile generated app and run its unit tests
+        working-directory: .aci-generated-build-check
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Verify generated APK exists
+        run: |
+          test -s .aci-generated-build-check/app/build/outputs/apk/debug/app-debug.apk
+          sha256sum .aci-generated-build-check/app/build/outputs/apk/debug/app-debug.apk
+
   deploy-and-verify-cloudflare:
     name: CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)
-    needs: backend-ci-checks
+    needs: [backend-ci-checks, generated-android-scaffold-build]
     # Routine main-branch pushes deploy only after the full backend CI job passes.
     # Push-triggered runs use the safe defaults: no D1 migrations, no R2, strict health verification.
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
