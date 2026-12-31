@@ -22,7 +22,7 @@ export interface ArtifactGenerationSpec {
   sections?: Array<{ heading: string; content: string }>;
   rows?: Array<Array<string | number>>;
   slides?: Array<{ title: string; bullets: string[] }>;
-  shape?: "cube" | "pyramid" | "cylinder" | "tower";
+  shape?: "cube" | "pyramid" | "cylinder" | "tower" | "sphere" | "cone" | "torus" | "octahedron";
   svgStyle?: "bar_chart" | "flowchart" | "geometric";
   audioStyle?: "chime" | "chord" | "melody" | "pulse";
   language?: string;
@@ -613,7 +613,7 @@ interface Mesh {
   faces: Array<[number, number, number]>; // 0-indexed triangles
 }
 
-function build3dMesh(shape: NonNullable<ArtifactGenerationSpec["shape"]>): Mesh {
+function build3dMesh(shape: NonNullable<ArtifactGenerationSpec["shape"]>): Mesh {\n  if (shape === "octahedron") {\n    return { vertices: [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]], faces: [[0,2,4],[2,1,4],[1,3,4],[3,0,4],[2,0,5],[1,2,5],[3,1,5],[0,3,5]] };\n  }\n  if (shape === "cone") {\n    const segs = 24; const vertices: Array<[number,number,number]> = []; const faces: Array<[number,number,number]> = [];\n    for (let i=0;i<segs;i++){ const a=(i/segs)*Math.PI*2; vertices.push([Math.cos(a),0,Math.sin(a)]); }\n    const apex=vertices.length; vertices.push([0,2,0]); const center=vertices.length; vertices.push([0,0,0]);\n    for(let i=0;i<segs;i++){const n=(i+1)%segs;faces.push([i,n,apex],[center,n,i]);}\n    return {vertices,faces};\n  }\n  if (shape === "sphere") {\n    const segments=24, rings=12; const vertices: Array<[number,number,number]> = [[0,1,0]]; const faces: Array<[number,number,number]> = [];\n    for(let r=1;r<rings;r++){const phi=(Math.PI*r)/rings;for(let i=0;i<segments;i++){const theta=(Math.PI*2*i)/segments;vertices.push([Math.sin(phi)*Math.cos(theta),Math.cos(phi),Math.sin(phi)*Math.sin(theta)]);}}\n    const bottom=vertices.length;vertices.push([0,-1,0]);\n    for(let i=0;i<segments;i++){const n=(i+1)%segments;faces.push([0,1+i,1+n]);}\n    for(let r=0;r<rings-2;r++){const row=1+r*segments,next=row+segments;for(let i=0;i<segments;i++){const n=(i+1)%segments;faces.push([row+i,next+i,next+n],[row+i,next+n,row+n]);}}\n    const last=1+(rings-2)*segments;for(let i=0;i<segments;i++){const n=(i+1)%segments;faces.push([last+i,bottom,last+n]);}\n    return {vertices,faces};\n  }\n  if (shape === "torus") {\n    const major=24, minor=10, R=1.1, r=0.38; const vertices: Array<[number,number,number]> = []; const faces: Array<[number,number,number]> = [];\n    for(let i=0;i<major;i++){const u=(Math.PI*2*i)/major;for(let j=0;j<minor;j++){const v=(Math.PI*2*j)/minor;const ring=R+r*Math.cos(v);vertices.push([ring*Math.cos(u),r*Math.sin(v),ring*Math.sin(u)]);}}\n    for(let i=0;i<major;i++){for(let j=0;j<minor;j++){const a=i*minor+j,b=((i+1)%major)*minor+j,c=((i+1)%major)*minor+(j+1)%minor,d=i*minor+(j+1)%minor;faces.push([a,b,c],[a,c,d]);}}\n    return {vertices,faces};\n  }
   if (shape === "pyramid") {
     return {
       vertices: [
@@ -682,6 +682,12 @@ function build3dMesh(shape: NonNullable<ArtifactGenerationSpec["shape"]>): Mesh 
       [1, 2, 6], [1, 6, 5],
     ],
   };
+}
+
+function infer3dShape(spec: ArtifactGenerationSpec): NonNullable<ArtifactGenerationSpec["shape"]> {
+  const prompt = `${spec.title} ${spec.body ?? ""}`.toLowerCase();
+  const options = ["octahedron", "sphere", "torus", "pyramid", "cylinder", "tower", "cone", "cube"] as const;
+  return options.find((shape) => new RegExp(`\\\\b${shape}\\\\b`).test(prompt)) ?? "cube";
 }
 
 function generateObj(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
