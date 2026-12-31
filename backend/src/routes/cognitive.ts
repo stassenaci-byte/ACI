@@ -39,6 +39,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       429,
       "RATE_LIMIT_EXCEEDED",
       "Too many cognitive requests. Please try again shortly.",
+      undefined,
       { "Retry-After": "60" }
     );
   }
@@ -71,17 +72,20 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     }
   }
 
-  const approvedStepIds = parsed.data.approved_step_ids;
-  if (approvedStepIds !== undefined && (!Array.isArray(approvedStepIds) || !approvedStepIds.every((id) => typeof id === "string"))) {
-    return jsonError(400, "INVALID_APPROVED_STEP_IDS", "approved_step_ids must be an array of strings.");
+  const rawApproved = parsed.data.approved_step_ids;
+  if (rawApproved !== undefined && (!Array.isArray(rawApproved) || rawApproved.some((id) => typeof id !== "string"))) {
+    return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array of strings.");
   }
 
   const result = await executeEcosystemGoal(ctx.env, {
     ownerId: auth.owner.ownerId,
     objective,
     steps: rawSteps,
-    approvedStepIds,
+    approvedStepIds: rawApproved,
   });
+  if (!result.ok) {
+    return jsonError(result.status, result.code, result.message);
+  }
 
-  return jsonOk(result);
+  return jsonOk(result.data);
 }
