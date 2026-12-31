@@ -192,6 +192,14 @@ object LocalFileTextExtractor {
                             while (numberEnd < source.length && source[numberEnd].isDigit()) numberEnd++
                             val parameter = source.substring(end, numberEnd).toIntOrNull()
                             if (atGroupStart && word in ignoredDestinations) skipGroup = true
+                            if (word == "bin" && parameter != null) {
+                                val binaryStart = if (numberEnd < source.length && source[numberEnd] == ' ') {
+                                    numberEnd + 1
+                                } else numberEnd
+                                index = (binaryStart + parameter.coerceAtLeast(0)).coerceAtMost(source.length)
+                                atGroupStart = false
+                                continue
+                            }
                             if (!skipGroup) {
                                 when (word) {
                                     "par", "line" -> if (fallbackRemaining == 0) output.append('\n')
