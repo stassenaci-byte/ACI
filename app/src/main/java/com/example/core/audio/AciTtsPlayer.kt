@@ -26,6 +26,7 @@ data class AciVoiceOption(val name: String, val localeLabel: String, val quality
 class AciTtsPlayer(context: Context) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val preferences = appContext.getSharedPreferences("aci_voice_preferences", Context.MODE_PRIVATE)
     private var tts: TextToSpeech? = null
     private var isReady = false
     private var pendingText: String? = null
@@ -50,6 +51,9 @@ class AciTtsPlayer(context: Context) {
                     if (status == TextToSpeech.SUCCESS) {
                         tts?.language = Locale.getDefault()
                         refreshVoices()
+                        setSpeechRate(preferences.getFloat("speech_rate", 1.0f))
+                        setPitch(preferences.getFloat("pitch", 1.0f))
+                        preferences.getString("voice_name", null)?.let(::selectVoice)
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 mainHandler.post {
@@ -110,18 +114,18 @@ class AciTtsPlayer(context: Context) {
     fun selectVoice(name: String): Boolean {
         val voice: Voice = tts?.voices?.firstOrNull { it.name == name } ?: return false
         val result = tts?.setVoice(voice) == TextToSpeech.SUCCESS
-        if (result) selectedVoiceName = name
+        if (result) {\n            selectedVoiceName = name\n            preferences.edit().putString("voice_name", name).apply()\n        }
         return result
     }
 
     fun setSpeechRate(value: Float) {
         speechRate = value.coerceIn(0.75f, 1.25f)
-        tts?.setSpeechRate(speechRate)
+        tts?.setSpeechRate(speechRate)\n        preferences.edit().putFloat("speech_rate", speechRate).apply()
     }
 
     fun setPitch(value: Float) {
         pitch = value.coerceIn(0.85f, 1.15f)
-        tts?.setPitch(pitch)
+        tts?.setPitch(pitch)\n        preferences.edit().putFloat("pitch", pitch).apply()
     }
     fun speak(text: String, tagId: String = UUID.randomUUID().toString()) {
         val cleaned = text.trim()
