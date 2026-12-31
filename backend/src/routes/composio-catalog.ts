@@ -261,8 +261,10 @@ export async function handleListComposioAccounts(ctx: RouteContext): Promise<Res
 
   const url = new URL(ctx.request.url);
   const toolkitSlug = url.searchParams.get("toolkit_slug") ?? undefined;
+  const limit = parsePositiveInt(url.searchParams.get("limit`), 50, 1, 100);
+  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
   const accounts = await listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId, toolkitSlug);
-  return jsonOk({ items: accounts, total: accounts.length });
+  return jsonOk({ items: accounts, total: accounts.length, limit, offset });
 }
 
 export async function handleRefreshComposioAccounts(ctx: RouteContext): Promise<Response> {
@@ -491,6 +493,7 @@ export async function handleListComposioAudit(ctx: RouteContext): Promise<Respon
 
   const url = new URL(ctx.request.url);
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
   const items = await listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit);
-  return jsonOk({ items, total: items.length });
+  return jsonOk({ items, total: items.length, limit, offset });
 }
