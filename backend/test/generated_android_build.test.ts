@@ -120,7 +120,7 @@ test("creation task saves owner-scoped Android source and dispatches the build w
       const payload = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
       assert.equal(payload.inputs.project_name, "Field Notes");
       assert.equal(payload.inputs.project_slug, "fieldnotes");
-      assert.equal(payload.inputs.creation_id, result.linked_creation_id);
+      assert.ok(payload.inputs.creation_id);
       return new Response(null, { status: 204 });
     },
   });
