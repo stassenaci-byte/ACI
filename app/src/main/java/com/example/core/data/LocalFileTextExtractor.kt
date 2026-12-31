@@ -14,8 +14,10 @@ object LocalFileTextExtractor {
     private const val MAX_SOURCE_BYTES = 8 * 1024 * 1024
     private const val MAX_ZIP_ENTRY_BYTES = 2 * 1024 * 1024
     private const val MAX_ARCHIVE_ENTRIES = 128
-    private const val MAX_ARCHIVE_ENTRY_BYTES = 1024 * 1024
-    private const val MAX_ARCHIVE_EXPANDED_BYTES = 8L * 1024 * 1024
+    private const val MAX_ARCHIVE_ENTRY_BYTES = 8 * 1024 * 1024
+    private const val MAX_ARCHIVE_TEXT_ENTRY_BYTES = 1024 * 1024
+    private const val MAX_ARCHIVE_EXPANDED_BYTES = 16L * 1024 * 1024
+    private const val MAX_CONTAINER_SOURCE_BYTES = 128L * 1024 * 1024
     private const val MAX_EXTRACTED_CHARS = 240_000
 
     fun extract(file: File, mimeType: String): Result {
@@ -27,6 +29,9 @@ object LocalFileTextExtractor {
         val isText = ext in setOf("txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "js", "ts", "py", "sql", "yaml", "yml", "log", "srt", "vtt") ||
             mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml")
         if (!isOffice && !isArchive && !isText) return Result("", "unsupported", false)
+        if (isOffice || isArchive) {
+            require(file.length() <= MAX_CONTAINER_SOURCE_BYTES) { "Archive exceeds local extraction source limit." }
+        }
 
         val raw = if (isOffice) extractOfficeXml(file, ext) else if (isArchive) extractArchiveText(file) else {
             val bytes = file.inputStream().use { input ->
@@ -76,27 +81,35 @@ object LocalFileTextExtractor {
                 val entry = zip.nextEntry ?: break
                 entriesSeen++
                 if (entriesSeen > MAX_ARCHIVE_ENTRIES) break
+
                 val name = entry.name.replace('\\', '/')
                 val safePath = !name.startsWith("/") &&
                     !name.split('/').any { it == ".." || it == "." } &&
                     !name.contains(':') &&
                     !name.startsWith("__MACOSX/")
                 val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                if (!entry.isDirectory && safePath && extension in acceptedExtensions) {
-                    val out = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var entryBytes = 0
-                    while (true) {
-                        val count = zip.read(buffer)
-                        if (count < 0) break
-                        entryBytes += count
-                        totalExpandedBytes += count.toLong()
-                        if (entryBytes > MAX_ARCHIVE_ENTRY_BYTES ||
-                            totalExpandedBytes > MAX_ARCHIVE_EXPANDED_BYTES) {
-                            throw IllegalArgumentException("ZIP text content exceeds local extraction limits.")
+                val acceptedText = !entry.isDirectory && safePath && extension in acceptedExtensions
+                val out = if (acceptedText) java.io.ByteArrayOutputStream() else null
+                val buffer = ByteArray(8192)
+                var entryBytes = 0
+                while (true) {
+                    val count = zip.read(buffer)
+                    if (count < 0) break
+                    entryBytes += count
+                    totalExpandedBytes += count.toLong()
+                    if (entryBytes > MAX_ARCHIVE_ENTRY_BYTES ||
+                        totalExpandedBytes > MAX_ARCHIVE_EXPANDED_BYTES) {
+                        throw IllegalArgumentException("ZIP expanded content exceeds local extraction limits.")
+                    }
+                    if (out != null) {
+                        if (entryBytes > MAX_ARCHIVE_TEXT_ENTRY_BYTES) {
+                            throw IllegalArgumentException("ZIP text entry exceeds local extraction limit.")
                         }
                         out.write(buffer, 0, count)
                     }
+                }
+
+                if (out != null) {
                     val text = String(out.toByteArray(), Charsets.UTF_8)
                     val readable = if (extension in setOf("html", "htm", "xhtml")) {
                         text.replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>"), " ")
