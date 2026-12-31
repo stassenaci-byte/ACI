@@ -147,6 +147,7 @@ import {
 } from "./routes/improvements.js";
 import { appendAuditEvent, pickNextFairActiveMission } from "./db/improvements.js";
 import { runAutonomousAssessmentCycle, runMissionSchedulerStep } from "./ai/improvement-engine.js";
+import { sanitizeSecretText } from "./ai/improvement-safety.js";
 import { compactOwnerMemory } from "./ai/memory-compaction.js";
 import { runDueTasksBatch } from "./ai/task-executor.js";
 import { handleListKnowledge, handleReadKnowledge, handleWriteKnowledge } from "./routes/knowledge.js";
@@ -583,10 +584,16 @@ export async function runScheduledTick(
     } catch (err) {
       outcomes[name] = "failed";
       const errorName = err instanceof Error ? err.name : "UnknownError";
-      console.error(`Scheduled ACI phase '${name}' failed:`, errorName);
+      const rawErrorMessage = err instanceof Error ? err.message : String(err);
+      const errorMessage = sanitizeSecretText(
+        rawErrorMessage,
+        Object.values(env).filter((value): value is string => typeof value === "string")
+      ).slice(0, 500);
+      console.error(`Scheduled ACI phase '${name}' failed:`, errorName, errorMessage);
       await audit("scheduler_phase_failed", `ACI scheduler phase '${name}' failed.`, "error", {
         phase: name,
         error_name: errorName,
+        error_message: errorMessage,
       });
     }
   };
