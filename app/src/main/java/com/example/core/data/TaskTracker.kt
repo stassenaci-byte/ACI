@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Small, bounded task journal. Active work is deliberately not resumed after process death:
+ * Small, bounded task journal. Its records survive app restarts. Active work is deliberately not resumed after process death:
  * it is restored as Failed/Interrupted until its owning controller can safely retry it.
  */
 class TaskTracker(context: Context? = null) {
