@@ -13,6 +13,9 @@ export async function handleListCognitiveEngines(ctx: RouteContext): Promise<Res
   if (!auth.ok) return auth.response;
 
   const engines = listEcosystemEngineDescriptors(ctx.env);
+  if (!Array.isArray(engines)) {
+    return jsonError(500, "INTERNAL_ERROR", "Engine descriptors could not be retrieved.");
+  }
   return jsonOk({
     total_engines: engines.length,
     engines,
@@ -54,6 +57,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const rawSteps = parsed.data.steps;
   if (rawSteps !== undefined && (!Array.isArray(rawSteps) || rawSteps.length > 50)) {
     return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
+  }
+  if (rawSteps !== null && typeof rawSteps === "object" && !Array.isArray(rawSteps)) {
+    return jsonError(400, "INVALID_STEPS_STRUCTURE", "steps must be an array if provided.");
   }
   if (rawSteps !== undefined) {
     for (const step of rawSteps) {
