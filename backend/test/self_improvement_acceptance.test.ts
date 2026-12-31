@@ -109,7 +109,7 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
         }), { status: 200, headers: { "Content-Type": "application/json" } });
       }
       if (body.query?.includes("markPullRequestReadyForReview")) {
-        const match = (body.variables?.id ?? "").match(/^PR_node_(\\d+)$/);
+        const match = (body.variables?.id ?? "").match(/^PR_node_(\d+)$/);
         const pr = match ? state.pullRequests.get(Number(match[1])) : undefined;
         if (!pr) {
           return new Response(JSON.stringify({ errors: [{ message: "Pull request node not found" }] }), {
