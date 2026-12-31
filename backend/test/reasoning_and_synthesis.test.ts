@@ -179,7 +179,7 @@ test("self-employment goals route through research, reasoning, specialists and o
     "reasoning.structured_analysis",
     "research.multi_source",
     "engineering.specialists",
-    "creation.project_scaffold",
+    "creation.android_build",
   ]);
   assert.ok(plan.goal.constraints.includes("free_first"));
   assert.ok(plan.goal.constraints.includes("owner_approval_for_mutations"));
@@ -254,7 +254,7 @@ test("multi-domain objective routing discovers research, visual, mathematics, me
   });
   const codingEngines = codingPlan.steps.map((step) => step.engineId);
   assert.ok(codingEngines.includes("engineering.specialists"));
-  assert.ok(codingEngines.includes("creation.project_scaffold"));
+  assert.ok(codingEngines.includes("creation.android_build"));
   assert.ok(codingPlan.steps.find((step) => step.id === "specialists")?.dependsOn?.includes("reasoning"));
 
   const troubleshootingPlan = decomposeGoalIntoCognitivePlan({
