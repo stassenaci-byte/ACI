@@ -1,49 +1,65 @@
-import { describe, expect, it, vi } from "vitest";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createOwner } from "../src/db/owners.js";
 import { acquireSchedulerLease, releaseSchedulerLease } from "../src/ai/scheduler-lease.js";
+import { createTestEnv } from "./helpers/sqliteD1.js";
 
-function fakeDb(changes: number) {
-  const run = vi.fn(async () => ({ meta: { changes } }));
-  const bind = vi.fn(() => ({ run }));
-  const prepare = vi.fn(() => ({ bind }));
-  return { db: { prepare } as unknown as D1Database, prepare, bind, run };
-}
-
-describe("scheduler cycle leases", () => {
-  it("atomically acquires an unheld or expired owner lease", async () => {
-    const mock = fakeDb(1);
-    await expect(
-      acquireSchedulerLease(mock.db, "owner-1", "main-cycle", "cron-a", 1000)
-    ).resolves.toBe(true);
-    expect(mock.prepare).toHaveBeenCalledOnce();
-    expect(mock.bind).toHaveBeenCalledWith(
-      "owner-1",
-      "main-cycle",
-      "cron-a",
-      601000,
-      1000,
-      1000
-    );
-    expect(String(mock.prepare.mock.calls[0]?.[0])).toContain("ON CONFLICT(owner_id, lease_key)");
-    expect(String(mock.prepare.mock.calls[0]?.[0])).toContain("leased_until");
+test("scheduler lease prevents overlapping cycles and allows expiry recovery", async () => {
+  const { env } = createTestEnv();
+  await createOwner(env.DB, {
+    id: "scheduler-owner",
+    email: "scheduler@aci.local",
+    displayName: "Scheduler Owner",
+    passwordHash: "hash",
+    passwordSalt: "salt",
+    now: 1000,
   });
 
-  it("does not acquire a lease held by another live scheduler", async () => {
-    const mock = fakeDb(0);
-    await expect(
-      acquireSchedulerLease(mock.db, "owner-1", "main-cycle", "cron-b", 1000)
-    ).resolves.toBe(false);
-  });
+  assert.equal(
+    await acquireSchedulerLease(env.DB, "scheduler-owner", "main-cycle", "cron-a", 1000, 60_000),
+    true
+  );
+  assert.equal(
+    await acquireSchedulerLease(env.DB, "scheduler-owner", "main-cycle", "cron-b", 2000, 60_000),
+    false,
+    "a second invocation must not take a live lease"
+  );
 
-  it("releases only the matching owner's lease token", async () => {
-    const mock = fakeDb(1);
-    await releaseSchedulerLease(mock.db, "owner-1", "main-cycle", "cron-a");
-    expect(mock.bind).toHaveBeenCalledWith("owner-1", "main-cycle", "cron-a");
-    expect(String(mock.prepare.mock.calls[0]?.[0])).toContain("lease_owner = ?");
-  });
+  await releaseSchedulerLease(env.DB, "scheduler-owner", "main-cycle", "wrong-owner");
+  assert.equal(
+    await acquireSchedulerLease(env.DB, "scheduler-owner", "main-cycle", "cron-c", 3000, 60_000),
+    false,
+    "a different lease owner must not release the active lease"
+  );
 
-  it("clamps lease duration to a safe range", async () => {
-    const mock = fakeDb(1);
-    await acquireSchedulerLease(mock.db, "owner-1", "main-cycle", "cron-a", 500, 1);
-    expect(mock.bind.mock.calls[0]?.[3]).toBe(30500);
+  assert.equal(
+    await acquireSchedulerLease(env.DB, "scheduler-owner", "main-cycle", "cron-d", 61_001, 60_000),
+    true,
+    "an expired lease must be recoverable"
+  );
+  await releaseSchedulerLease(env.DB, "scheduler-owner", "main-cycle", "cron-d");
+
+  const remaining = await env.DB
+    .prepare("SELECT COUNT(*) AS count FROM aci_scheduler_leases WHERE owner_id = ?")
+    .bind("scheduler-owner")
+    .first<{ count: number }>();
+  assert.equal(remaining?.count, 0);
+});
+
+test("scheduler lease duration is clamped to 30 seconds through 30 minutes", async () => {
+  const { env } = createTestEnv();
+  await createOwner(env.DB, {
+    id: "scheduler-owner-2",
+    email: "scheduler2@aci.local",
+    displayName: "Scheduler Owner 2",
+    passwordHash: "hash",
+    passwordSalt: "salt",
+    now: 1000,
   });
+  await acquireSchedulerLease(env.DB, "scheduler-owner-2", "main-cycle", "cron-a", 1000, 1);
+  const row = await env.DB
+    .prepare("SELECT leased_until FROM aci_scheduler_leases WHERE owner_id = ?")
+    .bind("scheduler-owner-2")
+    .first<{ leased_until: number }>();
+  assert.equal(row?.leased_until, 31_000);
 });
