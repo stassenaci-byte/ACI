@@ -79,7 +79,7 @@ function mapR2Error(err: unknown): Response | null {
 
 function validateFileIdParam(raw: string | undefined): string | null {
   if (!raw) return null;
-  const trimmed = raw.trim();
+  const trimmed = String(raw).trim();
   if (!trimmed || RESERVED_FILE_IDS.has(trimmed)) return null;
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(trimmed)) return null;
   return trimmed;
