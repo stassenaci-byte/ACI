@@ -109,7 +109,7 @@ object LocalFileTextExtractor {
                 zip.closeEntry()
             }
         }
-        return chunks.joinToString("\n\n").take(MAX_EXTRACTED_CHARS)
+        return chunks.joinToString("\n\n").take(MAX_EXTRACTED_CHARS + 1)
     }
 
     private fun extractOfficeXml(file: File, extension: String): String {
