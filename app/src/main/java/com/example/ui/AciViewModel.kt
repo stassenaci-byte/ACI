@@ -146,6 +146,8 @@ class AciViewModel(
 
     private val _uiNotice = MutableStateFlow<String?>(null)
     val uiNotice: StateFlow<String?> = _uiNotice.asStateFlow()
+    private val _youtubeSourceState = MutableStateFlow<String?>(null)
+    val youtubeSourceState: StateFlow<String?> = _youtubeSourceState.asStateFlow()
 
     private val _pendingOAuthUrl = MutableStateFlow<String?>(null)
     val pendingOAuthUrl: StateFlow<String?> = _pendingOAuthUrl.asStateFlow()
@@ -1267,6 +1269,57 @@ class AciViewModel(
 
     fun selectCreationCategory(category: CreationCategory) {
         _selectedCreationCategory.value = category
+    }
+
+
+    fun resolveYouTubeSource(url: String) {
+        viewModelScope.launch {
+            val cleanUrl = url.trim()
+            if (cleanUrl.isBlank()) {
+                _youtubeSourceState.value = "Paste a YouTube video link first."
+                return@launch
+            }
+            val current = effectiveSettings()
+            if (current.workerBaseUrl.isBlank()) {
+                _youtubeSourceState.value = "Configure the ACI Worker in Settings first."
+                return@launch
+            }
+            if (sessionStore.hydrateCacheIfNeeded() == null) {
+                _youtubeSourceState.value = "Sign in to ACI before importing YouTube captions."
+                return@launch
+            }
+            _youtubeSourceState.value = "Resolving public YouTube metadata and captions without an API key…"
+            val taskId = taskTracker.startTask("Importing YouTube source", "Resolving metadata and public captions")
+            gateway.resolveYouTubeSource(current.workerBaseUrl, current.timeoutSeconds, cleanUrl)
+                .onSuccess { raw ->
+                    runCatching {
+                        val data = org.json.JSONObject(raw)
+                        val title = data.optString("title", "Untitled video")
+                        val channel = data.optString("author_name", "Unknown channel")
+                        val captionStatus = data.optString("transcript_status", "not_available")
+                        val transcript = data.optString("transcript", "")
+                        var stagedMessage = "No public captions were available; the video link and metadata were resolved."
+                        if (captionStatus == "available" && transcript.isNotBlank()) {
+                            val id = data.optString("video_id", "youtube")
+                            val staged = container.stageDownloadedFile(
+                                "youtube_${id}_captions.vtt",
+                                "text/vtt",
+                                transcript.toByteArray(Charsets.UTF_8)
+                            )
+                            stagedMessage = if (staged.isSuccess) "Captions were imported into ACI's local Files library." else
+                                "Captions were found but local staging failed: ${staged.exceptionOrNull()?.localizedMessage}"
+                        }
+                        _youtubeSourceState.value = "${title} — ${channel}\n${stagedMessage}\nVideo: ${data.optString("watch_url")}\nRights check required before reusing footage or narration."
+                        taskTracker.completeTask(taskId, "YouTube metadata resolved; caption status: ${captionStatus}")
+                    }.onFailure {
+                        _youtubeSourceState.value = "YouTube source was returned but could not be parsed: ${it.localizedMessage}"
+                        taskTracker.failTask(taskId, it.localizedMessage ?: "Could not parse source metadata")
+                    }
+                }.onFailure {
+                    _youtubeSourceState.value = it.localizedMessage ?: "Unable to resolve YouTube source."
+                    taskTracker.failTask(taskId, _youtubeSourceState.value ?: "YouTube source import failed")
+                }
+        }
     }
 
     fun refreshCreations() {
