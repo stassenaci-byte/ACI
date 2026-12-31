@@ -174,6 +174,10 @@ test("capability inventory never promotes every capability from a repository-wid
 test("permanent capability inventory covers all six ACI pillars without claiming unimplemented media generation", () => {
   const inventory = buildCapabilityInventoryFromPaths(
     new Set([
+      "backend/src/db/knowledge.ts",
+      "backend/src/routes/memory.ts",
+      "backend/src/routes/creations.ts",
+      "app/src/main/java/com/example/ui/screens/CreationsScreen.kt",
       "backend/src/routes/files.ts",
       "backend/src/db/files.ts",
       "backend/src/ai/reasoning-engine.ts",
@@ -194,6 +198,8 @@ test("permanent capability inventory covers all six ACI pillars without claiming
       ".github/workflows/aci-build-generated-android.yml",
       "app/src/main/java/com/example/core/device/DeviceCapabilityInspector.kt",
       "app/src/main/java/com/example/core/audio/AciTtsPlayer.kt",
+      "backend/test/memory.test.ts",
+      "backend/test/completion_mission.test.ts",
       "backend/test/integration_diagnostics_and_edges.test.ts",
       "backend/test/reasoning_and_synthesis.test.ts",
       "backend/test/open_sources_expansion.test.ts",
@@ -208,6 +214,8 @@ test("permanent capability inventory covers all six ACI pillars without claiming
     { githubConfigured: true, geminiConfigured: true }
   );
   const expected = [
+    "knowledge_memory_layers",
+    "creation_studio_artifacts",
     "perception_file_intake",
     "cognitive_synthesis",
     "research_evidence_synthesis",
