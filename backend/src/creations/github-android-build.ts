@@ -93,3 +93,142 @@ export async function dispatchGeneratedAndroidBuild(
     reason: "GitHub Actions accepted the generated Android build request. Compilation and APK verification are pending.",
   };
 }
+
+
+export interface AndroidBuildStatus {
+  found: boolean;
+  status: "not_found" | "queued" | "in_progress" | "completed";
+  conclusion: string | null;
+  runId: number | null;
+  workflowUrl: string;
+  runUrl: string | null;
+  startedAt: string | null;
+  updatedAt: string | null;
+  artifactAvailable: boolean;
+  artifactExpired: boolean;
+  message: string;
+}
+
+/**
+ * Resolve a dispatched Android build by its unguessable ACI creation ID.
+ * The caller must authenticate the owner and verify ownership of the creation
+ * before invoking this function. The GitHub token never leaves the Worker.
+ */
+export async function getGeneratedAndroidBuildStatus(
+  env: Env,
+  creationId: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<AndroidBuildStatus> {
+  const repo = env.GITHUB_REPO?.trim() ?? "";
+  const token = getGitHubToken(env);
+  const workflowUrl = repo
+    ? `https://github.com/${repo}/actions/workflows/aci-build-generated-android.yml`
+    : "https://github.com/actions";
+  if (!/^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$/.test(repo) || !token) {
+    return {
+      found: false, status: "not_found", conclusion: null, runId: null,
+      workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
+      artifactAvailable: false, artifactExpired: false,
+      message: "Build status lookup is unavailable because GitHub Actions is not configured.",
+    };
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const endpoint = `https://api.github.com/repos/${repo}/actions/workflows/aci-build-generated-android.yml/runs?branch=${encodeURIComponent(env.GITHUB_BASE_BRANCH?.trim() || "main")}&event=workflow_dispatch&per_page=100`;
+  let response: Response;
+  try {
+    response = await fetchImpl(endpoint, { headers });
+  } catch {
+    return {
+      found: false, status: "not_found", conclusion: null, runId: null,
+      workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
+      artifactAvailable: false, artifactExpired: false,
+      message: "GitHub could not be reached while checking build status. Retry shortly.",
+    };
+  }
+  if (!response.ok) {
+    return {
+      found: false, status: "not_found", conclusion: null, runId: null,
+      workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
+      artifactAvailable: false, artifactExpired: false,
+      message: `GitHub build status lookup failed (HTTP ${response.status}).`,
+    };
+  }
+
+  const payload = await response.json() as {
+    workflow_runs?: Array<{
+      id?: number;
+      name?: string;
+      display_title?: string;
+      status?: string;
+      conclusion?: string | null;
+      html_url?: string;
+      run_started_at?: string;
+      updated_at?: string;
+    }>;
+  };
+  const suffix = `(${creationId})`;
+  const run = (payload.workflow_runs ?? []).find((candidate) =>
+    typeof candidate.id === "number" &&
+    (candidate.display_title?.endsWith(suffix) === true || candidate.name?.endsWith(suffix) === true)
+  );
+  if (!run?.id) {
+    return {
+      found: false, status: "not_found", conclusion: null, runId: null,
+      workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
+      artifactAvailable: false, artifactExpired: false,
+      message: "No GitHub Actions run is visible for this creation yet. The dispatch may still be starting.",
+    };
+  }
+
+  let artifactAvailable = false;
+  let artifactExpired = false;
+  try {
+    const artifactResponse = await fetchImpl(
+      `https://api.github.com/repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`,
+      { headers }
+    );
+    if (artifactResponse.ok) {
+      const artifactPayload = await artifactResponse.json() as {
+        artifacts?: Array<{ name?: string; expired?: boolean }>;
+      };
+      const artifact = (artifactPayload.artifacts ?? []).find((item) =>
+        item.name?.startsWith(`ACI-Android-`) === true
+      );
+      artifactAvailable = Boolean(artifact && !artifact.expired);
+      artifactExpired = Boolean(artifact?.expired);
+    }
+  } catch {
+    // Status remains useful even if artifact metadata cannot be read.
+  }
+
+  const status = run.status === "completed"
+    ? "completed"
+    : run.status === "in_progress" || run.status === "waiting" || run.status === "pending"
+      ? "in_progress"
+      : "queued";
+  const passed = status === "completed" && run.conclusion === "success";
+  return {
+    found: true,
+    status,
+    conclusion: run.conclusion ?? null,
+    runId: run.id,
+    workflowUrl,
+    runUrl: run.html_url ?? null,
+    startedAt: run.run_started_at ?? null,
+    updatedAt: run.updated_at ?? null,
+    artifactAvailable,
+    artifactExpired,
+    message: passed
+      ? artifactAvailable
+        ? "Android build and verification passed. A GitHub artifact exists; private in-app APK delivery is not yet enabled."
+        : "Android build and verification passed, but no downloadable APK artifact is available. The public repository keeps APK artifacts withheld by default."
+      : status === "completed"
+        ? `Android build finished with conclusion: ${run.conclusion ?? "unknown"}.`
+        : "Android build is still running; compilation and verification are not yet complete.",
+  };
+}
