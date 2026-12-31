@@ -21,7 +21,7 @@ import java.util.UUID
  * Dispatches UtteranceProgressListener callbacks onto the main thread and guards against
  * stale utterance callbacks overwriting a newer utterance's state.
  */
-data class AciVoiceOption(val name: String, val localeLabel: String, val quality: Int, val requiresNetwork: Boolean)
+data class AciVoiceOption(val name: String, val localeLabel: String, val quality: Int, val requiresNetwork: Boolean)\ndata class AciSpeechRange(val startChar: Int, val endChar: Int, val audioFrame: Int)
 
 class AciTtsPlayer(context: Context) {
     private val appContext = context.applicationContext
@@ -58,6 +58,13 @@ class AciTtsPlayer(context: Context) {
                                 }
                             }
 
+                            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                                mainHandler.post {
+                                    if (activeUtteranceId == null || activeUtteranceId == utteranceId) {
+                                        speechRanges = speechRanges + AciSpeechRange(start, end, frame)
+                                    }
+                                }
+                            }
                             override fun onDone(utteranceId: String?) {
                                 mainHandler.post {
                                     if (activeUtteranceId == null || activeUtteranceId == utteranceId) {
