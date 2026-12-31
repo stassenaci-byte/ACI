@@ -30,7 +30,8 @@ fun formatYouTubeCaptionVtt(
         append("Title: ").append(safeLine(title, 200)).append('\n')
         append("Channel: ").append(safeLine(author, 160)).append('\n')
         append("Source: ").append(safeLine(watchUrl, 500)).append('\n')
-        append("Language: ").append(safeLine(language, 20)).append("\n\n")
+        append("Language: ").append(safeLine(language, 20)).append('\n')
+        append("Rights: captions do not grant rights to reuse the source video footage.").append("\n\n")
         append(cueBody)
     }
 }
