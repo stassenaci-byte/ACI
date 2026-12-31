@@ -494,8 +494,12 @@ private fun OwnerAuthenticationCard(
     var bootstrapSecretVisible by remember { mutableStateOf(false) }
 
     var awaitingBootstrapResult by remember { mutableStateOf(false) }
+    var sawBootstrapAuthenticating by remember { mutableStateOf(false) }
+    var initialBootstrapStateAtSubmit by remember { mutableStateOf<OwnerAuthState?>(null) }
+
     var awaitingLoginResult by remember { mutableStateOf(false) }
-    var previousAuthState by remember { mutableStateOf(ownerAuthState) }
+    var sawLoginAuthenticating by remember { mutableStateOf(false) }
+    var initialLoginStateAtSubmit by remember { mutableStateOf<OwnerAuthState?>(null) }
 
     fun clearBootstrapSecrets() {
         bootstrapSecret = ""
@@ -503,12 +507,16 @@ private fun OwnerAuthenticationCard(
         setupPassword = ""
         setupPasswordVisible = false
         awaitingBootstrapResult = false
+        sawBootstrapAuthenticating = false
+        initialBootstrapStateAtSubmit = null
     }
 
     fun clearLoginSecrets() {
         loginPassword = ""
         loginPasswordVisible = false
         awaitingLoginResult = false
+        sawLoginAuthenticating = false
+        initialLoginStateAtSubmit = null
     }
 
     fun clearAllSensitiveInputs() {
@@ -518,23 +526,48 @@ private fun OwnerAuthenticationCard(
 
     val isAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
 
-    // Clear credentials on terminal auth outcomes and on cancellation. Tracking the
-    // previous state avoids clearing untouched form fields on initial SignedOut render.
-    LaunchedEffect(ownerAuthState) {
-        when (ownerAuthState) {
-            is OwnerAuthState.Authenticated -> clearAllSensitiveInputs()
-            is OwnerAuthState.Error -> {
-                if (awaitingBootstrapResult) clearBootstrapSecrets()
-                if (awaitingLoginResult) clearLoginSecrets()
-            }
-            is OwnerAuthState.SignedOut -> {
-                if (previousAuthState is OwnerAuthState.Authenticating) {
-                    clearAllSensitiveInputs()
+    LaunchedEffect(ownerAuthState, awaitingBootstrapResult) {
+        if (awaitingBootstrapResult) {
+            when (ownerAuthState) {
+                is OwnerAuthState.Authenticating -> {
+                    sawBootstrapAuthenticating = true
+                }
+                is OwnerAuthState.Authenticated -> {
+                    clearBootstrapSecrets()
+                }
+                is OwnerAuthState.Error,
+                is OwnerAuthState.SignedOut -> {
+                    if (sawBootstrapAuthenticating || ownerAuthState !== initialBootstrapStateAtSubmit) {
+                        clearBootstrapSecrets()
+                    }
                 }
             }
-            is OwnerAuthState.Authenticating -> Unit
         }
-        previousAuthState = ownerAuthState
+    }
+
+    LaunchedEffect(ownerAuthState, awaitingLoginResult) {
+        if (awaitingLoginResult) {
+            when (ownerAuthState) {
+                is OwnerAuthState.Authenticating -> {
+                    sawLoginAuthenticating = true
+                }
+                is OwnerAuthState.Authenticated -> {
+                    clearLoginSecrets()
+                }
+                is OwnerAuthState.Error,
+                is OwnerAuthState.SignedOut -> {
+                    if (sawLoginAuthenticating || ownerAuthState !== initialLoginStateAtSubmit) {
+                        clearLoginSecrets()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(ownerAuthState) {
+        if (ownerAuthState is OwnerAuthState.Authenticated) {
+            clearAllSensitiveInputs()
+        }
     }
 
     DisposableEffect(Unit) {
@@ -851,6 +884,8 @@ private fun OwnerAuthenticationCard(
 
                 Button(
                     onClick = {
+                        initialLoginStateAtSubmit = ownerAuthState
+                        sawLoginAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
                         awaitingLoginResult = true
                         onLoginOwner(
                             loginEmail,
@@ -994,6 +1029,8 @@ private fun OwnerAuthenticationCard(
 
                 Button(
                     onClick = {
+                        initialBootstrapStateAtSubmit = ownerAuthState
+                        sawBootstrapAuthenticating = ownerAuthState is OwnerAuthState.Authenticating
                         awaitingBootstrapResult = true
                         onBootstrapOwner(
                             setupEmail,
