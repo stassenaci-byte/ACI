@@ -100,7 +100,7 @@ function categoryForFormat(format: ArtifactFormat, rawCategory?: string): "docum
   if (rawCategory === "code" || rawCategory === "system" || rawCategory === "media" || rawCategory === "document") {
     return rawCategory;
   }
-  if (format === "svg" || format === "obj" || format === "stl" || format === "wav") return "media";
+  if (format === "svg" || format === "motion" || format === "obj" || format === "stl" || format === "wav") return "media";
   if (format === "html" || format === "code" || format === "json") return "code";
   return "document";
 }
