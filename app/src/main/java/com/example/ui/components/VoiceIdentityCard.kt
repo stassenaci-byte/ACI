@@ -23,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +48,7 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
     var isRecording by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Your recordings stay encrypted on this device.") }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    var previewFile by remember { mutableStateOf<java.io.File?>(null) }
+    var previewFile by remember { mutableStateOf<java.io.File?>(null) }\n    val latestPlayer by rememberUpdatedState(player)\n    val latestPreviewFile by rememberUpdatedState(previewFile)
     LaunchedEffect(repository) { samples = runCatching { repository.listSamples() }.getOrDefault(emptyList()) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
