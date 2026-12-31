@@ -257,8 +257,12 @@ object LocalFileTextExtractor {
         ZipInputStream(file.inputStream().buffered()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                val name = entry.name
-                val accepted = if (allowed is Set<*>) name in allowed else (allowed as Regex).matches(name)
+                val name = entry.name.replace('\\', '/')
+                val safePath = !name.startsWith("/") &&
+                    !name.split('/').any { it == ".." || it == "." } &&
+                    !name.contains(':') &&
+                    !name.startsWith("__MACOSX/")
+                val accepted = safePath && (if (allowed is Set<*>) name in allowed else (allowed as Regex).matches(name))
                 if (!entry.isDirectory && accepted) {
                     val out = java.io.ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
