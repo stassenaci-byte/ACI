@@ -35,6 +35,21 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     return jsonError(400, "INVALID_OBJECTIVE", "objective must be between 2 and 1000 characters.");
   }
 
+  const rawSteps = parsed.data.steps;
+  if (rawSteps !== undefined) {
+    if (!Array.isArray(rawSteps)) {
+      return jsonError(400, "INVALID_STEPS", "steps must be an array of plan steps.");
+    }
+    for (const step of rawSteps) {
+      if (!step || typeof step !== "object") {
+        return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
+      }
+      if (typeof (step as any).id !== "string" || typeof (step as any).action !== "string") {
+        return jsonError(400, "INVALID_STEP_FIELDS", "Each step must contain string id and action fields.");
+      }
+    }
+  }
+
   const rawApproved = parsed.data.approved_step_ids;
   const approvedStepIds = Array.isArray(rawApproved)
     ? new Set(
