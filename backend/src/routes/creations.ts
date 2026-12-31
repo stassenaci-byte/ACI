@@ -6,7 +6,7 @@ import {
 } from "../creations/generators.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "../ai/project-scaffolder.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
-import { dispatchGeneratedAndroidBuild } from "../creations/github-android-build.js";
+import { dispatchGeneratedAndroidBuild, getGeneratedAndroidBuildStatus } from "../creations/github-android-build.js";
 import {
   getCreationArtifactD1,
   listCreationArtifactsMetaD1,
@@ -679,3 +679,28 @@ export async function handleScaffoldProject(ctx: RouteContext): Promise<Response
   }
 }
 
+
+
+export async function handleGetGeneratedAndroidBuildStatus(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const creationId = validateCreationIdParam(ctx.params.creationId);
+  if (!creationId) {
+    return jsonError(400, "INVALID_CREATION_ID", "Invalid creation identifier.");
+  }
+  const creation = await getCreationForOwner(ctx.env.DB, auth.owner.ownerId, creationId);
+  if (!creation) {
+    return jsonError(404, "CREATION_NOT_FOUND", "Creation record was not found.");
+  }
+  if (creation.category !== "code") {
+    return jsonError(409, "NOT_ANDROID_BUILD", "This creation is not an Android project.");
+  }
+
+  const status = await getGeneratedAndroidBuildStatus(ctx.env, creationId, ctx.fetchImpl);
+  return jsonOk({
+    creation_id: creationId,
+    ...status,
+    honest_disclosure: status.message,
+  });
+}
