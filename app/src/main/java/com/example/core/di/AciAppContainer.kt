@@ -79,7 +79,7 @@ class AciAppContainer(
     }
 
     override val taskTracker: TaskTracker by lazy {
-        TaskTracker()
+        TaskTracker(appContext)
     }
 
     override val updatesDirectory: File by lazy {

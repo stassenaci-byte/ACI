@@ -340,4 +340,41 @@ class AciFoundationTest {
         }
     }
 
+
+    @Test
+    fun taskJournalPersistsProgressAndMarksInterruptedWorkAfterRestart() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("aci_task_journal_v1", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val firstProcess = TaskTracker(context)
+        val id = firstProcess.startTask("Index files", "Reading local documents")
+        firstProcess.updateProgress(id, 0.42f, "Indexed 12 of 28 files")
+
+        val afterRestart = TaskTracker(context)
+        val recovered = afterRestart.tasks.value.single()
+
+        assertEquals(id, recovered.id)
+        assertEquals(TaskStatus.Failed, recovered.status)
+        assertEquals(0.42f, recovered.progress!!, 0.001f)
+        assertTrue(recovered.detail.contains("Interrupted when ACI stopped."))
+        assertTrue(recovered.detail.contains("Indexed 12 of 28 files"))
+    }
+
+    @Test
+    fun taskJournalPersistsCompletionAndKeepsOnlyTwentyRecentTasks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("aci_task_journal_v1", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val tracker = TaskTracker(context)
+        val completedId = tracker.startTask("Completed task", "Starting")
+        tracker.completeTask(completedId, "Finished successfully")
+        repeat(24) { tracker.startTask("Task $it", "Queued") }
+
+        val restored = TaskTracker(context).tasks.value
+        assertEquals(20, restored.size)
+        assertTrue(restored.none { it.id == completedId })
+        assertTrue(restored.all { it.status == TaskStatus.Failed || it.status == TaskStatus.Running })
+    }
+
+
 }
