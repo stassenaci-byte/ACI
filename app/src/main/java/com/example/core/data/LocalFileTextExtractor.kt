@@ -57,18 +57,72 @@ object LocalFileTextExtractor {
                 } else text
             }
         }
-
-        val format = if (isOffice) "office_$ext" else if (isArchive) "archive_$ext" else ext.ifEmpty { "text" }
+        val format = if (isOffice) ext else if (isArchive) "archive" else ext.ifEmpty { "text" }
         val truncated = raw.length > MAX_EXTRACTED_CHARS
-        val finalStr = if (truncated) raw.substring(0, MAX_EXTRACTED_CHARS) else raw
-        return Result(finalStr, format, truncated)
+        val finalText = if (truncated) raw.take(MAX_EXTRACTED_CHARS) else raw
+        return Result(finalText, format, truncated)
+    }
+
+    private fun extractArchiveText(file: File):
+        String {
+        val sb = StringBuilder()
+        var entryCount = 0
+        var totalExpandedBytes = 0L
+        
+        file.inputStream().buffered().use { fis ->
+            ZipInputStream(fis).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (entry.isDirectory) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    entryCount++
+                    require(entryCount <= MAX_ARCHIVE_ENTRIES) {
+                        "Archive entry count exceeds safety threshold: $MAX_ARCHIVE_ENTRIES"
+                    }
+                    
+                    val entrySize = entry.size
+                    if (entrySize >= 0L) {
+                        require(entrySize <= MAX_ARCHIVE_ENTRY_BYTES) {
+                            "Archive entry declared size exceeds limit"
+                        }
+                    }
+                    
+                    val entryBytes = ByteArrayOutputStream()
+                    val buffer = ByteArray(8 * 1024)
+                    var entryTotal = 0L
+                    
+                    while (true) {
+                        val read = zis.read(buffer)
+                        if (read < 0) break
+                        if (read > 0) {
+                            entryTotal += read
+                            totalExpandedBytes += read
+                            require(entryTotal <= MAX_ARCHIVE_ENTRY_BYTES) {
+                                "Archive entry expanded size exceeds limit"
+                            }
+                            require(totalExpandedBytes <= MAX_ARCHIVE_EXPANDED_BYTES) {
+                                "Total archive expanded size exceeds limit"
+                            }
+                            entryBytes.write(buffer, 0, read)
+                        }
+                    }
+                    
+                    val content = String(entryBytes.toByteArray(), Charsets.UTF_8)
+                    if (content.isNotBlank()) {
+                        if (sb.isNotEmpty()) sb.append("\n\n")
+                        sb.append("=== ").append(entry.name).append(" ===\n")
+                        sb.append(content.take(MAX_ARCHIVE_TEXT_ENTRY_BYTES))
+                    }
+                    zis.closeEntry()
+                }
+            }
+        }
+        return sb.toString()
     }
 
     private fun extractOfficeXml(file: File, ext: String): String {
-        return extractArchiveText(file)
-    }
-
-    private fun extractArchiveText(file: File): String {
         val sb = StringBuilder()
         var entryCount = 0
         var totalExpandedBytes = 0L
@@ -81,33 +135,42 @@ object LocalFileTextExtractor {
                         continue
                     }
                     entryCount++
-                    require(entryCount <= MAX_ARCHIVE_ENTRIES) { "Archive exceeds maximum entry count." }
-
-                    val entrySize = entry.size
-                    if (entrySize >= 0) {
-                        require(entrySize <= MAX_ARCHIVE_ENTRY_BYTES) { "Archive entry exceeds size limit." }
+                    require(entryCount <= MAX_ARCHIVE_ENTRIES) { "Office container entry count exceeds limit." }
+                    val name = entry.name.lowercase(Locale.ROOT)
+                    val isInteresting = when (ext) {
+                        "docx" -> name.startsWith("word/") && name.endsWith(".xml")
+                        "xlsx" -> name.startsWith("xl/") && name.endsWith(".xml")
+                        "pptx" -> name.startsWith("ppt/") && name.endsWith(".xml")
+                        "odt", "ods", "odp" -> name == "content.xml" || name == "styles.xml"
+                        else -> false
                     }
-
-                    val entryBuffer = ByteArrayOutputStream()
+                    if (!isInteresting) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    val entryBytes = ByteArrayOutputStream()
                     val buffer = ByteArray(8 * 1024)
-                    var bytesReadForEntry = 0L
+                    var entryTotal = 0L
                     while (true) {
                         val n = zis.read(buffer)
                         if (n < 0) break
                         if (n > 0) {
-                            bytesReadForEntry += n
-                            require(bytesReadForEntry <= MAX_ARCHIVE_ENTRY_BYTES) { "Archive entry exceeds size limit during read." }
+                            entryTotal += n
                             totalExpandedBytes += n
-                            require(totalExpandedBytes <= MAX_ARCHIVE_EXPANDED_BYTES) { "Archive total expanded size exceeds limit." }
-                            entryBuffer.write(buffer, 0, n)
+                            require(entryTotal <= MAX_ARCHIVE_ENTRY_BYTES) { "Office entry exceeds size limit." }
+                            require(totalExpandedBytes <= MAX_ARCHIVE_EXPANDED_BYTES) { "Office expanded archive exceeds limit." }
+                            entryBytes.write(buffer, 0, n)
                         }
                     }
+                    val xmlText = String(entryBytes.toByteArray(), Charsets.UTF_8)
+                    val cleanText = xmlText.replace(Regex("(?s)<[^>]+>"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                    if (cleanText.isNotEmpty()) {
+                        if (sb.isNotEmpty()) sb.append("\n")
+                        sb.append(cleanText)
+                    }
                     zis.closeEntry()
-
-                    val entryBytes = entryBuffer.toByteArray()
-                    val entryText = String(entryBytes, Charsets.UTF_8)
-                    if (sb.isNotEmpty()) sb.append("\n")
-                    sb.append(entryText)
                 }
             }
         }
@@ -115,6 +178,46 @@ object LocalFileTextExtractor {
     }
 
     private fun extractRtfText(rtf: String): String {
-        return rtf
+        val sb = StringBuilder()
+        var i = 0
+        val len = rtf.length
+        while (i < len) {
+            val c = rtf[i]
+            if (c == '\\') {
+                if (i + 1 < len && rtf[i + 1] == '\\') {
+                    sb.append('\\')
+                    i += 2
+                    continue
+                }
+                if (i + 1 < len && rtf[i + 1] == '{') {
+                    sb.append('{')
+                    i += 2
+                    continue
+                }
+                if (i + 1 < len && rtf[i + 1] == '}') {
+                    sb.append('}')
+                    i += 2
+                    continue
+                }
+                var j = i + 1
+                while (j < len && (rtf[j].isLetter() || rtf[j] == '-')) {
+                    j++
+                }
+                val controlWord = rtf.substring(i + 1, j)
+                if (j < len && rtf[j] == ' ') {
+                    j++
+                }
+                if (controlWord == "par" || controlWord == "line") {
+                    sb.append('\n')
+                }
+                i = j
+            } else if (c == '{' || c == '}') {
+                i++
+            } else {
+                sb.append(c)
+                i++
+            }
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
     }
 }
