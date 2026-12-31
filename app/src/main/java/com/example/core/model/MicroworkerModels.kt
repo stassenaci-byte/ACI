@@ -164,6 +164,7 @@ data class MicroworkerUiState(
     val manualWorkerActions: List<String> = emptyList(),
     // Safe local Worker Assist state (manual browser workflow)
     val assistTitle: String = "",
+    val assistSourceUrl: String = "",
     val assistRewardText: String = "",
     val assistProofType: String = "screenshot",
     val assistInstructions: String = "",
