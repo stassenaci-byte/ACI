@@ -92,6 +92,10 @@ interface CreateCreationBody extends Record<string, unknown> {
     shape?: "cube" | "pyramid" | "cylinder" | "tower";
     svg_style?: "bar_chart" | "flowchart" | "geometric";
     audio_style?: "chime" | "chord" | "melody" | "pulse";
+    music_root?: string;
+    music_scale?: string;
+    music_bpm?: number;
+    music_bars?: number;
     language?: string;
   };
 }
@@ -100,7 +104,7 @@ function categoryForFormat(format: ArtifactFormat, rawCategory?: string): "docum
   if (rawCategory === "code" || rawCategory === "system" || rawCategory === "media" || rawCategory === "document") {
     return rawCategory;
   }
-  if (format === "svg" || format === "motion" || format === "obj" || format === "stl" || format === "wav") return "media";
+  if (format === "svg" || format === "motion" || format === "obj" || format === "stl" || format === "wav" || format === "mid") return "media";
   if (format === "html" || format === "code" || format === "json") return "code";
   return "document";
 }
@@ -116,6 +120,10 @@ function buildSpec(title: string, bodyText: string, format: ArtifactFormat, extr
     shape: extra?.shape,
     svgStyle: extra?.svg_style,
     audioStyle: extra?.audio_style,
+    musicRoot: extra?.music_root,
+    musicScale: extra?.music_scale,
+    musicBpm: extra?.music_bpm,
+    musicBars: extra?.music_bars,
     language: extra?.language,
   };
 }
