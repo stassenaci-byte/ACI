@@ -35,7 +35,7 @@ test("cognitive execute rejects non-array and oversized steps before engine exec
     env
   );
   assert.equal(malformed.status, 400);
-  assert.equal((await malformed.json() as { error: { code: string } }).error.code, "INVALID_STEPS");
+  assert.equal((await malformed.json() as { code: string }).code, "INVALID_STEPS");
 
   const oversized = await handleWorkerRequest(
     new Request("https://aci.example.workers.dev/v1/cognitive/execute", {
@@ -49,7 +49,7 @@ test("cognitive execute rejects non-array and oversized steps before engine exec
     env
   );
   assert.equal(oversized.status, 400);
-  assert.equal((await oversized.json() as { error: { code: string } }).error.code, "INVALID_STEPS");
+  assert.equal((await oversized.json() as { code: string }).code, "INVALID_STEPS");
 });
 
 test("cognitive execute rejects malformed and oversized approval ID lists", async () => {
@@ -66,6 +66,6 @@ test("cognitive execute rejects malformed and oversized approval ID lists", asyn
       env
     );
     assert.equal(response.status, 400);
-    assert.equal((await response.json() as { error: { code: string } }).error.code, "INVALID_APPROVED_STEPS");
+    assert.equal((await response.json() as { code: string }).code, "INVALID_APPROVED_STEPS");
   }
 });
