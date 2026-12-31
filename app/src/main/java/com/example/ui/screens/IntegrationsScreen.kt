@@ -127,7 +127,7 @@ fun IntegrationsScreen(
                 }
             }
 
-            item(key = "connected_hubs_card") {
+            item(key = "composio_capabilities") {\n                ComposioCapabilitiesSection()\n            }\n\n            item(key = "connected_hubs_card") {
                 AciCard(modifier = Modifier.testTag("integrations_connected_hubs_card")) {
                     Text(
                         text = "Connected Hubs",
