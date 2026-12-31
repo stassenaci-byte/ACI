@@ -35,22 +35,11 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
   if (!rate || rate.request_count > 30) {
-    return new Response(
-      JSON.stringify({
-        ok: false,
-        error: {
-          code: "RATE_LIMIT_EXCEEDED",
-          message: "Too many cognitive requests. Please try again shortly.",
-          retry_after_seconds: 60,
-        },
-      }),
-      {
-        status: 429,
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          "Retry-After": "60",
-        },
-      }
+    return jsonError(
+      429,
+      "RATE_LIMIT_EXCEEDED",
+      "Too many cognitive requests. Please try again shortly.",
+      { "Retry-After": "60" }
     );
   }
 
