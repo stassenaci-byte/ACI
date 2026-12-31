@@ -75,7 +75,7 @@ test("Cognitive Core Android creation saves a source ZIP and dispatches a real G
     creation_id: string;
     project_name: string;
     source_file_count: number;
-    source_artifact: { filename: string; size_bytes: number; download_url: string };
+    source_artifact: { filename: string; size_bytes: number; sha256_hex: string; download_url: string };
     build: { status: string; workflow_url: string };
     honest_disclosure: string;
   };
