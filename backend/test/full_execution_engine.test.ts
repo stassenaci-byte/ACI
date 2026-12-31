@@ -593,3 +593,25 @@ test("Procedural Motion Studio exports a self-contained animated HTML scene with
   assert.ok(!html.includes("https://"));
   assert.ok(motion.sha256Hex.length === 64);
 });
+
+
+test("Vector Design Studio infers and renders logo and poster templates as SVG", async () => {
+  const logo = await generateRealCreationArtifact({
+    title: "North Star Studio",
+    body: "Design a clean brand logo.",
+    format: "svg",
+  });
+  const poster = await generateRealCreationArtifact({
+    title: "Launch Day",
+    body: "Create a poster for our new product.",
+    format: "svg",
+  });
+  const logoSvg = new TextDecoder().decode(logo.bytes);
+  const posterSvg = new TextDecoder().decode(poster.bytes);
+  assert.ok(logoSvg.includes("BRAND MARK"));
+  assert.ok(logoSvg.includes(">NS<"));
+  assert.ok(posterSvg.includes("CREATED WITH ACI"));
+  assert.ok(posterSvg.includes("Launch Day"));
+  assert.equal(logo.mimeType, "image/svg+xml");
+  assert.equal(poster.mimeType, "image/svg+xml");
+});
