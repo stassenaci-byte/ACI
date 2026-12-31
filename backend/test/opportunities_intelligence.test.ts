@@ -363,9 +363,16 @@ test("Arbeitnow adapter accepts a valid feed larger than the old 1.5 MB cap whil
   assert.equal(accepted.items.length, 1);
   assert.equal(accepted.items[0]?.title, "Remote Operations Specialist — Example Employer");
 
-  const oversized = " ".repeat(5_000_001);
+  const encoder = new TextEncoder();
+  const oversizedWithoutLength = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(" ".repeat(2_600_000)));
+      controller.enqueue(encoder.encode(" ".repeat(2_600_000)));
+      controller.close();
+    },
+  });
   await assert.rejects(
-    () => adapter.fetchListings(async () => new Response(oversized, { status: 200 }), 10),
+    () => adapter.fetchListings(async () => new Response(oversizedWithoutLength, { status: 200 }), 10),
     /Response exceeded 5000000 byte safety cap/
   );
 });
