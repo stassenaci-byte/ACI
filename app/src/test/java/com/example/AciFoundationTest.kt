@@ -141,4 +141,37 @@ class AciFoundationTest {
         }
     }
 
+
+    @Test
+    fun localTextExtractorReadsSafeZipEntriesWithoutExtractingPaths() {
+        val file = java.io.File.createTempFile("aci-archive-", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("notes/research.md"))
+                zip.write("Research notes from ACI archive".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("pages/index.html"))
+                zip.write("<html><script>hidden-token</script><p>Visible archive page</p></html>".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("../outside.txt"))
+                zip.write("must-not-be-indexed".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("binary/image.bin"))
+                zip.write(byteArrayOf(0, 1, 2, 3))
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/zip")
+
+            assertEquals("zip", extracted.format)
+            assertTrue(extracted.text.contains("Research notes from ACI archive"))
+            assertTrue(extracted.text.contains("Visible archive page"))
+            assertTrue(!extracted.text.contains("hidden-token"))
+            assertTrue(!extracted.text.contains("must-not-be-indexed"))
+            assertTrue(!extracted.text.contains("binary/image.bin"))
+        } finally {
+            file.delete()
+        }
+    }
+
 }
