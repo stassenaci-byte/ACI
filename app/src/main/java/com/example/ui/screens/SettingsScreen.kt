@@ -1231,6 +1231,20 @@ private fun TaskLogRow(task: BackgroundTask) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        task.progress?.let { progress ->
+            Spacer(modifier = Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+                color = if (task.status == TaskStatus.Failed) StatusError else AciBluePrimary,
+                trackColor = CharcoalHairline
+            )
+            Text(
+                text = "${(progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
