@@ -217,15 +217,15 @@ test("Manual deployment without --migrate still requires remote schema verificat
   ]);
 });
 
-test("GitHub workflow auto-deploys only CI-verified main pushes with safe defaults and keeps manual migration control", () => {
+test("GitHub workflow requires explicit manual dispatch for production deployment", () => {
   const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-deploy-verify.yml");
   const workflowText = readFileSync(workflowPath, "utf8");
 
-  // Main pushes deploy only after backend-ci-checks; manual dispatch remains available.
+  // Pushes still run verification, but the production deploy job is manual-only.
   assert.match(workflowText, /^\s*push:\s*$/m);
   assert.match(
     workflowText,
-    /if:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*\|\|\s*\(github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'\)\s*\}\}/
+    /if:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*\}\}/
   );
   assert.match(workflowText, /needs:\s*\[backend-ci-checks,\s*generated-android-scaffold-build\]/);
   assert.match(workflowText, /generated-android-scaffold-build:[\s\S]*?gradle :app:testDebugUnitTest :app:assembleDebug/);

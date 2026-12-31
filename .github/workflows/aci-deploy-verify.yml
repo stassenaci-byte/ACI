@@ -135,7 +135,7 @@ jobs:
     needs: [backend-ci-checks, generated-android-scaffold-build]
     # Routine main-branch pushes deploy only after the full backend CI job passes.
     # Push-triggered runs use the safe defaults: no D1 migrations, no R2, strict health verification.
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     concurrency:
       group: aci-production-deploy
       cancel-in-progress: false
