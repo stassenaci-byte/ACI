@@ -1,4 +1,5 @@
 import { getSchedulerWorkLimits, type Env } from "./env.js";
+import { handleGetComposioPlugin, handleListComposioPlugins, handleSyncComposioPlugins } from "./routes/composio-catalog.js";
 import { jsonError, jsonOk } from "./http/response.js";
 import { Router, type RouteHandler } from "./http/router.js";
 import {
@@ -332,6 +333,10 @@ export function createWorkerRouter(): Router {
   router.get("/v1/updates/latest", withDatabase(handleCheckLatestUpdate));
   router.get("/v1/updates/download/:tag", withDatabase(handleDownloadUpdateApk));
   router.get("/v1/integrations", withDatabase(handleListIntegrations));
+  // Composio catalogue: listing/syncing never creates or authorizes connected accounts.
+  router.get("/v1/plugins", withDatabase(handleListComposioPlugins));
+  router.post("/v1/plugins/composio/sync", withDatabase(handleSyncComposioPlugins));
+  router.get("/v1/plugins/:toolkitSlug", withDatabase(handleGetComposioPlugin));
   router.get("/v1/integrations/discover", withDatabase(handleDiscoverResources));
   router.post("/v1/integrations/:providerKey/approval", withDatabase(handleSetIntegrationApproval));
   router.get("/v1/income/opportunities", withDatabase(handleListIncomeOpportunities));
