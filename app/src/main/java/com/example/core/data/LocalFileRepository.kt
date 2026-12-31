@@ -159,11 +159,11 @@ class LocalFileRepository(private val context: Context) {
     }
 
     /** Search extracted text sidecars locally; originals and extracted text never leave the device. */
-    suspend fun searchLocalKnowledge(query: String, limit: Int = 5): List<LocalFileMatch> = withContext(Dispatchers.IO) {
+    suspend fun searchLocalKnowledge(query: String, limit: Int = 5, onlyFileNames: Set<String>? = null): List<LocalFileMatch> = withContext(Dispatchers.IO) {
         val terms = query.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 2 }.distinct().take(24)
         if (terms.isEmpty()) return@withContext emptyList()
-        dao.getAll().mapNotNull { entity ->
+        dao.getAll().filter { onlyFileNames == null || it.displayName in onlyFileNames }.mapNotNull { entity ->
             val original = Uri.parse(entity.uriString).path?.let(::File) ?: return@mapNotNull null
             val sidecar = File(original.parentFile, original.name + ".acitext")
             if (!sidecar.isFile) return@mapNotNull null
