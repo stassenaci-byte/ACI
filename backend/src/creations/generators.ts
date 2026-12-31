@@ -727,7 +727,7 @@ function build3dMesh(shape: NonNullable<ArtifactGenerationSpec["shape"]>): Mesh 
 function infer3dShape(spec: ArtifactGenerationSpec): NonNullable<ArtifactGenerationSpec["shape"]> {
   const prompt = `${spec.title} ${spec.body ?? ""}`.toLowerCase();
   const options = ["octahedron","sphere","torus","pyramid","cylinder","tower","cone","cube"] as const;
-  return options.find((shape) => new RegExp("\\\\b" + shape + "\\\\b").test(prompt)) ?? "cube";
+  return options.find((shape) => new RegExp("\\b" + shape + "\\b").test(prompt)) ?? "cube";
 }
 
 function generateObj(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
