@@ -7,6 +7,7 @@ import {
 } from "../drive/client.js";
 import { ingestDriveFileForProcessing } from "../drive/ingestion.js";
 import type { InferencePart } from "./provider.js";
+import { prepareUploadedFileGrounding } from "./uploaded-file-grounding.js";
 
 export interface DriveGroundingInput {
   slotIndex: number;
@@ -28,6 +29,7 @@ export async function prepareDriveGroundingContext(
   options: {
     driveContext?: DriveGroundingInput | null;
     attachedFileNames?: string[];
+    uploadedFileIds?: string[];
     fetchImpl?: typeof fetch;
   }
 ): Promise<PreparedGroundingContext> {
@@ -117,6 +119,13 @@ export async function prepareDriveGroundingContext(
           textBlocks.join("\n\n---\n\n"),
       });
     }
+  }
+
+  if (options.uploadedFileIds?.length) {
+    const uploaded = await prepareUploadedFileGrounding(env, ownerId, options.uploadedFileIds);
+    contextParts.push(...uploaded.contextParts);
+    sources.push(...uploaded.sources);
+    warnings.push(...uploaded.warnings);
   }
 
   for (const name of options.attachedFileNames ?? []) {
