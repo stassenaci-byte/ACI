@@ -35,7 +35,7 @@ test("Android build status matches the exact creation ID and reports a running b
   assert.equal(result.status, "in_progress");
   assert.equal(result.runId, 77);
   assert.equal(result.artifactAvailable, false);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 });
 
 test("Android build status reports verified success without claiming an APK is downloadable", async () => {
