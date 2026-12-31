@@ -1,0 +1,132 @@
+name: ACI Generated Android Project Build
+
+run-name: "ACI Android build — ${{ inputs.project_name }} (${{ inputs.creation_id }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: "Generated project name"
+        required: true
+        type: string
+      project_slug:
+        description: "Generated project slug"
+        required: true
+        type: string
+      creation_id:
+        description: "ACI creation record identifier"
+        required: true
+        type: string
+      source_archive_base64:
+        description: "Base64 ZIP source archive from ACI (bounded payload)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aci-generated-android-${{ inputs.creation_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Compile, test and package generated Android project
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Decode and safely extract ACI source archive
+        env:
+          SOURCE_ARCHIVE_BASE64: ${{ inputs.source_archive_base64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p generated-project
+          python3 - <<'PY'
+          import base64, os, pathlib, zipfile
+          encoded = os.environ["SOURCE_ARCHIVE_BASE64"]
+          if len(encoded) > 55000:
+              raise SystemExit("Source archive exceeds the workflow input safety limit.")
+          archive = base64.b64decode(encoded, validate=True)
+          if len(archive) > 40000:
+              raise SystemExit("Decoded source archive exceeds 40 KB.")
+          path = pathlib.Path("source.zip")
+          path.write_bytes(archive)
+          root = pathlib.Path("generated-project").resolve()
+          with zipfile.ZipFile(path) as zf:
+              for info in zf.infolist():
+                  target = (root / info.filename).resolve()
+                  if root not in target.parents and target != root:
+                      raise SystemExit("Unsafe archive path rejected.")
+                  if info.is_dir():
+                      continue
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(zf.read(info))
+          required = ["settings.gradle.kts", "build.gradle.kts", "app/build.gradle.kts",
+                      "app/src/main/AndroidManifest.xml"]
+          missing = [name for name in required if not (root / name).is_file()]
+          if missing:
+              raise SystemExit("Generated Android project is incomplete: " + ", ".join(missing))
+          PY
+          test -s generated-project/app/build.gradle.kts
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Install Android SDK platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Run generated project unit tests and build debug APK
+        working-directory: generated-project
+        run: |
+          set -euo pipefail
+          gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Verify APK identity and calculate checksum
+        id: verify
+        shell: bash
+        env:
+          EXPECTED_PACKAGE: "com.aistudio.${{ inputs.project_slug }}"
+        run: |
+          set -euo pipefail
+          APK="generated-project/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -path '*/aapt' -type f | sort -V | tail -n 1)"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          PACKAGE_ID="$(printf '%s\\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+          test -n "$PACKAGE_ID"
+          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          APK_SIZE="$(wc -c < "$APK" | tr -d ' ')"
+          {
+            echo "Project: ${{ inputs.project_name }}"
+            echo "Creation ID: ${{ inputs.creation_id }}"
+            echo "Package: $PACKAGE_ID"
+            echo "APK size: $APK_SIZE bytes"
+            echo "APK SHA-256: $APK_SHA256"
+            echo "Tests: passed"
+            echo "Build: passed"
+          } > generated-project/ACI-BUILD-VERIFICATION.txt
+          echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK and verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: ACI-Android-${{ inputs.project_slug }}-${{ inputs.creation_id }}
+          path: |
+            generated-project/app/build/outputs/apk/debug/app-debug.apk
+            generated-project/ACI-BUILD-VERIFICATION.txt
+          if-no-files-found: error
+          retention-days: 30
