@@ -106,13 +106,45 @@ export async function runOpportunityMonitorCycle(
   // Track titles seen in this batch for cross-platform duplicate detection
   const seenTitles = new Set<string>();
 
-  for (const adapterView of liveAdapters) {
-    const adapter = getOpportunityPlatformAdapter(adapterView.platform_key);
-    if (!adapter?.fetchListings) continue;
-    sourcesChecked++;
-    try {
-      const result = await adapter.fetchListings(fetchImpl, 25);
-      fetchedCount += result.items.length;
+  // Fetch independent public feeds concurrently, but keep D1 writes ordered below.
+  // This reduces discovery latency without introducing write races in owner-scoped
+  // deduplication, notification creation, or per-platform health state.
+  const adapterFetches = await Promise.all(
+    liveAdapters.map(async (adapterView) => {
+      const adapter = getOpportunityPlatformAdapter(adapterView.platform_key);
+      if (!adapter?.fetchListings) return null;
+      try {
+        const result = await adapter.fetchListings(fetchImpl, 25);
+        return { adapterView, result, error: null as string | null };
+      } catch (err) {
+        return {
+          adapterView,
+          result: null,
+          error: err instanceof Error ? err.message : "Adapter fetch error",
+        };
+      }
+    })
+  );
+
+  sourcesChecked = adapterFetches.filter((entry) => entry !== null).length;
+
+  for (const fetched of adapterFetches) {
+    if (!fetched) continue;
+    const { adapterView, result, error } = fetched;
+    if (error || !result) {
+      const msg = error ?? "Adapter returned no result.";
+      errors.push(`${adapterView.platform_key}: ${msg}`);
+      await upsertPlatformAdapterConfig(
+        env.DB,
+        ownerId,
+        adapterView.platform_key,
+        { last_checked_at: startedAt, last_error: msg },
+        startedAt
+      );
+      continue;
+    }
+
+    fetchedCount += result.items.length;
 
       for (const raw of result.items) {
         const fingerprint = await computeOpportunityFingerprint({
@@ -255,20 +287,6 @@ export async function runOpportunityMonitorCycle(
         },
         startedAt
       );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Adapter fetch error";
-      errors.push(`${adapterView.platform_key}: ${msg}`);
-      await upsertPlatformAdapterConfig(
-        env.DB,
-        ownerId,
-        adapterView.platform_key,
-        {
-          last_checked_at: startedAt,
-          last_error: msg,
-        },
-        startedAt
-      );
-    }
   }
 
   // Flag saved/in-progress listings expiring within 24 hours
