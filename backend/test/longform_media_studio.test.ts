@@ -20,6 +20,8 @@ test("long-form timeline supports 90-minute productions without slowing or repea
   assert.equal(plan.scenes.at(-1)?.end_ms, 5_400_000);
   assert.equal(plan.voice_mode, "recorded_user_voice");
   assert.ok(plan.scenes.every((scene) => scene.end_ms > scene.start_ms));
+  assert.ok(plan.scenes.some((scene) => scene.narration_word_count > 0));
+  assert.ok(plan.subtitle_preview_srt.includes("Narrator:"));
   assert.ok(plan.realism_checks.some((item) => item.includes("time-stretch")));
   assert.equal(plan.rendered_video_included, false);
 });
@@ -36,5 +38,6 @@ test("long-form timeline balances unpunctuated scripts across scenes", () => {
   const script = Array.from({ length: 16_000 }, (_, index) => `trading concept ${index + 1}`).join(" ");
   const plan = buildLongFormVideoPlan({ title: "Continuous source transcript", script, durationSeconds: 5_400 });
   assert.ok(plan.scenes.filter((scene) => scene.narration_word_count > 0).length > 150);
+  assert.ok(plan.scenes.reduce((total, scene) => total + scene.narration_word_count, 0) >= 16_000);
   assert.ok(plan.scenes.every((scene) => scene.end_ms > scene.start_ms));
 });
