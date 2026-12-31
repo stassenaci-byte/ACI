@@ -323,6 +323,19 @@ class AciViewModel(
         }
     )
 
+    private val composioController = ComposioController(
+        gateway = gateway,
+        scope = viewModelScope,
+        effectiveSettings = ::effectiveSettings,
+        onNotice = { msg -> _uiNotice.value = msg },
+        onPendingOAuthUrl = { url -> _pendingOAuthUrl.value = url },
+        onRequireSignedOutState = {
+            if (_ownerAuthState.value !is OwnerAuthState.Authenticating) {
+                _ownerAuthState.value = OwnerAuthState.SignedOut
+            }
+        }
+    )
+
     private val _selectedChatProvider = MutableStateFlow("auto")
     val selectedChatProvider: StateFlow<String> = _selectedChatProvider.asStateFlow()
 
@@ -350,6 +363,7 @@ class AciViewModel(
     val imageStudioState = imageStudioController.state
     val opportunityState = opportunityController.state
     val intelligenceHubState: StateFlow<IntelligenceHubState> = intelligenceHubController.state
+    val composioState: StateFlow<ComposioUiState> = composioController.state
     val aiUsage = imageStudioController.aiUsage
     val isLoadingAiUsage = imageStudioController.isLoadingAiUsage
     val isSavingAiSettings = imageStudioController.isSavingAiSettings
@@ -1820,6 +1834,36 @@ class AciViewModel(
     fun updateScaffoldGoal(value: String) = intelligenceHubController.updateScaffoldGoal(value)
     fun updateScaffoldTemplate(template: String) = intelligenceHubController.updateScaffoldTemplate(template)
     fun runHubScaffold() = intelligenceHubController.scaffold()
+
+    fun selectComposioTab(tab: ComposioTab) = composioController.selectTab(tab)
+    fun refreshComposioAll() = composioController.refreshAll()
+    fun updateComposioSearchQuery(value: String) = composioController.updateSearchQuery(value)
+    fun searchComposioToolkits(loadMore: Boolean = false) = composioController.searchToolkits(loadMore)
+    fun triggerComposioSync(resumeFromCursor: Boolean = false) = composioController.triggerCatalogSync(resumeFromCursor)
+    fun openComposioToolkit(slug: String) = composioController.openToolkitDetail(slug)
+    fun closeComposioToolkit() = composioController.clearSelectedToolkit()
+    fun inspectComposioTool(tool: com.example.core.network.ComposioToolDto) = composioController.inspectTool(tool)
+    fun inspectComposioDiscovered(action: com.example.core.network.ComposioDiscoveredActionDto) =
+        composioController.inspectDiscoveredTool(
+            slug = action.slug,
+            toolkitSlug = action.toolkitSlug,
+            name = action.name,
+            description = action.description,
+            riskLevel = action.riskLevel,
+            requiredParams = action.requiredParams,
+            optionalParams = action.optionalParams,
+            authRequired = action.authRequired
+        )
+    fun closeComposioTool() = composioController.clearSelectedTool()
+    fun updateComposioActionArguments(json: String) = composioController.updateActionArgumentsJson(json)
+    fun setComposioOwnerApproved(approved: Boolean) = composioController.setOwnerApprovedExecution(approved)
+    fun executeSelectedComposioTool() = composioController.executeSelectedTool()
+    fun updateComposioDiscoverQuery(query: String) = composioController.updateDiscoverQuery(query)
+    fun runComposioDiscover() = composioController.runDiscover()
+    fun refreshComposioAccounts(syncRemote: Boolean = false) = composioController.refreshAccounts(syncRemote)
+    fun connectComposioToolkit(slug: String) = composioController.initiateAccountConnection(slug)
+    fun disconnectComposioAccount(accountId: String) = composioController.disconnectAccount(accountId)
+    fun refreshComposioAudit() = composioController.refreshAudit()
 
     fun consumePendingOAuthUrl() {
         _pendingOAuthUrl.value = null

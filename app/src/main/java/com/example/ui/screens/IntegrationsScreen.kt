@@ -73,6 +73,7 @@ fun IntegrationsScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToMicroworker: () -> Unit = {},
     onNavigateToOpportunities: () -> Unit = {},
+    onNavigateToComposio: () -> Unit = {},
     aiUsage: AiUsageSummary = AiUsageSummary(),
     isLoadingAiUsage: Boolean = false,
     isSavingAiSettings: Boolean = false,
@@ -161,6 +162,14 @@ fun IntegrationsScreen(
                                 .testTag("integrations_hub_opportunities")
                         ) {
                             Text("Opportunities (Worker-Side)")
+                        }
+                        OutlinedButton(
+                            onClick = onNavigateToComposio,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("integrations_hub_composio")
+                        ) {
+                            Text("Composio Connectors")
                         }
                     }
                 }

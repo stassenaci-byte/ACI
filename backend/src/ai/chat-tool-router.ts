@@ -37,6 +37,7 @@ import {
   formatCapabilityReportText,
   type CapabilitySnapshot,
 } from "./capability-registry.js";
+import { discoverComposioCapabilities } from "./composio-intelligence.js";
 
 export interface ChatRetrievedImage {
   id: string;
@@ -639,6 +640,50 @@ export async function routeAndExecuteChatTools(params: {
         summary: msg,
       });
       contextSections.push(`TOOL RESULT — self_improvement.inspect (status: error): ${msg}`);
+    }
+  }
+
+  // 5. Read-only Composio connector & action capability discovery (never auto-connects or mutates external accounts)
+  const isComposioDiscoveryIntent =
+    /\b(composio|connector|connectors|integration|integrations|plugin|plugins|spreadsheet|google sheets|excel|airtable|slack|discord|notion|hubspot|salesforce|jira|linear|asana|trello|stripe|outlook|gmail|calendar|telegram|whatsapp|external app|connect my|which tool|which app)\b/i.test(
+      prompt
+    ) && !/\bgoogle drive\b/i.test(prompt);
+
+  if (isComposioDiscoveryIntent) {
+    try {
+      const discovery = await discoverComposioCapabilities(env.DB, ownerId, prompt, { limit: 6 });
+      const actionLines = discovery.matching_actions.map(
+        (a) =>
+          `- ${a.slug} (${a.toolkit_slug}, risk=${a.risk_level}, auth=${a.account_status}, approval_required=${a.approval_required}): required=[${a.required_params.join(", ")}] — ${a.description.slice(0, 120)}`
+      );
+      const toolkitLines = discovery.matching_toolkits.map(
+        (tk) => `- ${tk.slug} (${tk.name}, ${tk.tools_count} actions, status=${tk.account_status})`
+      );
+      toolInvocations.push({
+        tool: "composio.discover",
+        status: "ok",
+        summary: `Discovered ${discovery.matching_toolkits.length} toolkit(s) and ${discovery.matching_actions.length} action(s) from the indexed Composio catalogue (read-only).`,
+      });
+      contextSections.push(
+        [
+          "TOOL RESULT — composio.discover (status: ok, indexed D1 catalogue):",
+          toolkitLines.length > 0
+            ? `Matching Toolkits:\n${toolkitLines.join("\n")}`
+            : "Matching Toolkits: none indexed for this query yet.",
+          actionLines.length > 0
+            ? `Matching Actions:\n${actionLines.join("\n")}`
+            : "Matching Actions: none indexed for this query yet.",
+          "Safety: NEVER claim an external account is connected unless status=connected above. NEVER auto-connect accounts or execute mutating actions without explicit owner approval via /v1/composio/execute.",
+        ].join("\n")
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Composio discovery unavailable.";
+      toolInvocations.push({
+        tool: "composio.discover",
+        status: "unavailable",
+        error_code: "COMPOSIO_CATALOG_UNAVAILABLE",
+        summary: msg,
+      });
     }
   }
 

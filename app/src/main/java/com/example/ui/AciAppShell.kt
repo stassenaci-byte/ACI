@@ -66,6 +66,7 @@ import com.example.core.model.DriveSlotStatus
 import com.example.core.model.OwnerAuthState
 import com.example.ui.components.AciTopBar
 import com.example.ui.components.ActiveTaskBanner
+import com.example.ui.screens.ComposioScreen
 import com.example.ui.screens.CreationsScreen
 import com.example.ui.screens.DrawingStudioScreen
 import com.example.ui.screens.FilesScreen
@@ -103,6 +104,7 @@ object AciRoutes {
     const val ROUTE_IMAGES = "images"
     const val ROUTE_OPPORTUNITIES = "opportunities"
     const val ROUTE_INTELLIGENCE = "intelligence"
+    const val ROUTE_COMPOSIO = "composio"
 }
 
 private data class TopLevelDestination(
@@ -167,7 +169,8 @@ fun AciAppShell(viewModel: AciViewModel) {
         currentRoute == AciRoutes.ROUTE_DRAWING ||
         currentRoute == AciRoutes.ROUTE_IMAGES ||
         currentRoute == AciRoutes.ROUTE_OPPORTUNITIES ||
-        currentRoute == AciRoutes.ROUTE_INTELLIGENCE
+        currentRoute == AciRoutes.ROUTE_INTELLIGENCE ||
+        currentRoute == AciRoutes.ROUTE_COMPOSIO
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -211,6 +214,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val imageStudioState by viewModel.imageStudioState.collectAsStateWithLifecycle()
     val opportunityState by viewModel.opportunityState.collectAsStateWithLifecycle()
     val intelligenceHubState by viewModel.intelligenceHubState.collectAsStateWithLifecycle()
+    val composioState by viewModel.composioState.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(opportunityState.alerts) {
         if (opportunityState.alerts.any { !it.isRead }) {
             com.example.core.notifications.OpportunityNotifier.dispatchNewAlerts(context, opportunityState.alerts)
@@ -285,6 +289,11 @@ fun AciAppShell(viewModel: AciViewModel) {
         viewModel.refreshHubSpecialists()
     }
 
+    fun openComposio() {
+        navController.navigate(AciRoutes.ROUTE_COMPOSIO) { launchSingleTop = true }
+        viewModel.refreshComposioAll()
+    }
+
     val topTitle = when (currentRoute) {
         AciRoutes.ROUTE_HOME -> "ACI"
         AciRoutes.ROUTE_FILES -> stringResource(R.string.nav_files)
@@ -301,6 +310,7 @@ fun AciAppShell(viewModel: AciViewModel) {
         AciRoutes.ROUTE_IMAGES -> stringResource(R.string.nav_images)
         AciRoutes.ROUTE_OPPORTUNITIES -> stringResource(R.string.nav_opportunities)
         AciRoutes.ROUTE_INTELLIGENCE -> stringResource(R.string.nav_intelligence)
+        AciRoutes.ROUTE_COMPOSIO -> stringResource(R.string.nav_composio)
         else -> "ACI"
     }
 
@@ -735,6 +745,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onNavigateToSettings = { openSettings() },
                                 onNavigateToMicroworker = { openMicroworker() },
                                 onNavigateToOpportunities = { openOpportunities() },
+                                onNavigateToComposio = { openComposio() },
                                 aiUsage = aiUsage,
                                 isLoadingAiUsage = isLoadingAiUsage,
                                 isSavingAiSettings = isSavingAiSettings,
@@ -903,6 +914,33 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onScaffoldGoalChange = viewModel::updateScaffoldGoal,
                                 onScaffoldTemplateChange = viewModel::updateScaffoldTemplate,
                                 onScaffoldProject = viewModel::runHubScaffold,
+                                onNavigateToSettings = { openSettings() }
+                            )
+                        }
+
+                        composable(AciRoutes.ROUTE_COMPOSIO) {
+                            ComposioScreen(
+                                connectionState = connectionState,
+                                state = composioState,
+                                onSelectTab = viewModel::selectComposioTab,
+                                onRefreshAll = viewModel::refreshComposioAll,
+                                onSearchQueryChange = viewModel::updateComposioSearchQuery,
+                                onSearchToolkits = viewModel::searchComposioToolkits,
+                                onTriggerSync = viewModel::triggerComposioSync,
+                                onOpenToolkit = viewModel::openComposioToolkit,
+                                onCloseToolkit = viewModel::closeComposioToolkit,
+                                onInspectTool = viewModel::inspectComposioTool,
+                                onInspectDiscovered = viewModel::inspectComposioDiscovered,
+                                onCloseTool = viewModel::closeComposioTool,
+                                onActionArgumentsChange = viewModel::updateComposioActionArguments,
+                                onOwnerApprovedChange = viewModel::setComposioOwnerApproved,
+                                onExecuteSelectedTool = viewModel::executeSelectedComposioTool,
+                                onDiscoverQueryChange = viewModel::updateComposioDiscoverQuery,
+                                onRunDiscover = viewModel::runComposioDiscover,
+                                onRefreshAccounts = viewModel::refreshComposioAccounts,
+                                onConnectToolkit = viewModel::connectComposioToolkit,
+                                onDisconnectAccount = viewModel::disconnectComposioAccount,
+                                onRefreshAudit = viewModel::refreshComposioAudit,
                                 onNavigateToSettings = { openSettings() }
                             )
                         }

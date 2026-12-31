@@ -42,6 +42,10 @@ import { createCreationWithVersion } from "../db/creations.js";
 import { saveCreationArtifactD1 } from "../db/creation-artifacts.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
 import { dispatchGeneratedAndroidBuild } from "../creations/github-android-build.js";
+import {
+  createComposioDiscoveryCognitiveEngine,
+  createComposioExecuteCognitiveEngine,
+} from "./composio-intelligence.js";
 
 export function createEcosystemCognitiveEngines(
   env: Env,
@@ -254,6 +258,8 @@ export function createEcosystemCognitiveEngines(
     specialistsEngine,
     projectScaffolderEngine,
     androidCreationEngine,
+    createComposioDiscoveryCognitiveEngine(env),
+    createComposioExecuteCognitiveEngine(env, { fetchImpl }),
     ...createImprovementCognitiveEngines(env, { fetchImpl }),
   ];
 }

@@ -209,6 +209,20 @@ import { handleScienceAnalyze } from "./routes/science.js";
 import { handleCompileSubtitles, handleMediaPlan } from "./routes/media.js";
 import { handleAnalyzeMovieFrames, handleUnderstandMovie } from "./routes/movie-understanding.js";
 import { handleExecuteCognitiveGoal, handleListCognitiveEngines } from "./routes/cognitive.js";
+import {
+  handleComposioStatus,
+  handleComposioSync,
+  handleDisconnectComposioAccount,
+  handleDiscoverComposio,
+  handleExecuteComposio,
+  handleGetComposioTool,
+  handleGetComposioToolkit,
+  handleInitiateComposioAccount,
+  handleListComposioAccounts,
+  handleListComposioAudit,
+  handleListComposioToolkits,
+  handleRefreshComposioAccounts,
+} from "./routes/composio-catalog.js";
 import { acquireSchedulerLease, releaseSchedulerLease } from "./ai/scheduler-lease.js";
 
 function withDatabase(handler: RouteHandler): RouteHandler {
@@ -334,6 +348,21 @@ export function createWorkerRouter(): Router {
   router.get("/v1/integrations", withDatabase(handleListIntegrations));
   router.get("/v1/integrations/discover", withDatabase(handleDiscoverResources));
   router.post("/v1/integrations/:providerKey/approval", withDatabase(handleSetIntegrationApproval));
+
+  // Composio connector catalogue, incremental sync, controlled account auth & approval-gated execution
+  // Static routes (/accounts/refresh, /accounts/initiate) precede parameterized /accounts/:id/disconnect.
+  router.get("/v1/composio/status", withDatabase(handleComposioStatus));
+  router.post("/v1/composio/sync", withDatabase(handleComposioSync));
+  router.get("/v1/composio/toolkits", withDatabase(handleListComposioToolkits));
+  router.get("/v1/composio/toolkits/:slug", withDatabase(handleGetComposioToolkit));
+  router.get("/v1/composio/tools/:slug", withDatabase(handleGetComposioTool));
+  router.post("/v1/composio/discover", withDatabase(handleDiscoverComposio));
+  router.get("/v1/composio/accounts", withDatabase(handleListComposioAccounts));
+  router.post("/v1/composio/accounts/refresh", withDatabase(handleRefreshComposioAccounts));
+  router.post("/v1/composio/accounts/initiate", withDatabase(handleInitiateComposioAccount));
+  router.post("/v1/composio/accounts/:id/disconnect", withDatabase(handleDisconnectComposioAccount));
+  router.post("/v1/composio/execute", withDatabase(handleExecuteComposio));
+  router.get("/v1/composio/audit", withDatabase(handleListComposioAudit));
   router.get("/v1/income/opportunities", withDatabase(handleListIncomeOpportunities));
   router.post("/v1/income/opportunities", withDatabase(handleCreateIncomeOpportunity));
   router.patch("/v1/income/opportunities/:opportunityId", withDatabase(handleUpdateIncomeOpportunity));

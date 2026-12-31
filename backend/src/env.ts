@@ -47,6 +47,9 @@ export interface Env {
   ACI_GH_TOKEN?: string;
   MICROWORKER_API_KEY?: string;
   MICROWORKER_API_BASE_URL?: string;
+  COMPOSIO_API_KEY?: string;
+  COMPOSIO_API_BASE_URL?: string;
+  COMPOSIO_DEFAULT_SYNC_MAX_PAGES?: string;
 
   // Optional secondary OpenAI-compatible endpoint (e.g., local Ollama/LM Studio or free-tier compatible API)
   OPENAI_COMPATIBLE_BASE_URL?: string;
@@ -66,6 +69,7 @@ export interface SecretStatus {
   bootstrapSecretConfigured: boolean;
   geminiConfigured: boolean;
   openaiConfigured: boolean;
+  composioConfigured: boolean;
 }
 
 export function inspectSecretStatus(env: Env): SecretStatus {
@@ -81,6 +85,7 @@ export function inspectSecretStatus(env: Env): SecretStatus {
   const hasBootstrap = Boolean(env.ACI_BOOTSTRAP_SECRET && env.ACI_BOOTSTRAP_SECRET.trim().length > 0);
   const hasGemini = Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim().length > 0);
   const hasOpenAi = Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim().length > 0);
+  const hasComposio = Boolean(env.COMPOSIO_API_KEY && env.COMPOSIO_API_KEY.trim().length > 0);
 
   return {
     tokenEncryptionConfigured: hasEncryptionKey,
@@ -88,6 +93,35 @@ export function inspectSecretStatus(env: Env): SecretStatus {
     bootstrapSecretConfigured: hasBootstrap,
     geminiConfigured: hasGemini,
     openaiConfigured: hasOpenAi,
+    composioConfigured: hasComposio,
+  };
+}
+
+export const DEFAULT_COMPOSIO_API_BASE_URL = "https://backend.composio.dev/api/v3";
+
+export function inspectComposioConfig(env: Env): {
+  configured: boolean;
+  baseUrl: string;
+  apiVersion: string;
+  defaultSyncMaxPages: number;
+  note: string;
+} {
+  const configured = Boolean(env.COMPOSIO_API_KEY && env.COMPOSIO_API_KEY.trim().length > 0);
+  const rawBase = env.COMPOSIO_API_BASE_URL?.trim();
+  const baseUrl = rawBase ? rawBase.replace(/\/+$/, "") : DEFAULT_COMPOSIO_API_BASE_URL;
+  const parsedPages = Number.parseInt(env.COMPOSIO_DEFAULT_SYNC_MAX_PAGES ?? "", 10);
+  const defaultSyncMaxPages = Number.isInteger(parsedPages)
+    ? Math.min(200, Math.max(1, parsedPages))
+    : 25;
+  const apiVersion = baseUrl.includes("/v3.1") ? "v3.1" : "v3";
+  return {
+    configured,
+    baseUrl,
+    apiVersion,
+    defaultSyncMaxPages,
+    note: configured
+      ? `Composio API key configured via Worker secret (${apiVersion}). Catalogue discovery never auto-connects external accounts.`
+      : "Not configured: set COMPOSIO_API_KEY via `wrangler secret put COMPOSIO_API_KEY` on the target Worker.",
   };
 }
 

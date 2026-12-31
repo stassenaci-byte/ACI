@@ -1405,6 +1405,69 @@ interface AciBackendApi {
     suspend fun runReasoningAnalyze(
         @Body request: ReasoningAnalyzeRequestDto
     ): Response<ResponseBody>
+
+    // Composio connector catalogue, discovery, controlled account auth & approval-gated execution
+    @GET("v1/composio/status")
+    suspend fun getComposioStatus(): Response<ComposioStatusResponseDto>
+
+    @POST("v1/composio/sync")
+    suspend fun syncComposioCatalog(
+        @Body request: ComposioSyncRequestDto = ComposioSyncRequestDto()
+    ): Response<ComposioSyncResponseDto>
+
+    @GET("v1/composio/toolkits")
+    suspend fun listComposioToolkits(
+        @Query("search") search: String? = null,
+        @Query("category") category: String? = null,
+        @Query("limit") limit: Int = 30,
+        @Query("offset") offset: Int = 0
+    ): Response<ComposioToolkitsPageResponseDto>
+
+    @GET("v1/composio/toolkits/{slug}")
+    suspend fun getComposioToolkitDetail(
+        @Path("slug") slug: String,
+        @Query("search") search: String? = null,
+        @Query("limit") limit: Int = 40,
+        @Query("offset") offset: Int = 0
+    ): Response<ComposioToolkitDetailResponseDto>
+
+    @GET("v1/composio/tools/{slug}")
+    suspend fun getComposioToolRaw(
+        @Path("slug") slug: String
+    ): Response<ResponseBody>
+
+    @POST("v1/composio/discover")
+    suspend fun discoverComposioCapabilities(
+        @Body request: ComposioDiscoverRequestDto
+    ): Response<ComposioDiscoverResponseDto>
+
+    @GET("v1/composio/accounts")
+    suspend fun listComposioAccounts(
+        @Query("toolkit_slug") toolkitSlug: String? = null
+    ): Response<ComposioAccountsListResponseDto>
+
+    @POST("v1/composio/accounts/refresh")
+    suspend fun refreshComposioAccounts(): Response<ComposioAccountsListResponseDto>
+
+    @POST("v1/composio/accounts/initiate")
+    suspend fun initiateComposioAccount(
+        @Body request: ComposioInitiateAccountRequestDto
+    ): Response<ComposioInitiateAccountResponseDto>
+
+    @POST("v1/composio/accounts/{id}/disconnect")
+    suspend fun disconnectComposioAccount(
+        @Path("id") id: String
+    ): Response<ResponseBody>
+
+    @POST("v1/composio/execute")
+    suspend fun executeComposioActionRaw(
+        @Body body: RequestBody
+    ): Response<ResponseBody>
+
+    @GET("v1/composio/audit")
+    suspend fun listComposioAudit(
+        @Query("limit") limit: Int = 30
+    ): Response<ComposioAuditListResponseDto>
 }
 
 
