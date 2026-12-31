@@ -798,7 +798,8 @@ function generateComposedWav(spec: ArtifactGenerationSpec): { bytes: Uint8Array;
 function generateWav(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
   const sampleRate = 22050;
   const prompt = `${spec.title} ${spec.body ?? ""}`.toLowerCase();
-  const style = spec.audioStyle ?? (/\\b(music|composition|compose|melody|song)\\b/.test(prompt) ? "composition" : "chime");
+  const wantsComposition = ["music", "composition", "compose", "melody", "song"].some((word) => prompt.includes(word));
+  const style = spec.audioStyle ?? (wantsComposition ? "composition" : "chime");
   if (style === "composition") return generateComposedWav(spec);
   const durationSec = style === "melody" ? 2.4 : 1.5;
   const numSamples = Math.floor(sampleRate * durationSec);
