@@ -42,7 +42,7 @@ interface AciDependencies {
 
     suspend fun updateStagedFileSyncState(id: String, syncState: FileSyncState) {}
 
-    suspend fun searchLocalKnowledge(query: String, limit: Int, onlyFileNames: Set<String>): List<com.example.core.data.LocalFileMatch> = emptyList()
+    suspend fun searchLocalKnowledge(query: String, limit: Int, onlyFileNames: Set<String>): List<com.example.core.data.LocalFileMatch> = emptyList()\n    suspend fun readLocalKnowledge(fileNames: Set<String>, maxChars: Int): List<com.example.core.data.LocalFileDocument> = emptyList()
 }
 
 /**
