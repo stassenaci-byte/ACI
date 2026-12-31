@@ -38,7 +38,6 @@ import com.example.core.audio.rememberAciTtsPlayer
 import com.example.core.audio.AciVoiceRecorder
 import com.example.core.audio.VoiceSampleInfo
 import com.example.core.audio.VoiceVaultRepository
-import com.example.ui.components.AciCard
 
 @Composable
 fun VoiceIdentityCard(modifier: Modifier = Modifier) {
