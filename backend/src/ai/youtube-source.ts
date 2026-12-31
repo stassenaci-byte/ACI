@@ -18,7 +18,7 @@ export function parseYouTubeVideoId(raw: string): string {
   try { url = new URL(raw.trim()); } catch { throw new Error("Enter a valid YouTube video URL."); }
   if (url.protocol !== "https:") throw new Error("Use a secure HTTPS YouTube link.");
   if (url.username || url.password || url.port) throw new Error("YouTube URL must not contain credentials or a custom port.");
-  const host = url.hostname.toLowerCase().replace(/^www\\./, "");
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
   if (!["youtube.com","m.youtube.com","youtu.be","youtube-nocookie.com","www.youtube-nocookie.com"].includes(host)) {
     throw new Error("Only YouTube video URLs are supported.");
   }
