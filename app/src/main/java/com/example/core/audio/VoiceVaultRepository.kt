@@ -42,15 +42,23 @@ class VoiceVaultRepository(context: Context) {
         val target = File(directory, "${id}.acivoice")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        DataOutputStream(BufferedOutputStream(FileOutputStream(target))).use { output ->
-            output.writeInt(cipher.iv.size)
-            output.write(cipher.iv)
-            CipherOutputStream(output, cipher).use { encrypted ->
-                FileInputStream(recording).use { input -> input.copyTo(encrypted) }
+        try {
+            DataOutputStream(BufferedOutputStream(FileOutputStream(target))).use { output ->
+                output.writeInt(cipher.iv.size)
+                output.write(cipher.iv)
+                CipherOutputStream(output, cipher).use { encrypted ->
+                    FileInputStream(recording).use { input -> input.copyTo(encrypted) }
+                }
             }
+            require(target.isFile && target.length() > cipher.iv.size + 4L) {
+                "Encrypted voice sample was not written completely."
+            }
+            recording.delete()
+            return VoiceSampleInfo(id, target.length(), target.lastModified())
+        } catch (error: Throwable) {
+            target.delete()
+            throw error
         }
-        recording.delete()
-        return VoiceSampleInfo(id, target.length(), target.lastModified())
     }
 
     fun decryptForPlayback(id: String): File {
