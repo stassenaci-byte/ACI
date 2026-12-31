@@ -180,6 +180,7 @@ fun AciAppShell(viewModel: AciViewModel) {
     val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
     val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
     val movieAnalysisState by viewModel.movieAnalysisState.collectAsStateWithLifecycle()
+    val youtubeImportState by viewModel.youtubeImportState.collectAsStateWithLifecycle()
     val turns by viewModel.conversationTurns.collectAsStateWithLifecycle()
     val promptDraft by viewModel.promptDraft.collectAsStateWithLifecycle()
     val attachedFileIds by viewModel.attachedFileIds.collectAsStateWithLifecycle()
@@ -515,7 +516,9 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onDownloadRemoteFile = viewModel::downloadRemoteFileToStage,
                                 onDeleteRemoteFile = viewModel::deleteRemoteFile,
                                 movieAnalysisState = movieAnalysisState,
-                                onAnalyseMovie = viewModel::analyseMovie
+                                onAnalyseMovie = viewModel::analyseMovie,
+                                youtubeImportState = youtubeImportState,
+                                onImportYouTubeCaptions = viewModel::importYouTubeCaptions
                             )
                         }
 
