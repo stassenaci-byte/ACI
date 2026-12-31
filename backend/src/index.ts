@@ -497,6 +497,7 @@ export async function runScheduledTick(
   const canStartMoreWork = (): boolean => Date.now() + workLimits.reserveMs < deadlineAt;
   const outcomes: Record<string, "completed" | "idle" | "failed"> = {};
   const phaseReports: Record<string, unknown> = {};
+  const deferredPhases: string[] = [];
   const audit = async (
     eventType: string,
     summary: string,
@@ -534,6 +535,7 @@ export async function runScheduledTick(
   ): Promise<void> => {
     if (!canStartMoreWork()) {
       outcomes[name] = "idle";
+      deferredPhases.push(name);
       await audit("scheduler_phase_deferred", `ACI scheduler phase '${name}' deferred to the next checkpoint to preserve execution headroom.`, "info", {
         phase: name,
         remaining_budget_ms: Math.max(0, deadlineAt - Date.now()),
@@ -567,6 +569,9 @@ export async function runScheduledTick(
           }
         }
         phaseReports[name] = summary;
+        if (typeof report.budget_deferred_count === "number" && report.budget_deferred_count > 0) {
+          deferredPhases.push(name);
+        }
       } else {
         phaseReports[name] = null;
       }
@@ -600,6 +605,7 @@ export async function runScheduledTick(
     for (let step = 0; step < maxMissionStepsPerTick; step += 1) {
       if (!canStartMoreWork()) {
         if (steps.length === 0) outcomes.mission = "idle";
+        deferredPhases.push("mission");
         break;
       }
       const result = await runMissionSchedulerStep(env, ownerId, active.id, {
@@ -642,9 +648,7 @@ export async function runScheduledTick(
   );
 
   const failed = Object.values(outcomes).filter((status) => status === "failed").length;
-  const deferred = Object.entries(outcomes)
-    .filter(([, status]) => status === "idle")
-    .map(([phase]) => phase);
+  const deferred = Array.from(new Set(deferredPhases));
   await audit(
     failed > 0
       ? "scheduler_tick_completed_with_errors"
