@@ -143,29 +143,144 @@ export function scaffoldSoftwareProject(params: {
       )
     );
   } else if (params.template === "android_compose") {
+    const packagePath = pkgId.replace(/\\./g, "/");
+    const appLabel = projectName.replace(/[<>&"]/g, "");
     architecture = {
-      entrypoint: `app/src/main/java/${pkgId.replace(/\./g, "/")}/MainActivity.kt`,
+      entrypoint: `app/src/main/java/${packagePath}/MainActivity.kt`,
       layers: ["ui_compose", "state_viewmodel", "unit_tests"],
       runtime: "Android Kotlin + Jetpack Compose + Material 3",
       zero_cost_compatible: true,
     };
-    verificationSteps = ["./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon"];
+    verificationSteps = ["gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon"];
     files.push(
-      makeFile(
-        `app/src/main/java/${pkgId.replace(/\./g, "/")}/${pascal}State.kt`,
-        "source",
-        `package ${pkgId}\n\ndata class ${pascal}UiState(\n    val title: String = ${JSON.stringify(projectName)},\n    val summary: String = ${JSON.stringify(goal)},\n    val items: List<String> = emptyList(),\n    val errorMessage: String? = null\n)\n\nfun validateNewItem(raw: String): Result<String> {\n    val trimmed = raw.trim()\n    return when {\n        trimmed.isEmpty() -> Result.failure(IllegalArgumentException("Item cannot be empty."))\n        trimmed.length > 200 -> Result.failure(IllegalArgumentException("Item exceeds 200 characters."))\n        else -> Result.success(trimmed)\n    }\n}\n`
-      ),
-      makeFile(
-        `app/src/main/java/${pkgId.replace(/\./g, "/")}/${pascal}Screen.kt`,
-        "source",
-        `package ${pkgId}\n\nimport androidx.compose.foundation.layout.Arrangement\nimport androidx.compose.foundation.layout.Column\nimport androidx.compose.foundation.layout.fillMaxSize\nimport androidx.compose.foundation.layout.padding\nimport androidx.compose.material3.MaterialTheme\nimport androidx.compose.material3.Scaffold\nimport androidx.compose.material3.Text\nimport androidx.compose.runtime.Composable\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.unit.dp\n\n@Composable\nfun ${pascal}Screen(state: ${pascal}UiState) {\n    Scaffold { padding ->\n        Column(\n            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),\n            verticalArrangement = Arrangement.spacedBy(12.dp)\n        ) {\n            Text(text = state.title, style = MaterialTheme.typography.headlineSmall)\n            Text(text = state.summary, style = MaterialTheme.typography.bodyMedium)\n        }\n    }\n}\n`
-      ),
-      makeFile(
-        `app/src/test/java/${pkgId.replace(/\./g, "/")}/${pascal}StateTest.kt`,
-        "test",
-        `package ${pkgId}\n\nimport org.junit.Assert.assertEquals\nimport org.junit.Assert.assertTrue\nimport org.junit.Test\n\nclass ${pascal}StateTest {\n    @Test\n    fun validateNewItemRejectsBlankAndTrimsValidInput() {\n        assertTrue(validateNewItem("   ").isFailure)\n        assertEquals("Task A", validateNewItem("  Task A  ").getOrNull())\n    }\n}\n`
-      )
+      makeFile("settings.gradle.kts", "config", `pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = "${projectName.replace(/["\\\\]/g, "")}"
+include(":app")
+`),
+      makeFile("build.gradle.kts", "config", `plugins {
+    id("com.android.application") version "8.9.2" apply false
+    id("org.jetbrains.kotlin.android") version "2.1.20" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
+}
+`),
+      makeFile("gradle.properties", "config", "org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8\\nandroid.useAndroidX=true\\nkotlin.code.style=official\\n"),
+      makeFile("app/build.gradle.kts", "config", `plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+android {
+    namespace = "${pkgId}"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "${pkgId}"
+        minSdk = 23
+        targetSdk = 35
+        versionCode = 1
+        versionName = "${version.replace(/[^0-9.]/g, "").slice(0, 20) || "0.1.0"}"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
+}
+`),
+      makeFile("app/src/main/AndroidManifest.xml", "config", `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="${appLabel}" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+`),
+      makeFile(`app/src/main/java/${packagePath}/MainActivity.kt`, "source", `package ${pkgId}
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MaterialTheme { Surface { ProjectScreen() } } }
+    }
+}
+
+@Composable
+private fun ProjectScreen() {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("${projectName.replace(/["\\\\]/g, "")}", style = MaterialTheme.typography.headlineMedium)
+        Text("${goal.replace(/["\\\\]/g, "").replace(/\\s+/g, " ")}", style = MaterialTheme.typography.bodyLarge)
+        Text("Created with ACI", style = MaterialTheme.typography.labelMedium)
+    }
+}
+`),
+      makeFile(`app/src/main/java/${packagePath}/${pascal}State.kt`, "source", `package ${pkgId}
+
+data class ${pascal}UiState(
+    val title: String = ${JSON.stringify(projectName)},
+    val summary: String = ${JSON.stringify(goal)},
+    val items: List<String> = emptyList(),
+    val errorMessage: String? = null
+)
+
+fun validateNewItem(raw: String): Result<String> {
+    val trimmed = raw.trim()
+    return when {
+        trimmed.isEmpty() -> Result.failure(IllegalArgumentException("Item cannot be empty."))
+        trimmed.length > 200 -> Result.failure(IllegalArgumentException("Item exceeds 200 characters."))
+        else -> Result.success(trimmed)
+    }
+}
+`),
+      makeFile(`app/src/test/java/${packagePath}/${pascal}StateTest.kt`, "test", `package ${pkgId}
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ${pascal}StateTest {
+    @Test
+    fun validateNewItemRejectsBlankAndTrimsValidInput() {
+        assertTrue(validateNewItem("   ").isFailure)
+        assertEquals("Task A", validateNewItem("  Task A  ").getOrNull())
+    }
+}
+`)
     );
   } else if (params.template === "web_ts") {
     architecture = {
