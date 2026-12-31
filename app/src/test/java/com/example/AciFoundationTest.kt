@@ -358,6 +358,8 @@ class AciFoundationTest {
             assertTrue(extracted.text.contains("☃ snowman—done"))
             assertTrue(!extracted.text.contains("Arial"))
             assertTrue(!extracted.text.contains("ignored-binary-content"))
+            assertTrue(!extracted.text.contains("JUNK"))
+            assertTrue(extracted.text.contains("after-binary"))
         } finally {
             file.delete()
         }
