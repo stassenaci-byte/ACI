@@ -103,6 +103,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.audio.AciTtsPlayer
 import com.example.core.audio.rememberAciTtsPlayer
@@ -628,38 +629,74 @@ fun HomeScreen(
                         }
 
                         items(attachedFiles, key = { it.id }) { file ->
-                            InputChip(
-                                selected = true,
-                                onClick = { onToggleAttachFile(file.id) },
-                                label = {
-                                    Text(
-                                        text = file.displayName,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AttachFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = stringResource(R.string.cd_remove_file),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                },
-                                colors = InputChipDefaults.inputChipColors(
-                                    selectedContainerColor = AciBlueContainer,
-                                    selectedLabelColor = AciBlueBright,
-                                    selectedLeadingIconColor = AciBlueBright,
-                                    selectedTrailingIconColor = AciBlueBright
-                                )
-                            )
+                            Surface(
+                                color = AciBlueContainer.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, AciBlueBright.copy(alpha = 0.35f)),
+                                modifier = Modifier.widthIn(min = 170.dp, max = 230.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    if (file.mimeType.startsWith("image/")) {
+                                        AsyncImage(
+                                            model = Uri.parse(file.uriString),
+                                            contentDescription = file.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp))
+                                        )
+                                    } else {
+                                        Surface(
+                                            color = CharcoalSurface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.size(52.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (file.mimeType.contains("pdf") ||
+                                                        file.mimeType.contains("document")) {
+                                                        Icons.Outlined.Description
+                                                    } else {
+                                                        Icons.Outlined.AttachFile
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = AciBlueBright,
+                                                    modifier = Modifier.size(25.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = file.displayName,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = file.mimeType.substringAfter('/').take(18),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleAttachFile(file.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = stringResource(R.string.cd_remove_file),
+                                            tint = AciBlueBright,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1405,6 +1442,63 @@ private fun HomeWelcomeSurface(
     }
 }
 
+@Composable
+private fun RichAssistantContent(
+    content: String,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
+) {
+    val imagePattern = remember { Regex("""!\[([^\]]*)\]\((https://[^\s)]+)(?:\s+[^)]*)?\)""") }
+    val blocks = remember(content) {
+        val result = mutableListOf<Pair<String, String?>>()
+        var cursor = 0
+        imagePattern.findAll(content).forEach { match ->
+            if (match.range.first > cursor) result += content.substring(cursor, match.range.first) to null
+            result += (match.groupValues[1].ifBlank { "Attached image" }) to match.groupValues[2]
+            cursor = match.range.last + 1
+        }
+        if (cursor < content.length || result.isEmpty()) result += content.substring(cursor) to null
+        result
+    }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEach { (text, imageUrl) ->
+            if (imageUrl != null) {
+                val safeUrl = ImageUrlSafety.normalizeSafeHttpsUrl(imageUrl)
+                if (safeUrl != null) {
+                    AciRemoteImage(
+                        thumbnailUrl = safeUrl,
+                        originalUrl = safeUrl,
+                        contentDescription = text,
+                        contentScale = ContentScale.Fit,
+                        testTagPrefix = "assistant_inline_media",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(12.dp))
+                    )
+                    if (text.isNotBlank() && text != "Attached image") {
+                        Text(text = text, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    Text("Image omitted: unsafe or unsupported image URL.",
+                        style = MaterialTheme.typography.bodySmall, color = StatusWarning)
+                }
+            } else if (text.isNotBlank()) {
+                Text(
+                    text = text.trim(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            enabled = onLongClick != null,
+                            onClick = {},
+                            onLongClick = { onLongClick?.invoke() }
+                        )
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationTurnCard(
@@ -1555,33 +1649,27 @@ private fun ConversationTurnCard(
                 // Keep the long-press handler as the direct text gesture target.
                 // Wrapping this Text in SelectionContainer competes for the same
                 // long-press gesture and can prevent the explicit copy action firing.
-                Text(
-                    text = turn.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                val result = AciClipboard.copyPlainText(
-                                    context = context,
-                                    label = "ACI Response",
-                                    text = turn.content
-                                )
-                                copyState = result
-                                val message = when (result) {
-                                    is ClipboardCopyResult.Success -> "Response copied"
-                                    is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
-                                }
-                                if (onCopyFeedback != null) {
-                                    onCopyFeedback(message)
-                                } else {
-                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
-                        .testTag("response_text")
+                val copyResponse = {
+                    val result = AciClipboard.copyPlainText(
+                        context = context,
+                        label = "ACI Response",
+                        text = turn.content
+                    )
+                    copyState = result
+                    val message = when (result) {
+                        is ClipboardCopyResult.Success -> "Response copied"
+                        is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
+                    }
+                    if (onCopyFeedback != null) {
+                        onCopyFeedback(message)
+                    } else {
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                RichAssistantContent(
+                    content = turn.content,
+                    modifier = Modifier.fillMaxWidth().testTag("response_text"),
+                    onLongClick = copyResponse
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1593,23 +1681,7 @@ private fun ConversationTurnCard(
                     val isCopySuccess = copyState is ClipboardCopyResult.Success
                     val isCopyFailure = copyState is ClipboardCopyResult.Failure
                     OutlinedButton(
-                        onClick = {
-                            val result = AciClipboard.copyPlainText(
-                                context = context,
-                                label = "ACI Response",
-                                text = turn.content
-                            )
-                            copyState = result
-                            val message = when (result) {
-                                is ClipboardCopyResult.Success -> "Response copied"
-                                is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
-                            }
-                            if (onCopyFeedback != null) {
-                                onCopyFeedback(message)
-                            } else {
-                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                            }
-                        },
+                        onClick = copyResponse,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         border = BorderStroke(
                             1.dp,
