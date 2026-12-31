@@ -55,6 +55,8 @@ export interface ProductionTask {
   attempt: number;
   max_attempts: number;
   checkpoint?: string;
+  input?: Record<string, unknown>;
+  requires_owner_approval?: boolean;
 }
 
 export interface ProductionQualityCheck {
