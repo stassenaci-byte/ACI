@@ -4,3 +4,5 @@ CREATE TABLE IF NOT EXISTS aci_cognitive_rate_limits (
   window_started_at INTEGER NOT NULL,
   request_count INTEGER NOT NULL CHECK (request_count >= 1)
 );
+
+CREATE INDEX IF NOT EXISTS idx_aci_cognitive_rate_limits_window ON aci_cognitive_rate_limits(window_started_at);
