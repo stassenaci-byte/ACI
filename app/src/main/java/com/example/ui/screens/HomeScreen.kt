@@ -1414,7 +1414,7 @@ private fun RichAssistantContent(
 ) {
     // Render Markdown image blocks as actual media instead of leaving their URLs
     // buried in a plain text response. Only safe HTTPS URLs are displayed.
-    val imagePattern = remember { Regex("""!\\[([^\\]]*)\\]\\((https://[^\\s)]+)(?:\\s+[^)]*)?\\)""") }
+    val imagePattern = remember { Regex("""!\[([^]]*)]((https://[^s)]+)(?:s+[^)]*)?)""") }
     val blocks = remember(content) {
         val result = mutableListOf<Pair<String, String?>>()
         var cursor = 0
