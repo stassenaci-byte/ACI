@@ -200,6 +200,10 @@ class MicroworkerController(
         _state.update { it.copy(assistTitle = value, assistError = null) }
     }
 
+    fun updateAssistSourceUrl(value: String) {
+        _state.update { it.copy(assistSourceUrl = value, assistError = null) }
+    }
+
     fun updateAssistRewardText(value: String) {
         _state.update { it.copy(assistRewardText = value, assistError = null) }
     }
