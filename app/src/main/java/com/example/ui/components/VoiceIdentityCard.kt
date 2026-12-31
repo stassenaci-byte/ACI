@@ -50,6 +50,7 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
     var status by remember { mutableStateOf("Your recordings stay encrypted on this device.") }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var previewFile by remember { mutableStateOf<java.io.File?>(null) }
+    var previewSampleId by remember { mutableStateOf<String?>(null) }
     val latestPlayer by rememberUpdatedState(player)
     val latestPreviewFile by rememberUpdatedState(previewFile)
     LaunchedEffect(repository) { samples = runCatching { repository.listSamples() }.getOrDefault(emptyList()) }
@@ -129,19 +130,45 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
                 }
                 IconButton(onClick = {
                     runCatching {
-                        player?.release()
+                        runCatching { player?.stop() }
+                        runCatching { player?.release() }
                         previewFile?.delete()
+                        player = null
+                        previewFile = null
+                        previewSampleId = null
                         val file = repository.decryptForPlayback(sample.id)
+                        val media = MediaPlayer.create(context, Uri.fromFile(file))
+                            ?: throw IllegalStateException("Android could not open the decrypted voice sample.")
                         previewFile = file
-                        player = MediaPlayer.create(context, Uri.fromFile(file))?.also { media ->
-                            media.setOnCompletionListener { it.release(); player = null; file.delete(); previewFile = null }
-                            media.start()
+                        previewSampleId = sample.id
+                        player = media
+                        media.setOnCompletionListener {
+                            runCatching { it.release() }
+                            file.delete()
+                            if (previewSampleId == sample.id) {
+                                player = null
+                                previewFile = null
+                                previewSampleId = null
+                            }
                         }
+                        media.start()
                         status = "Playing your original recording."
                     }.onFailure { status = it.message ?: "Unable to play sample." }
                 }) { Icon(Icons.Outlined.PlayArrow, "Play voice sample") }
                 IconButton(onClick = {
-                    runCatching { repository.deleteSample(sample.id); samples = repository.listSamples(); status = "Voice sample deleted." }
+                    runCatching {
+                        if (previewSampleId == sample.id) {
+                            runCatching { player?.stop() }
+                            runCatching { player?.release() }
+                            player = null
+                            previewFile?.delete()
+                            previewFile = null
+                            previewSampleId = null
+                        }
+                        repository.deleteSample(sample.id)
+                        samples = repository.listSamples()
+                        status = "Voice sample deleted."
+                    }.onFailure { status = it.message ?: "Could not delete voice sample." }
                 }) { Icon(Icons.Outlined.Delete, "Delete voice sample") }
             }
         }
