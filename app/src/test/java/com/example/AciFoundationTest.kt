@@ -317,4 +317,27 @@ class AciFoundationTest {
         }
     }
 
+
+    @Test
+    fun zipExtractionBoundsExpandedBinaryEntriesEvenWhenTheyAreNotIndexed() {
+        val file = java.io.File.createTempFile("aci-zip-bomb-guard-", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("assets/large-image.bin"))
+                zip.write(ByteArray(9 * 1024 * 1024))
+                zip.closeEntry()
+            }
+
+            var rejected = false
+            try {
+                com.example.core.data.LocalFileTextExtractor.extract(file, "application/zip")
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+        } finally {
+            file.delete()
+        }
+    }
+
 }
