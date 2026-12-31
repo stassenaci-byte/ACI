@@ -70,7 +70,7 @@ fun MicroworkerAssistSection(
 ) {
     val context = LocalContext.current
     val proofTypes = listOf("screenshot", "text", "url", "code")
-    val parsedReward = state.assistRewardText.trim().removePrefix("$").toDoubleOrNull()
+    val parsedReward = state.assistRewardText.trim().removePrefix("\\$").toDoubleOrNull()
     val preflightFindings = MicroworkerTaskPreflight.evaluate(
         title = state.assistTitle,
         instructions = state.assistInstructions,
