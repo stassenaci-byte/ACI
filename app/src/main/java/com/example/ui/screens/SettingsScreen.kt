@@ -89,6 +89,7 @@ import com.example.core.model.TaskStatus
 import com.example.core.update.AppUpdateUiState
 import com.example.core.update.UpdatePhase
 import kotlinx.coroutines.launch
+import com.example.ui.components.VoiceIdentityCard
 import com.example.ui.components.AciCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AciBlueBright
@@ -247,6 +248,8 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            item(key = "settings_voice_identity") { VoiceIdentityCard() }
 
             item(key = "settings_owner_auth") {
                 OwnerAuthenticationCard(
