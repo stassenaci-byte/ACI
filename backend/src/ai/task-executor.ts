@@ -46,6 +46,7 @@ export interface DueTasksBatchReport {
   retry_scheduled_count: number;
   skipped_count: number;
   results: TaskExecutionResult[];
+  budget_deferred_count: number;
 }
 
 
@@ -620,6 +621,7 @@ export async function runDueTasksBatch(
     leaseOwner?: string;
     fetchImpl?: typeof fetch;
     now?: number;
+    shouldContinue?: () => boolean;
   }
 ): Promise<DueTasksBatchReport> {
   const now = options?.now ?? Date.now();
@@ -641,8 +643,13 @@ export async function runDueTasksBatch(
 
   const taskIds = dueRows.results.map((r) => r.id);
   const results: TaskExecutionResult[] = [];
+  let budgetStopped = false;
 
   for (let i = 0; i < taskIds.length; i += maxConcurrency) {
+    if (options?.shouldContinue && !options.shouldContinue()) {
+      budgetStopped = true;
+      break;
+    }
     const chunk = taskIds.slice(i, i + maxConcurrency);
     const settled = await Promise.allSettled(
       chunk.map((id) =>
@@ -679,6 +686,7 @@ export async function runDueTasksBatch(
     failed_count: results.filter((r) => r.status === "failed").length,
     retry_scheduled_count: results.filter((r) => r.status === "retry_scheduled").length,
     skipped_count: results.filter((r) => r.status === "skipped").length,
+    budget_deferred_count: budgetStopped ? taskIds.length - results.length : 0,
     results,
   };
 }
