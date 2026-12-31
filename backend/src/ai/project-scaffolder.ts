@@ -65,6 +65,26 @@ function toPascal(raw: string): string {
   return joined || "AciProject";
 }
 
+function kotlinString(raw: string): string {
+  const escaped = raw
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, "\\\$")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n");
+  return `"${escaped}"`;
+}
+
+function xmlAttribute(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;")
+    .replace(/[\\r\\n]/g, " ");
+}
+
 function makeFile(path: string, role: ScaffoldedFile["role"], content: string): ScaffoldedFile {
   return {
     path,
@@ -144,7 +164,7 @@ export function scaffoldSoftwareProject(params: {
     );
   } else if (params.template === "android_compose") {
     const packagePath = pkgId.replace(/\\./g, "/");
-    const appLabel = projectName.replace(/[<>&"]/g, "");
+    const appLabel = xmlAttribute(projectName);
     architecture = {
       entrypoint: `app/src/main/java/${packagePath}/MainActivity.kt`,
       layers: ["ui_compose", "state_viewmodel", "unit_tests"],
@@ -160,7 +180,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "${projectName.replace(/["\\\\]/g, "")}"
+rootProject.name = ${kotlinString(projectName)}
 include(":app")
 `),
       makeFile("build.gradle.kts", "config", `plugins {
@@ -243,8 +263,8 @@ private fun ProjectScreen() {
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("${projectName.replace(/["\\\\]/g, "")}", style = MaterialTheme.typography.headlineMedium)
-        Text("${goal.replace(/["\\\\]/g, "").replace(/\\s+/g, " ")}", style = MaterialTheme.typography.bodyLarge)
+        Text(${kotlinString(projectName)}, style = MaterialTheme.typography.headlineMedium)
+        Text(${kotlinString(goal)}, style = MaterialTheme.typography.bodyLarge)
         Text("Created with ACI", style = MaterialTheme.typography.labelMedium)
     }
 }
