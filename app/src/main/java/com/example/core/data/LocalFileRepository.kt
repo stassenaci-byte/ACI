@@ -213,7 +213,7 @@ class LocalFileRepository(private val context: Context) {
                 val sidecar = File(file.parentFile, file.name + ".acitext")
                 sidecar.outputStream().buffered().use { raw ->
                     DeflaterOutputStream(raw).buffered().use { compressed ->
-                        val header = "ACI-TEXT-1|${extracted.format}|${if (extracted.truncated) 1 else 0}\\n"
+                        val header = "ACI-TEXT-1|${extracted.format}|${if (extracted.truncated) 1 else 0}\n"
                         compressed.write(header.toByteArray(Charsets.UTF_8))
                         compressed.write(extracted.text.toByteArray(Charsets.UTF_8))
                     }
