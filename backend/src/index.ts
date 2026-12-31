@@ -1,4 +1,4 @@
-import type { Env } from "./env.js";
+import { getSchedulerWorkLimits, type Env } from "./env.js";
 import { jsonError, jsonOk } from "./http/response.js";
 import { Router, type RouteHandler } from "./http/router.js";
 import {
@@ -492,6 +492,9 @@ export async function runScheduledTick(
 
   const tickId = crypto.randomUUID();
   const startedAt = Date.now();
+  const workLimits = getSchedulerWorkLimits(env);
+  const deadlineAt = startedAt + workLimits.budgetMs;
+  const canStartMoreWork = (): boolean => Date.now() + workLimits.reserveMs < deadlineAt;
   const outcomes: Record<string, "completed" | "idle" | "failed"> = {};
   const audit = async (
     eventType: string,
@@ -528,6 +531,14 @@ export async function runScheduledTick(
     name: string,
     action: () => Promise<unknown>
   ): Promise<void> => {
+    if (!canStartMoreWork()) {
+      outcomes[name] = "idle";
+      await audit("scheduler_phase_deferred", `ACI scheduler phase '${name}' deferred to the next checkpoint to preserve execution headroom.`, "info", {
+        phase: name,
+        remaining_budget_ms: Math.max(0, deadlineAt - Date.now()),
+      });
+      return;
+    }
     try {
       await action();
       if (outcomes[name] !== "idle") outcomes[name] = "completed";
@@ -550,7 +561,7 @@ export async function runScheduledTick(
     // Advance a bounded number of consecutive stages in one invocation. Each
     // stage is durably checkpointed by the mission engine; approval, conflict,
     // quota and failure states stop this loop immediately.
-    const maxMissionStepsPerTick = 2;
+    const maxMissionStepsPerTick = workLimits.maxMissionSteps;
     const steps: Array<{ status: string; taskId: string | null; proposalId: string | null }> = [];
     const active = await pickNextFairActiveMission(env.DB, ownerId);
     if (!active) {
@@ -558,6 +569,10 @@ export async function runScheduledTick(
       return { status: "idle", reason: "no_due_active_mission", steps: 0 };
     }
     for (let step = 0; step < maxMissionStepsPerTick; step += 1) {
+      if (!canStartMoreWork()) {
+        if (steps.length === 0) outcomes.mission = "idle";
+        break;
+      }
       const result = await runMissionSchedulerStep(env, ownerId, active.id, {
         leaseOwner: "cloudflare-cron",
       });
@@ -573,9 +588,10 @@ export async function runScheduledTick(
 
   await runPhase("tasks", async () =>
     runDueTasksBatch(env, ownerId, {
-      maxConcurrency: 3,
-      maxTasks: 8,
+      maxConcurrency: workLimits.maxConcurrency,
+      maxTasks: workLimits.maxTasks,
       leaseOwner: "cloudflare-cron",
+      shouldContinue: canStartMoreWork,
     })
   );
 
@@ -609,6 +625,9 @@ export async function runScheduledTick(
       duration_ms: Date.now() - startedAt,
       outcomes,
       failed_phase_count: failed,
+      budget_ms: workLimits.budgetMs,
+      remaining_budget_ms: Math.max(0, deadlineAt - Date.now()),
+      deferred_phases: Object.entries(outcomes).filter(([, status]) => status === "idle").map(([phase]) => phase),
     }
   );
 }
