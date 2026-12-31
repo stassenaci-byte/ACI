@@ -84,6 +84,18 @@ class MicroworkerTaskPreflightTest {
     }
 
     @Test
+    fun warnsAboutInvalidNegativeReward() {
+        val findings = MicroworkerTaskPreflight.evaluate(
+            title = "Classify a public image",
+            instructions = "Choose whether the image contains a vehicle.",
+            rewardUsd = -0.1,
+            sourceUrl = "https://microworker.app/tasks/123"
+        )
+        assertTrue(findings.any { it.title == "Reward amount invalid" })
+        assertFalse(findings.any { it.isStop })
+    }
+
+    @Test
     fun flagsFabricatedReviews() {
         val findings = MicroworkerTaskPreflight.evaluate(
             title = "Write a five-star review",
