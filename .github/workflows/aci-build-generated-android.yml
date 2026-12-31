@@ -105,7 +105,7 @@ jobs:
           test -s "$APK"
           AAPT="$(find "$ANDROID_HOME/build-tools" -path '*/aapt' -type f | sort -V | tail -n 1)"
           BADGING="$("$AAPT" dump badging "$APK")"
-          PACKAGE_ID="$(printf '%s\\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+          PACKAGE_ID="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
           SAFE_SLUG="$(printf '%s' "$PROJECT_SLUG" | tr -cd 'a-z0-9' | cut -c1-18)"
           EXPECTED_PACKAGE="com.aistudio.$SAFE_SLUG"
           test "$PACKAGE_ID" = "$EXPECTED_PACKAGE"
