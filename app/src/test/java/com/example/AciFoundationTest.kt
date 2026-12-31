@@ -346,7 +346,7 @@ class AciFoundationTest {
         val file = java.io.File.createTempFile("aci-rich-text-", ".rtf")
         try {
             file.writeText(
-                """{\rtf1\ansi{\fonttbl{\f0 Arial;}}\b ACI knowledge\b0\par Caf\'e9 and \u9731? snowman\emdash done{\pict\pngblip ignored-binary-content}}""",
+                """{\rtf1\ansi{\fonttbl{\f0 Arial;}}\b ACI knowledge\b0\par Caf\'e9 and \u9731? snowman\emdash done{\pict\pngblip ignored-binary-content}\bin4 JUNKafter-binary}""",
                 Charsets.UTF_8
             )
 
