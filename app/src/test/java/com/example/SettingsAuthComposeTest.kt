@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
@@ -134,8 +135,13 @@ class SettingsAuthComposeTest {
         assertPasswordMasked("auth_bootstrap_secret_input")
         assertMinTouchTarget48dp("auth_bootstrap_submit_button")
 
-        // Submit -> enters Authenticating; bootstrapSecret and password remain populated while in flight
+        // Verify all required values reached Compose state before submitting.
+        assertEditableTextEquals("auth_bootstrap_password_input", "super-long-passphrase")
+        assertEditableTextEquals("auth_bootstrap_secret_input", "bootstrap-secret-abc")
         scrollToTag("auth_bootstrap_submit_button")
+        composeRule.onNodeWithTag("auth_bootstrap_submit_button").assertIsEnabled()
+
+        // Submit -> enters Authenticating; bootstrapSecret and password remain populated while in flight
         composeRule.onNodeWithTag("auth_bootstrap_submit_button").performClick()
         composeRule.waitForIdle()
         assertEquals("bootstrap-secret-abc", submittedBootstrapSecret)
