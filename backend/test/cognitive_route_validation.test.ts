@@ -104,3 +104,18 @@ test("shared cognitive rate limit remains atomic under concurrent requests", asy
   assert.equal(statuses.filter((item) => item.status === 429 && item.body.code === "RATE_LIMIT_EXCEEDED").length, 10);
   assert.equal(statuses.filter((item) => item.status !== 400 && item.status !== 429).length, 0);
 });
+
+
+test("cognitive execute applies Unicode NFC normalization before objective length validation", async () => {
+  const { env, token } = await ownerSession();
+  const response = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/cognitive/execute", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ objective: "e\\u0301" }),
+    }),
+    env
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { code: string }).code, "INVALID_OBJECTIVE");
+});
