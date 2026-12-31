@@ -20,6 +20,14 @@ test("Android scaffold includes a complete Gradle Compose project and executable
   assert.ok(files.get("app/build.gradle.kts")?.includes("com.android.application"));
   assert.ok(files.get("app/build.gradle.kts")?.includes("testImplementation"));
   assert.match(project.verificationSteps.join(" "), /assembleDebug/);
+
+  const numericName = scaffoldSoftwareProject({
+    name: "123 Field Notes",
+    goal: "Capture observations.",
+    template: "android_compose",
+  });
+  assert.ok(numericName.files.some((file) => file.path.includes("/com/aistudio/app123fieldnotes/")));
+  assert.ok(numericName.files.some((file) => file.path.endsWith("/Aci123FieldNotesState.kt")));
 });
 
 test("Android build dispatch sends bounded source archive to the configured private repository workflow", async () => {
