@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.data.AciDatabase
 import com.example.core.data.StagedFileEntity
+import com.example.core.data.TaskTracker
+import com.example.core.model.TaskStatus
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.FileSyncState
 import com.example.core.network.BackendGateway
