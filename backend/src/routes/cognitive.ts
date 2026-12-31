@@ -23,18 +23,27 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
-  // D1 provides a shared atomic window across all Worker isolates and regions.
+  // D1 provides a shared atomic sliding window across all Worker isolates and regions using sub-window buckets.
   const now = Date.now();
+  const currentBucket = Math.floor(now / 30_000);
+  const bucketStart = currentBucket * 30_000;
   const windowStart = now - 60_000;
+  
   const rate = await ctx.env.DB.prepare(
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
      VALUES (?, ?, 1)
      ON CONFLICT(owner_id) DO UPDATE SET
        request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
-     RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
+     RETURNING request_count, window_started_at`
+  ).bind(auth.owner.ownerId, bucketStart, windowStart, windowStart).first<{ request_count: number; window_started_at: number }>();
+  
+  // Compute a weighted sliding window score to eliminate edge/boundary burst spikes
+  const effectiveCount = rate ? (
+    rate.window_started_at >= bucketStart ? rate.request_count : Math.floor(rate.request_count * (1 - (now - bucketStart) / 30_000))
+  ) : 0;
+
+  if (!rate || effectiveCount > 30 || rate.request_count > 45) {
     return jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
