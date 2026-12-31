@@ -6,6 +6,7 @@ const PROTECTED_ROUTES = [
   ["GET", "/v1/owner/session"],
   ["GET", "/v1/drive/slots"],
   ["POST", "/v1/drive/slots/1/oauth/start"],
+  ["POST", "/v1/integrations/composio/drive/slots/1/link"],
   ["GET", "/v1/creations"],
   ["GET", "/v1/memory/summary"],
   ["GET", "/v1/files"],
