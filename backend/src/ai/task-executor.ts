@@ -10,6 +10,7 @@ import { assessIncomeOpportunityRisk } from "../db/income.js";
 import { createMemoryItem } from "../db/memory.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "./project-scaffolder.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
+import { dispatchGeneratedAndroidBuild } from "../creations/github-android-build.js";
 import {
   getTaskById,
   recordTaskEvent,
@@ -292,6 +293,7 @@ export async function executeTaskById(
     let linkedCreationId: string | null = task.linked_creation_id;
     let usedProvider: string | null = null;
     let usedModel: string | null = null;
+    let completionReason = "Executed and verified.";
 
     if (task.task_type === "income_research") {
       const assessment = assessIncomeOpportunityRisk({
@@ -377,8 +379,25 @@ export async function executeTaskById(
         artifact,
         now,
       });
+      const androidBuild = project.template === "android_compose"
+        ? await dispatchGeneratedAndroidBuild(
+            env,
+            {
+              projectName: project.projectName,
+              projectSlug: project.files.find((file) => file.path.endsWith("/MainActivity.kt"))?.path.split("/").slice(-2, -1)[0] ?? project.slug,
+              creationId,
+              archiveBytes: artifact.bytes,
+            },
+            options?.fetchImpl
+          )
+        : null;
+      completionReason = androidBuild?.queued
+        ? "Source project saved; Android build queued for CI verification."
+        : "Source project saved; target build has not run or could not be queued.";
       linkedCreationId = creationId;
-      summary = `Generated ${project.template} project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: not built.`;
+      summary = project.template === "android_compose"
+        ? `Generated Android project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: ${androidBuild?.queued ? "queued" : "not queued"}.`
+        : `Generated ${project.template} project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: not built.`;
       evidence = JSON.stringify({
         kind: "project_source_archive",
         template: project.template,
@@ -388,9 +407,11 @@ export async function executeTaskById(
         size_bytes: artifact.sizeBytes,
         sha256_hex: artifact.sha256Hex,
         source_file_count: project.files.length,
-        build_status: "not_built",
+        build_status: androidBuild?.queued ? "queued" : "not_built",
+        build_workflow_url: androidBuild?.workflowUrl ?? null,
+        build_dispatch_reason: androidBuild?.reason ?? null,
         verification_steps: project.verificationSteps,
-      }).slice(0, 1400);
+      }).slice(0, 1800);
     } else {
       // General/research tasks use routed inference and persist a document artifact.
       const prompt = task.description.trim()
@@ -496,7 +517,7 @@ export async function executeTaskById(
     return {
       task_id: task.id,
       status: "completed",
-      reason: "Executed and verified.",
+      reason: completionReason,
       linked_creation_id: linkedCreationId,
       provider: usedProvider,
       model: usedModel,

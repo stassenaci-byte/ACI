@@ -1,6 +1,6 @@
 # Root Wrangler configuration (D1-only default for Root directory "/" or "backend").
 # Production uses aci-core-db. Branch Previews are explicitly isolated on aci-test-db.
-# Google Drive remains the primary file archive; optional R2 bindings stay disabled until provisioned.
+# D1 stores owner-scoped creation metadata and artifact bytes; optional R2 stays disabled.
 name = "aci"
 main = "backend/src/index.ts"
 compatibility_date = "2025-05-01"
@@ -9,6 +9,8 @@ workers_dev = true
 [vars]
 ACI_VERSION = "0.1.0"
 ACI_ENVIRONMENT = "production"
+GITHUB_REPO = "stassenaci-byte/ACI"
+GITHUB_BASE_BRANCH = "main"
 GOOGLE_OAUTH_REDIRECT_URI = "https://aci.stassenaci.workers.dev/v1/drive/oauth/callback"
 
 [[d1_databases]]

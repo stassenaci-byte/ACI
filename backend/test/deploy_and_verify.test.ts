@@ -227,7 +227,8 @@ test("GitHub workflow auto-deploys only CI-verified main pushes with safe defaul
     workflowText,
     /if:\s*\$\{\{\s*github\.event_name\s*==\s*'workflow_dispatch'\s*\|\|\s*\(github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'\)\s*\}\}/
   );
-  assert.match(workflowText, /needs:\s*backend-ci-checks/);
+  assert.match(workflowText, /needs:\s*\[backend-ci-checks,\s*generated-android-scaffold-build\]/);
+  assert.match(workflowText, /generated-android-scaffold-build:[\s\S]*?gradle :app:testDebugUnitTest :app:assembleDebug/);
   assert.match(workflowText, /group:\s*aci-production-deploy/);
   assert.match(workflowText, /apply_migrations:[\s\S]*?default:\s*false/);
   assert.match(workflowText, /STRICT_HEALTH:[\s\S]*?else[\s\S]*?--strict/);
