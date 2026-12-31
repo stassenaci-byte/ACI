@@ -6,7 +6,7 @@ const MAX_PROJECT_FILES = 80;
 const MAX_PROJECT_BYTES = 1_500_000;
 
 function safeProjectPath(path: string): string {
-  const normalized = path.replace(/\\/g, "/").replace(/^\\/+/, "");
+  const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!normalized || normalized.split("/").some((part) => !part || part === "." || part === "..")) {
     throw new Error(`Unsafe generated project path: ${path}`);
   }
