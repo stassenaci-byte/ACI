@@ -122,6 +122,7 @@ import com.example.ui.AttachedDriveFile
 import com.example.ui.components.AciCard
 import com.example.ui.components.AciClipboard
 import com.example.ui.components.AciRemoteImage
+import com.example.ui.components.AciRichVisuals
 import com.example.ui.components.ClipboardCopyResult
 import com.example.ui.components.EndpointSummaryRow
 import com.example.ui.components.OfflineDeviceWarningBanner
@@ -1583,6 +1584,8 @@ private fun ConversationTurnCard(
                         )
                         .testTag("response_text")
                 )
+
+                AciRichVisuals(content = turn.content)
 
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
