@@ -35,8 +35,14 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     return jsonError(400, "INVALID_OBJECTIVE", "objective must be between 2 and 1000 characters.");
   }
 
-  const approvedStepIds = Array.isArray(parsed.data.approved_step_ids)
-    ? new Set(parsed.data.approved_step_ids.filter((s): s is string => typeof s === "string"))
+  const rawApproved = parsed.data.approved_step_ids;
+  const approvedStepIds = Array.isArray(rawApproved)
+    ? new Set(
+        rawApproved
+          .filter((s): s is string => typeof s === "string")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      )
     : undefined;
 
   try {
