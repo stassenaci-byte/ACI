@@ -248,4 +248,30 @@ class AciFoundationTest {
         source.delete()
     }
 
+
+    @Test
+    fun downloadedFileStagingCreatesAndCleansBothLocalSidecars() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = com.example.core.data.LocalFileRepository(context)
+        repository.clearAll()
+
+        val staged = repository.stageDownloadedFile(
+            displayName = "downloaded-notes.txt",
+            mimeType = "text/plain",
+            bytes = "Downloaded ACI knowledge artifact".toByteArray()
+        ).getOrThrow()
+        val archived = java.io.File(requireNotNull(android.net.Uri.parse(staged.uriString).path))
+        val textSidecar = java.io.File(archived.parentFile, archived.name + ".acitext")
+        val signalSidecar = java.io.File(archived.parentFile, archived.name + ".acisig")
+
+        assertTrue(archived.exists())
+        assertTrue(textSidecar.exists())
+        assertTrue(signalSidecar.exists())
+
+        repository.removeFile(staged.id)
+        assertTrue(!archived.exists())
+        assertTrue(!textSidecar.exists())
+        assertTrue(!signalSidecar.exists())
+    }
+
 }
