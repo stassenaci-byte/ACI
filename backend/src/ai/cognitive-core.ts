@@ -78,6 +78,8 @@ export interface CognitiveExecutionOptions {
   approvedStepIds?: ReadonlySet<string>;
   signal?: AbortSignal;
   maxSteps?: number;
+  /** Maximum independent ready steps to execute concurrently (bounded to 8). */
+  maxConcurrency?: number;
   now?: () => number;
   onCheckpoint?: (report: CognitiveExecutionReport) => Promise<void> | void;
 }
@@ -149,9 +151,10 @@ function snapshot(
 }
 
 /**
- * Executes a dependency-ordered plan. Engine outputs are passed as data, never
- * interpreted as instructions by this coordinator. Checkpoints are emitted after
- * every step so callers can persist/resume at their own durable storage boundary.
+ * Executes a dependency-aware plan in bounded parallel waves. Independent steps
+ * can run together; dependent steps wait for a completed checkpoint. The scheduler
+ * never exceeds maxConcurrency and still enforces approval and engine readiness
+ * before any side-effecting engine is invoked.
  */
 export async function executeCognitivePlan(
   plan: CognitivePlan,
@@ -163,6 +166,7 @@ export async function executeCognitivePlan(
   if (plan.steps.length > maxSteps) {
     throw new CognitiveCoreError("Plan exceeds the configured execution step limit.", "STEP_LIMIT_EXCEEDED");
   }
+  const maxConcurrency = Math.max(1, Math.min(8, Math.floor(options.maxConcurrency ?? 3)));
   const engineMap = new Map(engines.map((engine) => [engine.descriptor.id, engine]));
   const outputs: Record<string, unknown> = {};
   const evidence: CognitiveStepEvidence[] = [];
@@ -172,77 +176,97 @@ export async function executeCognitivePlan(
 
   while (pending.length > 0) {
     if (options.signal?.aborted) {
-      const cancelledReport = snapshot(plan.goal.id, "cancelled", evidence, outputs);
-      await options.onCheckpoint?.(cancelledReport);
-      return cancelledReport;
+      const report = snapshot(plan.goal.id, "cancelled", evidence, outputs);
+      await options.onCheckpoint?.(report);
+      return report;
     }
-    const index = pending.findIndex((step) =>
+
+    const ready = pending.filter((step) =>
       (step.dependsOn ?? []).every((dependency) => completed.has(dependency))
-    );
-    if (index < 0) {
+    ).slice(0, maxConcurrency);
+    if (ready.length === 0) {
       throw new CognitiveCoreError("Plan cannot make progress; dependencies are unresolved.", "INVALID_PLAN");
     }
-    const step = pending.splice(index, 1)[0]!;
-    const engine = engineMap.get(step.engineId);
-    if (!engine || engine.descriptor.status !== "ready") {
+
+    // Preflight the whole wave before starting any work so a blocked sibling cannot
+    // leave another sibling's side effect running unexpectedly.
+    for (const step of ready) {
+      const engine = engineMap.get(step.engineId);
       const stamp = new Date(now()).toISOString();
-      evidence.push({
-        stepId: step.id, engineId: step.engineId, engineVersion: engine?.descriptor.version ?? "unknown",
-        status: "blocked", startedAt: stamp, completedAt: stamp,
-        error: "Required engine is unavailable or not ready.",
-      });
-      const report = snapshot(plan.goal.id, "blocked", evidence, outputs);
-      await options.onCheckpoint?.(report);
-      return report;
-    }
-    if (step.requiresOwnerApproval && !options.approvedStepIds?.has(step.id)) {
-      const stamp = new Date(now()).toISOString();
-      evidence.push({
-        stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
-        status: "blocked", startedAt: stamp, completedAt: stamp,
-        error: "Explicit owner approval is required before this step.",
-      });
-      const report = snapshot(plan.goal.id, "blocked", evidence, outputs);
-      await options.onCheckpoint?.(report);
-      return report;
-    }
-    const startedAt = new Date(now()).toISOString();
-    try {
-      const output = await engine.execute(step.input, {
-        ownerId: plan.goal.ownerId,
-        goal: plan.goal,
-        step,
-        dependencyOutputs: { ...outputs },
-        signal: options.signal,
-        idempotencyKey: `${plan.goal.id}:${step.id}`,
-      });
-      if (options.signal?.aborted) {
+      const reason = !engine || engine.descriptor.status !== "ready"
+        ? "Required engine is unavailable or not ready."
+        : step.requiresOwnerApproval && !options.approvedStepIds?.has(step.id)
+          ? "Explicit owner approval is required before this step."
+          : null;
+      if (reason) {
         evidence.push({
-          stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
-          status: "cancelled", startedAt, completedAt: new Date(now()).toISOString(),
+          stepId: step.id, engineId: step.engineId, engineVersion: engine?.descriptor.version ?? "unknown",
+          status: "blocked", startedAt: stamp, completedAt: stamp, error: reason,
         });
-        const report = snapshot(plan.goal.id, "cancelled", evidence, outputs);
+        const report = snapshot(plan.goal.id, "blocked", evidence, outputs);
         await options.onCheckpoint?.(report);
         return report;
       }
-      outputs[step.id] = output;
-      completed.add(step.id);
-      evidence.push({
-        stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
-        status: "completed", startedAt, completedAt: new Date(now()).toISOString(), output,
-      });
-      await options.onCheckpoint?.(snapshot(plan.goal.id, "running", evidence, outputs));
-    } catch (error) {
-      evidence.push({
-        stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
-        status: "failed", startedAt, completedAt: new Date(now()).toISOString(),
-        error: error instanceof Error ? error.message.slice(0, 500) : "Engine execution failed.",
-      });
+    }
+
+    for (const step of ready) pending.splice(pending.indexOf(step), 1);
+    const wave = await Promise.all(ready.map(async (step) => {
+      const engine = engineMap.get(step.engineId)!;
+      const startedAt = new Date(now()).toISOString();
+      try {
+        const output = await engine.execute(step.input, {
+          ownerId: plan.goal.ownerId,
+          goal: plan.goal,
+          step,
+          dependencyOutputs: { ...outputs },
+          signal: options.signal,
+          idempotencyKey: `${plan.goal.id}:${step.id}`,
+        });
+        return {
+          step, output,
+          item: {
+            stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
+            status: options.signal?.aborted ? "cancelled" as const : "completed" as const,
+            startedAt, completedAt: new Date(now()).toISOString(),
+            ...(options.signal?.aborted ? {} : { output }),
+          } satisfies CognitiveStepEvidence,
+        };
+      } catch (error) {
+        return {
+          step,
+          item: {
+            stepId: step.id, engineId: step.engineId, engineVersion: engine.descriptor.version,
+            status: "failed" as const, startedAt, completedAt: new Date(now()).toISOString(),
+            error: error instanceof Error ? error.message.slice(0, 500) : "Engine execution failed.",
+          } satisfies CognitiveStepEvidence,
+        };
+      }
+    }));
+
+    let failed = false;
+    for (const result of wave) {
+      evidence.push(result.item);
+      if (result.item.status === "completed") {
+        outputs[result.step.id] = result.output;
+        completed.add(result.step.id);
+      } else if (result.item.status === "failed") {
+        failed = true;
+      }
+    }
+
+    if (options.signal?.aborted) {
+      const report = snapshot(plan.goal.id, "cancelled", evidence, outputs);
+      await options.onCheckpoint?.(report);
+      return report;
+    }
+    if (failed) {
       const report = snapshot(plan.goal.id, "failed", evidence, outputs);
       await options.onCheckpoint?.(report);
-      throw new CognitiveCoreError(`Engine step "${step.id}" failed.`, "STEP_FAILED");
+      throw new CognitiveCoreError("One or more parallel engine steps failed.", "STEP_FAILED");
     }
+    await options.onCheckpoint?.(snapshot(plan.goal.id, "running", evidence, outputs));
   }
+
   const completedReport = snapshot(plan.goal.id, "completed", evidence, outputs);
   await options.onCheckpoint?.(completedReport);
   return completedReport;

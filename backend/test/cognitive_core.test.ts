@@ -93,7 +93,7 @@ test("Cognitive Core persists cancellation detected between steps", async () => 
   const checkpoints: string[] = [];
   const report = await executeCognitivePlan(plan([
     { id: "first", engineId: "e", input: {} },
-    { id: "second", engineId: "e", input: {} },
+    { id: "second", engineId: "e", input: {}, dependsOn: ["first"] },
   ]), [engine("e", async () => "first done")], {
     signal: controller.signal,
     onCheckpoint: (checkpoint) => {
@@ -103,4 +103,85 @@ test("Cognitive Core persists cancellation detected between steps", async () => 
   });
   assert.equal(report.status, "cancelled");
   assert.deepEqual(checkpoints, ["running", "cancelled"]);
+});
+
+
+test("Cognitive Core runs independent steps concurrently and waits for the full dependency wave", async () => {
+  const events: string[] = [];
+  let active = 0;
+  let peak = 0;
+  const slow = (name: string) => async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    events.push(`${name}:start`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    events.push(`${name}:end`);
+    active -= 1;
+    return name;
+  };
+  const report = await executeCognitivePlan(plan([
+    { id: "research-a", engineId: "a", input: {} },
+    { id: "research-b", engineId: "b", input: {} },
+    { id: "synthesis", engineId: "c", input: {}, dependsOn: ["research-a", "research-b"] },
+  ]), [
+    engine("a", slow("a")),
+    engine("b", slow("b")),
+    engine("c", async (_input, context) => {
+      assert.equal(context.dependencyOutputs["research-a"], "a");
+      assert.equal(context.dependencyOutputs["research-b"], "b");
+      events.push("synthesis:start");
+      return "combined";
+    }),
+  ], { maxConcurrency: 2 });
+
+  assert.equal(report.status, "completed");
+  assert.equal(peak, 2);
+  assert.ok(events.indexOf("a:end") < events.indexOf("synthesis:start"));
+  assert.ok(events.indexOf("b:end") < events.indexOf("synthesis:start"));
+  assert.equal(report.outputs.synthesis, "combined");
+});
+
+test("Cognitive Core respects the concurrency ceiling across ready steps", async () => {
+  let active = 0;
+  let peak = 0;
+  const worker = async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    active -= 1;
+    return true;
+  };
+  const report = await executeCognitivePlan(plan(
+    ["a", "b", "c", "d", "e"].map((id) => ({ id, engineId: "worker", input: {} }))
+  ), [engine("worker", worker)], { maxConcurrency: 2 });
+  assert.equal(report.status, "completed");
+  assert.equal(peak, 2);
+});
+
+test("Cognitive Core records parallel failures and does not run dependent steps", async () => {
+  let dependentRan = false;
+  await assert.rejects(() => executeCognitivePlan(plan([
+    { id: "good", engineId: "good", input: {} },
+    { id: "bad", engineId: "bad", input: {} },
+    { id: "dependent", engineId: "dependent", input: {}, dependsOn: ["good", "bad"] },
+  ]), [
+    engine("good", async () => "ok"),
+    engine("bad", async () => { throw new Error("specialist failed"); }),
+    engine("dependent", async () => { dependentRan = true; return "should not run"; }),
+  ], { maxConcurrency: 2 }), (error: unknown) =>
+    error instanceof CognitiveCoreError && error.code === "STEP_FAILED");
+  assert.equal(dependentRan, false);
+});
+
+test("Cognitive Core preflights approval gates before starting parallel siblings", async () => {
+  let siblingRan = false;
+  const report = await executeCognitivePlan(plan([
+    { id: "ordinary", engineId: "ordinary", input: {} },
+    { id: "publish", engineId: "publisher", input: {}, requiresOwnerApproval: true },
+  ]), [
+    engine("ordinary", async () => { siblingRan = true; return "done"; }),
+    engine("publisher", async () => "published"),
+  ], { maxConcurrency: 2 });
+  assert.equal(report.status, "blocked");
+  assert.equal(siblingRan, false);
 });
