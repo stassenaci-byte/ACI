@@ -27,6 +27,7 @@ import {
 import { createImprovementCognitiveEngines } from "./cognitive-improvement.js";
 import { sanitizeSecretText } from "./improvement-safety.js";
 import { createMediaStudioCognitiveEngine } from "./media-studio.js";
+import { createProductionValidationCognitiveEngine } from "./production-engine.js";
 import { retrieveRelevantMemoryContext } from "./memory-retrieval.js";
 import { createResearchCognitiveEngine } from "./research-engine.js";
 import { createScienceMathCognitiveEngine } from "./science-math-engine.js";
@@ -246,6 +247,7 @@ export function createEcosystemCognitiveEngines(
     imageSearchEngine,
     createScienceMathCognitiveEngine(),
     createMediaStudioCognitiveEngine(),
+    createProductionValidationCognitiveEngine(),
     memoryRetrieveEngine,
     architectureEngine,
     codeQualityEngine,

@@ -286,6 +286,7 @@ test("unified Cognitive Core coordinates specialist engines end-to-end and mount
   assert.ok(ids.has("images.public_search"));
   assert.ok(ids.has("science.math_vibration"));
   assert.ok(ids.has("media.studio_plan"));
+  assert.ok(ids.has("production.validate_manifest"));
   assert.ok(ids.has("memory.retrieve"));
   assert.ok(ids.has("self_dev.plan"));
 

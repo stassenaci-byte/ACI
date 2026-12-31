@@ -185,3 +185,23 @@ test("Cognitive Core preflights approval gates before starting parallel siblings
   assert.equal(report.status, "blocked");
   assert.equal(siblingRan, false);
 });
+
+
+test("Cognitive Core passes through a caller-provided idempotency key", async () => {
+  let observed = "";
+  const report = await executeCognitivePlan(plan([
+    { id: "retryable", engineId: "e", input: {}, idempotencyKey: "project:stable-operation:v1" },
+  ]), [engine("e", async (_input, context) => {
+    observed = context.idempotencyKey;
+    return "done";
+  })]);
+  assert.equal(report.status, "completed");
+  assert.equal(observed, "project:stable-operation:v1");
+});
+
+test("Cognitive Core rejects malformed caller-provided idempotency keys", async () => {
+  await assert.rejects(() => executeCognitivePlan(plan([
+    { id: "bad-key", engineId: "e", input: {}, idempotencyKey: " ".repeat(161) },
+  ]), [engine("e", async () => "should not run")]),
+  (error: unknown) => error instanceof CognitiveCoreError && error.code === "INVALID_PLAN");
+});
