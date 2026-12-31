@@ -950,7 +950,7 @@ class AciViewModel(
                 // Only search files the user explicitly attached to this turn. The original
                 // files stay local; only short, ranked excerpts are included as untrusted context.
                 val localFileMatches = if (attachedNames.isNotEmpty()) {
-                    container.localFileRepository.searchLocalKnowledge(
+                    container.searchLocalKnowledge(
                         query = promptText,
                         limit = 4,
                         onlyFileNames = attachedNames.toSet()
