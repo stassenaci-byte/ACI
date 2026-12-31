@@ -272,8 +272,8 @@ private fun ProjectScreen() {
       makeFile(`app/src/main/java/${packagePath}/${pascal}State.kt`, "source", `package ${pkgId}
 
 data class ${pascal}UiState(
-    val title: String = ${JSON.stringify(projectName)},
-    val summary: String = ${JSON.stringify(goal)},
+    val title: String = ${kotlinString(projectName)},
+    val summary: String = ${kotlinString(goal)},
     val items: List<String> = emptyList(),
     val errorMessage: String? = null
 )
