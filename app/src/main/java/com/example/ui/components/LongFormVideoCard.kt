@@ -31,7 +31,7 @@ fun LongFormVideoCard(
     AciCard(modifier = modifier) {
         Text("Long-form Film & Video Studio", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Build 90-minute to 6-hour editorial timelines with scene blocks, narration coverage, subtitle drafts and continuity checks. Use your own recorded voice from Settings; ACI will not slow speech to fill runtime.",
+            "Build 90-minute to 6-hour editorial timelines with scene blocks, narration coverage, subtitle drafts and continuity checks. Choose recorded-user-voice mode for your narration plan; final audio binding still requires the render stage. ACI will not slow speech to fill runtime.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
