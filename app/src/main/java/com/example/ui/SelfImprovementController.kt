@@ -114,16 +114,28 @@ class SelfImprovementController(
                     val learning = async { gateway.searchImprovementLearning(s.workerBaseUrl, s.timeoutSeconds, _state.value.learningQuery) }
                     val audit = async { gateway.fetchImprovementAudit(s.workerBaseUrl, s.timeoutSeconds) }
                     val intelligence = async { gateway.fetchImprovementIntelligence(s.workerBaseUrl, s.timeoutSeconds) }
-                    listOf(status.await(), proposals.await(), missions.await(), capabilities.await(), learning.await(), audit.await(), intelligence.await())
+                    Triple(
+                        Triple(status.await(), proposals.await(), missions.await()),
+                        Triple(capabilities.await(), learning.await(), audit.await()),
+                        intelligence.await()
+                    )
                 }
-                val statusRes = results[0]
-                val proposalsRes = results[1]
-                val missionsRes = results[2]
-                val capsRes = results[3]
-                val learningRes = results[4]
-                val auditRes = results[5]
-                val intelligenceRes = results[6]
-                val firstError = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+                val statusRes = results.first.first
+                val proposalsRes = results.first.second
+                val missionsRes = results.first.third
+                val capsRes = results.second.first
+                val learningRes = results.second.second
+                val auditRes = results.second.third
+                val intelligenceRes = results.third
+                val firstError = listOf(
+                    statusRes.exceptionOrNull(),
+                    proposalsRes.exceptionOrNull(),
+                    missionsRes.exceptionOrNull(),
+                    capsRes.exceptionOrNull(),
+                    learningRes.exceptionOrNull(),
+                    auditRes.exceptionOrNull(),
+                    intelligenceRes.exceptionOrNull()
+                ).firstOrNull { it != null }
 
                 if (firstError != null && statusRes.isFailure) {
                     val apiEx = firstError as? BackendApiException
