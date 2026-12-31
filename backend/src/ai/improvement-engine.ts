@@ -277,23 +277,68 @@ export async function markGitHubPullRequestReadyForReview(
   const config = inspectGitHubConfig(env);
   const token = getGitHubToken(env);
   if (!config.configured || !config.repo || !token) throw new Error("GitHub integration is not configured.");
-  const response = await fetchImpl(
-    `https://api.github.com/repos/${config.repo}/pulls/${prNumber}/ready_for_review`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "ACI-Self-Improvement/1.0",
-      },
-    }
-  );
-  if (!response.ok) {
-    const detail = sanitizeSecretText((await response.text()).slice(0, 500), [token]);
-    throw new Error(
-      `GitHub could not mark PR #${prNumber} ready for review (HTTP ${response.status})${detail ? `: ${detail}` : ""}.`
-    );
+  // GitHub exposes this transition through GraphQL, not the REST
+  // /pulls/{number}/ready_for_review route (which returns 404).
+  const [owner, name] = config.repo.split("/");
+  if (!owner || !name) throw new Error("GitHub repository configuration is invalid.");
+  // Resolve the node ID by number, then perform the mutation.
+  const lookup = await fetchImpl("https://api.github.com/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "ACI-Self-Improvement/1.0",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      query: `query PullRequestNode($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) { id isDraft }
+        }
+      }`,
+      variables: { owner, name, number: prNumber },
+    }),
+  });
+  if (!lookup.ok) {
+    const detail = sanitizeSecretText((await lookup.text()).slice(0, 500), [token]);
+    throw new Error(`GitHub could not inspect PR #${prNumber} (GraphQL HTTP ${lookup.status})${detail ? `: ${detail}` : ""}.`);
+  }
+  const lookupPayload = await lookup.json() as {
+    data?: { repository?: { pullRequest?: { id?: string; isDraft?: boolean } | null } | null };
+    errors?: Array<{ message?: string }>;
+  };
+  if (lookupPayload.errors?.length || !lookupPayload.data?.repository?.pullRequest?.id) {
+    const detail = sanitizeSecretText((lookupPayload.errors ?? []).map((error) => error.message ?? "GraphQL error").join("; ").slice(0, 500), [token]);
+    throw new Error(`GitHub could not find PR #${prNumber} for ready-for-review transition${detail ? `: ${detail}` : ""}.`);
+  }
+  if (!lookupPayload.data.repository.pullRequest.isDraft) return;
+  const mutation = await fetchImpl("https://api.github.com/graphql", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "ACI-Self-Improvement/1.0",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      query: `mutation MarkReady($id: ID!) {
+        markPullRequestReadyForReview(input: { pullRequestId: $id }) {
+          pullRequest { number isDraft }
+        }
+      }`,
+      variables: { id: lookupPayload.data.repository.pullRequest.id },
+    }),
+  });
+  if (!mutation.ok) {
+    const detail = sanitizeSecretText((await mutation.text()).slice(0, 500), [token]);
+    throw new Error(`GitHub could not mark PR #${prNumber} ready for review (GraphQL HTTP ${mutation.status})${detail ? `: ${detail}` : ""}.`);
+  }
+  const mutationPayload = await mutation.json() as { errors?: Array<{ message?: string }> };
+  if (mutationPayload.errors?.length) {
+    const detail = sanitizeSecretText(mutationPayload.errors.map((error) => error.message ?? "GraphQL error").join("; ").slice(0, 500), [token]);
+    throw new Error(`GitHub could not mark PR #${prNumber} ready for review: ${detail}.`);
   }
 }
 
