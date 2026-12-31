@@ -28,6 +28,7 @@ import {
   handleListCreations,
   handlePublishCreationToDrive,
   handleScaffoldProject,
+  handleGetGeneratedAndroidBuildStatus,
 } from "./routes/creations.js";
 import {
   handleCreateDriveFolder,
@@ -381,6 +382,7 @@ export function createWorkerRouter(): Router {
   router.get("/v1/creations/:creationId/download", withDatabase(handleDownloadCreationArtifact));
   router.post("/v1/creations/:creationId/publish-drive", withDatabase(handlePublishCreationToDrive));
   router.post("/v1/creations/scaffold", withDatabase(handleScaffoldProject));
+  router.get("/v1/creations/:creationId/build-status", withDatabase(handleGetGeneratedAndroidBuildStatus));
   router.delete("/v1/creations/:creationId", withDatabase(handleDeleteCreation));
   router.get("/v1/memory/summary", withDatabase(handleMemorySummary));
   router.get("/v1/memory/freshness/status", withDatabase(handleKnowledgeFreshnessStatus));
