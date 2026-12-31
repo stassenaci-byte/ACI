@@ -44,6 +44,8 @@ class AciTtsPlayer(context: Context) {
         private set
     var pitch: Float by mutableStateOf(1.0f)
         private set
+    var speechRanges: List<AciSpeechRange> by mutableStateOf(emptyList())
+        private set
 
     init {
         runCatching {
@@ -143,6 +145,7 @@ class AciTtsPlayer(context: Context) {
         }
         val engine = tts ?: return
         activeUtteranceId = tagId
+        speechRanges = emptyList()
         isSpeaking = true
         engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, tagId)
     }
