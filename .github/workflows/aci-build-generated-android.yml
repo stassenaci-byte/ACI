@@ -98,7 +98,7 @@ jobs:
         id: verify
         shell: bash
         env:
-          EXPECTED_PACKAGE: "com.aistudio.${{ inputs.project_slug }}"
+          PROJECT_SLUG: ${{ inputs.project_slug }}
         run: |
           set -euo pipefail
           APK="generated-project/app/build/outputs/apk/debug/app-debug.apk"
@@ -106,7 +106,9 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -path '*/aapt' -type f | sort -V | tail -n 1)"
           BADGING="$("$AAPT" dump badging "$APK")"
           PACKAGE_ID="$(printf '%s\\n' "$BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
-          test -n "$PACKAGE_ID"
+          SAFE_SLUG="$(printf '%s' "$PROJECT_SLUG" | tr -cd 'a-z0-9' | cut -c1-18)"
+          EXPECTED_PACKAGE="com.aistudio.$SAFE_SLUG"
+          test "$PACKAGE_ID" = "$EXPECTED_PACKAGE"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
           APK_SIZE="$(wc -c < "$APK" | tr -d ' ')"
           {
