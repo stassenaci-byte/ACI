@@ -144,7 +144,7 @@ object LocalFileTextExtractor {
                 zip.closeEntry()
             }
         }
-        return chunks.joinToString("\\n")
+        return chunks.joinToString("\n")
     }
 
     private fun decodeEntities(value: String): String = value
