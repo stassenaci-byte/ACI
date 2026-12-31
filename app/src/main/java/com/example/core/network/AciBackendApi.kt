@@ -1377,6 +1377,12 @@ interface AciBackendApi {
         @Body request: ScienceEvaluateRequestDto
     ): Response<ResponseBody>
 
+    @POST("v1/media/movie/analyze-frames")
+    suspend fun analyzeMovieFrames(@Body body: RequestBody): Response<ResponseBody>
+
+    @POST("v1/media/movie/understand")
+    suspend fun understandMovie(@Body body: RequestBody): Response<ResponseBody>
+
     @POST("v1/media/plan")
     suspend fun runMediaPlan(
         @Body request: MediaPlanRequestDto
