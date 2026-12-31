@@ -91,3 +91,11 @@ test("Android build status fails closed when GitHub configuration is missing", a
   assert.equal(result.found, false);
   assert.match(result.message, /not configured/);
 });
+
+test("Android build status reports GitHub API errors without leaking response bodies", async () => {
+  const fetchImpl = (async () => new Response("sensitive upstream detail", { status: 403 })) as typeof fetch;
+  const result = await getGeneratedAndroidBuildStatus(buildEnv(), "creation-denied", fetchImpl);
+  assert.equal(result.found, false);
+  assert.match(result.message, /HTTP 403/);
+  assert.equal(result.message.includes("sensitive upstream detail"), false);
+});
