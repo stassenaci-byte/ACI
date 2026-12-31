@@ -95,6 +95,39 @@ function createFixtureGitHubFetch(state: MockRepoState, geminiResponder?: (promp
       );
     }
 
+    if (url === "https://api.github.com/graphql" && method === "POST") {
+      const body = JSON.parse(rawBody ?? "{}") as { query?: string; variables?: { owner?: string; name?: string; number?: number; id?: string } };
+      if (body.query?.includes("query PullRequestNode")) {
+        const number = body.variables?.number ?? 0;
+        const pr = state.pullRequests.get(number);
+        return new Response(JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: pr ? { id: `PR_node_${number}`, isDraft: pr.draft } : null,
+            },
+          },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (body.query?.includes("markPullRequestReadyForReview")) {
+        const match = (body.variables?.id ?? "").match(/^PR_node_(\\d+)$/);
+        const pr = match ? state.pullRequests.get(Number(match[1])) : undefined;
+        if (!pr) {
+          return new Response(JSON.stringify({ errors: [{ message: "Pull request node not found" }] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        pr.draft = false;
+        return new Response(JSON.stringify({
+          data: { markPullRequestReadyForReview: { pullRequest: { number: pr.number, isDraft: false } } },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ errors: [{ message: "Unhandled GraphQL operation" }] }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (url.startsWith("https://api.github.com/repos/")) {
       const parsed = new URL(url);
       const path = parsed.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
