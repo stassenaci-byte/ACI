@@ -593,3 +593,23 @@ test("Procedural Motion Studio exports a self-contained animated HTML scene with
   assert.ok(!html.includes("https://"));
   assert.ok(motion.sha256Hex.length === 64);
 });
+
+
+test("Procedural Music Studio renders a multi-bar original composition as playable PCM WAV", async () => {
+  const wav = await generateRealCreationArtifact({
+    title: "Original Song",
+    body: "Compose original music in A minor at a steady tempo.",
+    format: "wav",
+    musicRoot: "A",
+    musicScale: "minor",
+    musicBpm: 96,
+    musicBars: 4,
+  });
+  const view = new DataView(wav.bytes.buffer, wav.bytes.byteOffset, wav.bytes.byteLength);
+  assert.equal(new TextDecoder().decode(wav.bytes.subarray(0, 4)), "RIFF");
+  assert.equal(new TextDecoder().decode(wav.bytes.subarray(8, 12)), "WAVE");
+  assert.equal(wav.mimeType, "audio/wav");
+  assert.ok(view.getUint32(40, true) > 300_000);
+  assert.ok(wav.previewText.includes("original procedural composition"));
+  assert.ok(wav.sha256Hex.length === 64);
+});
