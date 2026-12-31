@@ -8,6 +8,8 @@ import { saveCreationArtifactD1 } from "../db/creation-artifacts.js";
 import { createCreationWithVersion } from "../db/creations.js";
 import { assessIncomeOpportunityRisk } from "../db/income.js";
 import { createMemoryItem } from "../db/memory.js";
+import { scaffoldSoftwareProject, type ProjectTemplateKind } from "./project-scaffolder.js";
+import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
 import {
   getTaskById,
   recordTaskEvent,
@@ -339,8 +341,58 @@ export async function executeTaskById(
         kind: `${task.task_type}_check`,
         providers: providers.map((p) => ({ id: p.id, configured: p.configured })),
       });
+    } else if (task.task_type === "creation") {
+      const rawTemplate = typeof metadata.template === "string" ? metadata.template.trim() : "android_compose";
+      const allowedTemplates = new Set<ProjectTemplateKind>([
+        "android_compose",
+        "web_ts",
+        "cloudflare_worker_api",
+        "cli_library",
+      ]);
+      if (!allowedTemplates.has(rawTemplate as ProjectTemplateKind)) {
+        throw new Error("Unsupported creation template. Choose android_compose, web_ts, cloudflare_worker_api, or cli_library.");
+      }
+      const project = scaffoldSoftwareProject({
+        name: typeof metadata.project_name === "string" ? metadata.project_name : task.title,
+        goal: task.description || task.title,
+        template: rawTemplate as ProjectTemplateKind,
+        version: typeof metadata.version === "string" ? metadata.version : undefined,
+      });
+      const artifact = await buildProjectSourceArchive(project);
+      const creationId = crypto.randomUUID();
+      await createCreationWithVersion(env.DB, {
+        id: creationId,
+        ownerId,
+        title: project.projectName,
+        category: "code",
+        summary: artifact.previewText,
+        checksumSha256: artifact.sha256Hex,
+        changeNote: "Generated source archive; target build has not yet run.",
+        now,
+      });
+      await saveCreationArtifactD1(env.DB, {
+        ownerId,
+        creationId,
+        versionNumber: 1,
+        artifact,
+        now,
+      });
+      linkedCreationId = creationId;
+      summary = `Generated ${project.template} project source: ${project.files.length} files, ${artifact.sizeBytes} bytes. Build status: not built.`;
+      evidence = JSON.stringify({
+        kind: "project_source_archive",
+        template: project.template,
+        creation_id: creationId,
+        artifact_format: "zip",
+        filename: artifact.filename,
+        size_bytes: artifact.sizeBytes,
+        sha256_hex: artifact.sha256Hex,
+        source_file_count: project.files.length,
+        build_status: "not_built",
+        verification_steps: project.verificationSteps,
+      }).slice(0, 1400);
     } else {
-      // general / research / creation -> real routed AI inference + persisted creation artifact
+      // General/research tasks use routed inference and persist a document artifact.
       const prompt = task.description.trim()
         ? `${task.title}\n\n${task.description}`
         : task.title;
