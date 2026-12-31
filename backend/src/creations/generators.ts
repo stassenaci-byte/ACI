@@ -6,6 +6,7 @@ export type ArtifactFormat =
   | "csv"
   | "pptx"
   | "html"
+  | "motion"
   | "svg"
   | "obj"
   | "stl"
@@ -44,6 +45,7 @@ export const SUPPORTED_ARTIFACT_FORMATS: ArtifactFormat[] = [
   "csv",
   "pptx",
   "html",
+  "motion",
   "svg",
   "obj",
   "stl",
@@ -793,6 +795,51 @@ function generateWav(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview
   };
 }
 
+
+/**
+ * Builds a self-contained, editable HTML motion-graphics scene. This is deterministic
+ * procedural animation (not neural video generation); it runs in a browser with no
+ * external assets, network calls, paid APIs, or runtime dependencies.
+ */
+function generateMotionHtml(spec: ArtifactGenerationSpec): { bytes: Uint8Array; preview: string } {
+  const title = htmlEscape(spec.title);
+  const description = htmlEscape((spec.body ?? "An original motion study created by ACI.").slice(0, 4000));
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="generator" content="ACI Procedural Motion Studio">
+<title>${title}</title>
+<style>
+:root{color-scheme:dark;--ink:#f4f7fb;--muted:#a8b5c5;--accent:#58c7ff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at 50% 45%,#18334b 0,#0b1420 48%,#060a10 100%);font-family:system-ui,sans-serif;color:var(--ink)}
+.scene{position:relative;width:min(100vw,1200px);min-height:min(100vh,720px);display:grid;place-items:center;isolation:isolate;overflow:hidden}
+.orbit{position:absolute;width:min(68vw,560px);aspect-ratio:1;border:1px solid #6ccfff55;border-radius:50%;animation:spin 18s linear infinite}
+.orbit:before,.orbit:after{content:"";position:absolute;border:1px solid #58c7ff55;border-radius:50%;inset:13%;transform:rotate(45deg) scaleX(.48)}
+.orbit:after{inset:27%;transform:rotate(-35deg) scaleX(.55)}
+.core{width:clamp(110px,20vw,210px);aspect-ratio:1;border-radius:34%;background:linear-gradient(135deg,#65d5ff,#4365df 55%,#9a72ef);box-shadow:0 0 90px #46bfff66;animation:float 4s ease-in-out infinite,turn 14s linear infinite}
+.spark{position:absolute;width:12px;height:12px;border-radius:50%;background:#a8e7ff;box-shadow:0 0 22px #58c7ff;animation:pulse 2.2s ease-in-out infinite}
+.spark.s1{top:22%;left:25%}.spark.s2{right:22%;top:31%;animation-delay:.7s}.spark.s3{bottom:21%;left:34%;animation-delay:1.2s}
+.copy{position:absolute;bottom:9%;left:8%;right:8%;text-align:center;animation:rise 1.2s both}
+h1{font-size:clamp(2rem,6vw,5rem);line-height:1.05;letter-spacing:-.05em;margin:0;text-wrap:balance}
+p{max-width:720px;margin:1rem auto 0;color:var(--muted);font-size:clamp(.95rem,1.8vw,1.2rem);line-height:1.6}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes turn{to{transform:rotate(360deg)}}
+@keyframes float{50%{transform:translateY(-18px) scale(1.04)}}
+@keyframes pulse{50%{transform:scale(1.8);opacity:.45}}
+@keyframes rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body><main class="scene" role="img" aria-label="Procedural animated abstract scene">
+<div class="orbit" aria-hidden="true"></div><div class="core" aria-hidden="true"></div>
+<i class="spark s1" aria-hidden="true"></i><i class="spark s2" aria-hidden="true"></i><i class="spark s3" aria-hidden="true"></i>
+<header class="copy"><h1>${title}</h1><p>${description}</p></header>
+</main></body></html>`;
+  return { bytes: toUtf8(html), preview: `${spec.title} (self-contained CSS motion scene; editable HTML)` };
+}
+
 export async function generateRealCreationArtifact(
   spec: ArtifactGenerationSpec
 ): Promise<GeneratedArtifactOutput> {
@@ -838,6 +885,15 @@ export async function generateRealCreationArtifact(
       mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
       ext = "pptx";
       generatorKind = "pure_ts_ooxml_pptx";
+      break;
+    }
+    case "motion": {
+      const out = generateMotionHtml(spec);
+      bytes = out.bytes;
+      previewText = out.preview;
+      mimeType = "text/html; charset=utf-8";
+      ext = "html";
+      generatorKind = "aci_procedural_motion_html";
       break;
     }
     case "html": {
