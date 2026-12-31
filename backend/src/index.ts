@@ -36,14 +36,17 @@ import {
   handleDisconnectDriveSlot,
   handleDownloadDriveFile,
   handleDriveOAuthCallbackRoute,
+  handleFindDriveDuplicates,
   handleGetDriveAccountAbout,
   handleGetDriveFileMetadata,
   handleGetDriveSyncStatus,
   handleIngestDriveFile,
+  handleListDriveAccountsRegistry,
   handleListDriveFiles,
   handleListDriveSlots,
   handleQueryDriveIndex,
   handleRefreshDriveSlot,
+  handleSearchDriveAcrossAccounts,
   handleStartDriveOAuth,
   handleStartResumableUpload,
   handleTriggerDriveSync,
@@ -51,6 +54,8 @@ import {
   handleUploadDriveFile,
   handleUploadResumableChunk,
 } from "./routes/drive.js";
+import { monitorAndRefreshDriveTokens } from "./drive/oauth.js";
+import { resumePendingDriveSyncs } from "./drive/sync.js";
 import {
   handleCleanupExpiredTempFiles,
   handleDeleteFile,
@@ -257,8 +262,11 @@ export function createWorkerRouter(): Router {
   router.get("/v1/owner/session", withDatabase(handleOwnerSessionStatus));
   router.post("/v1/owner/logout", withDatabase(handleOwnerLogout));
 
-  // Five-slot Google Drive OAuth & account lifecycle
+  // Multi-account Google Drive OAuth, scalable registry, cross-account search & duplicate detection
   router.get("/v1/drive/slots", withDatabase(handleListDriveSlots));
+  router.get("/v1/drive/accounts", withDatabase(handleListDriveAccountsRegistry));
+  router.get("/v1/drive/search", withDatabase(handleSearchDriveAcrossAccounts));
+  router.get("/v1/drive/duplicates", withDatabase(handleFindDriveDuplicates));
   router.post("/v1/drive/slots/:slotIndex/oauth/start", withDatabase(handleStartDriveOAuth));
   // Backward-compatible alias for older installed Android builds that still call the legacy Composio path.
   // Both routes use the same owner-authenticated Google OAuth broker; no Composio credentials are exposed.
@@ -601,6 +609,16 @@ export async function runScheduledTick(
           "missionCreatedId",
           "missionProposalId",
           "recovered_stale_leases",
+          "checked",
+          "refreshed",
+          "healthy",
+          "temporaryFailures",
+          "expired",
+          "resumed",
+          "completed",
+          "stillPartial",
+          "failed",
+          "policyMode",
         ]) {
           const value = report[key];
           if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || Array.isArray(value)) {
@@ -689,6 +707,19 @@ export async function runScheduledTick(
     runOpportunityMonitorCycle(env, ownerId, {
       triggerSource: "cron",
       force: false,
+    })
+  );
+
+  await runPhase("drive_token_health", async () =>
+    monitorAndRefreshDriveTokens(env, ownerId, {
+      shouldContinue: canStartMoreWork,
+    })
+  );
+
+  await runPhase("drive_sync_resume", async () =>
+    resumePendingDriveSyncs(env, ownerId, {
+      maxPagesPerRun: 5,
+      shouldContinue: canStartMoreWork,
     })
   );
 

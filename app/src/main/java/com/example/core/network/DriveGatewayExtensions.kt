@@ -97,7 +97,16 @@ private fun DriveSlotDto.toModel(): DriveAccountSlot {
         accessMode = mappedMode,
         canWrite = canWrite,
         lastSyncedAtMillis = lastSyncedAt,
-        indexedFileCount = indexedFileCount
+        indexedFileCount = indexedFileCount,
+        tokenHealth = tokenHealth,
+        lastRefreshedAtMillis = lastRefreshedAt,
+        tokenExpiresAtMillis = tokenExpiresAt,
+        lastRefreshErrorCode = lastRefreshErrorCode,
+        lastRefreshError = lastRefreshError,
+        syncStatus = syncStatus,
+        syncHasMorePages = syncHasMorePages,
+        syncPagesProcessed = syncPagesProcessed,
+        syncLastError = syncLastError
     )
 }
 
@@ -417,6 +426,11 @@ suspend fun BackendGateway.syncDriveSlot(
         filesIndexedOrUpdated = res.filesIndexedOrUpdated,
         filesRemoved = res.filesRemoved,
         totalActiveIndexed = res.totalActiveIndexed,
-        syncedAtMillis = res.syncedAt
+        syncedAtMillis = res.syncedAt,
+        syncStatus = res.syncStatus,
+        hasMorePages = res.hasMorePages,
+        pagesProcessed = res.pagesProcessed,
+        totalPagesProcessed = res.totalPagesProcessed,
+        resumedFromCheckpoint = res.resumedFromCheckpoint
     )
 }

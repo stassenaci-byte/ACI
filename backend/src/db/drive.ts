@@ -7,6 +7,16 @@ export type DriveSlotStatusDb =
 
 export type DriveAccessMode = "none" | "readonly" | "readwrite";
 
+export type DriveTokenHealthStatus =
+  | "healthy"
+  | "expiring_soon"
+  | "refreshing"
+  | "temporary_error"
+  | "revoked_or_expired"
+  | "configuration_error"
+  | "unlinked"
+  | "unknown";
+
 export interface DriveSlotPublicDto {
   slot_index: number;
   slot_code: string;
@@ -20,6 +30,17 @@ export interface DriveSlotPublicDto {
   last_synced_at: number | null;
   indexed_file_count: number;
   updated_at: number;
+  // Additive reliability & health fields (migration 0020)
+  token_health?: DriveTokenHealthStatus;
+  last_refreshed_at?: number | null;
+  token_expires_at?: number | null;
+  last_refresh_error_code?: string | null;
+  last_refresh_error?: string | null;
+  consecutive_refresh_failures?: number;
+  sync_status?: "idle" | "syncing" | "partial" | "completed" | "error";
+  sync_has_more_pages?: boolean;
+  sync_pages_processed?: number;
+  sync_last_error?: string | null;
 }
 
 export interface DriveSlotRow {
@@ -178,12 +199,27 @@ export async function listDriveSlotsForOwner(
               s.last_synced_at,
               s.updated_at,
               t.scopes AS token_scopes,
-              COALESCE(st.indexed_file_count, 0) AS indexed_file_count
+              t.last_refreshed_at AS last_refreshed_at,
+              t.token_expires_at AS token_expires_at,
+              COALESCE(st.indexed_file_count, 0) AS indexed_file_count,
+              st.sync_status AS raw_sync_status,
+              st.last_error AS sync_last_error,
+              h.health_status AS health_status,
+              h.last_refresh_error_code AS last_refresh_error_code,
+              h.last_refresh_error AS last_refresh_error,
+              COALESCE(h.consecutive_failures, 0) AS consecutive_refresh_failures,
+              cp.last_run_had_more_pages AS cp_has_more_pages,
+              cp.last_sync_summary_status AS cp_summary_status,
+              COALESCE(cp.pages_processed_this_cycle, 0) AS cp_pages_processed
        FROM drive_account_slots s
        LEFT JOIN drive_token_metadata t
          ON t.slot_id = s.id AND t.owner_id = s.owner_id AND t.revoked_at IS NULL
        LEFT JOIN drive_sync_state st
          ON st.owner_id = s.owner_id AND st.slot_index = s.slot_index
+       LEFT JOIN drive_token_health h
+         ON h.slot_id = s.id AND h.owner_id = s.owner_id
+       LEFT JOIN drive_sync_checkpoints cp
+         ON cp.owner_id = s.owner_id AND cp.slot_index = s.slot_index
        WHERE s.owner_id = ?
        ORDER BY s.slot_index ASC`
     )
@@ -198,11 +234,41 @@ export async function listDriveSlotsForOwner(
       last_synced_at: number | null;
       updated_at: number;
       token_scopes: string | null;
+      last_refreshed_at: number | null;
+      token_expires_at: number | null;
       indexed_file_count: number;
+      raw_sync_status: "idle" | "syncing" | "completed" | "error" | null;
+      sync_last_error: string | null;
+      health_status: DriveTokenHealthStatus | null;
+      last_refresh_error_code: string | null;
+      last_refresh_error: string | null;
+      consecutive_refresh_failures: number;
+      cp_has_more_pages: number | null;
+      cp_summary_status: "idle" | "partial" | "completed" | "error" | null;
+      cp_pages_processed: number;
     }>();
 
+  const now = Date.now();
   return res.results.map((r) => {
     const accessMode = r.status === "unlinked" ? "none" : deriveDriveAccessMode(r.token_scopes);
+    const derivedHealth: DriveTokenHealthStatus = r.health_status
+      ? r.health_status
+      : r.status === "unlinked"
+        ? "unlinked"
+        : r.status === "token_expired"
+          ? "revoked_or_expired"
+          : r.status === "linked"
+            ? r.token_expires_at !== null && r.token_expires_at <= now + 5 * 60 * 1000
+              ? "expiring_soon"
+              : "healthy"
+            : "unknown";
+    const hasMorePages = r.cp_has_more_pages === 1;
+    const syncStatus: "idle" | "syncing" | "partial" | "completed" | "error" =
+      hasMorePages
+        ? "partial"
+        : r.cp_summary_status && r.cp_summary_status !== "idle"
+          ? r.cp_summary_status
+          : r.raw_sync_status ?? "idle";
     return {
       slot_index: r.slot_index,
       slot_code: r.slot_code,
@@ -216,6 +282,16 @@ export async function listDriveSlotsForOwner(
       last_synced_at: r.last_synced_at ?? null,
       indexed_file_count: Number(r.indexed_file_count ?? 0),
       updated_at: r.updated_at,
+      token_health: derivedHealth,
+      last_refreshed_at: r.last_refreshed_at ?? null,
+      token_expires_at: r.token_expires_at ?? null,
+      last_refresh_error_code: r.last_refresh_error_code ?? null,
+      last_refresh_error: r.last_refresh_error ?? null,
+      consecutive_refresh_failures: Number(r.consecutive_refresh_failures ?? 0),
+      sync_status: syncStatus,
+      sync_has_more_pages: hasMorePages,
+      sync_pages_processed: Number(r.cp_pages_processed ?? 0),
+      sync_last_error: r.sync_last_error ?? null,
     };
   });
 }
@@ -301,6 +377,37 @@ export async function disconnectDriveSlotInDb(
   await db
     .prepare("DELETE FROM oauth_states WHERE owner_id = ? AND slot_index = ?")
     .bind(params.ownerId, params.slotIndex)
+    .run();
+  await db
+    .prepare("DELETE FROM drive_token_refresh_locks WHERE owner_id = ? AND slot_id = ?")
+    .bind(params.ownerId, params.slotId)
+    .run();
+  await db
+    .prepare("DELETE FROM drive_token_health WHERE owner_id = ? AND slot_id = ?")
+    .bind(params.ownerId, params.slotId)
+    .run();
+  await db
+    .prepare("DELETE FROM drive_sync_checkpoints WHERE owner_id = ? AND slot_index = ?")
+    .bind(params.ownerId, params.slotIndex)
+    .run();
+  await db
+    .prepare("DELETE FROM drive_file_content_index WHERE owner_id = ? AND slot_index = ?")
+    .bind(params.ownerId, params.slotIndex)
+    .run();
+  await db
+    .prepare(
+      `UPDATE drive_accounts_registry
+       SET status = 'unlinked',
+           access_mode = 'none',
+           health_status = 'unlinked',
+           google_sub = NULL,
+           linked_email = NULL,
+           last_synced_at = NULL,
+           indexed_file_count = 0,
+           updated_at = ?
+       WHERE owner_id = ? AND legacy_slot_index = ?`
+    )
+    .bind(now, params.ownerId, params.slotIndex)
     .run();
   await db
     .prepare(
@@ -762,4 +869,472 @@ export async function updateDriveUploadSessionProgress(
       params.ownerId
     )
     .run();
+}
+
+// ---------- Migration 0020: Refresh Locks, Health, Resumable Checkpoints, Content Search & Scalable Registry ----------
+
+export async function tryAcquireDriveRefreshLock(
+  db: D1Database,
+  params: {
+    slotId: string;
+    ownerId: string;
+    lockToken: string;
+    ttlMs?: number;
+    now?: number;
+  }
+): Promise<boolean> {
+  const now = params.now ?? Date.now();
+  const lockedUntil = now + (params.ttlMs ?? 30_000);
+  const res = await db
+    .prepare(
+      `INSERT INTO drive_token_refresh_locks (slot_id, owner_id, lock_token, locked_until, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(slot_id) DO UPDATE SET
+         lock_token = excluded.lock_token,
+         locked_until = excluded.locked_until,
+         updated_at = excluded.updated_at
+       WHERE drive_token_refresh_locks.locked_until <= ?`
+    )
+    .bind(params.slotId, params.ownerId, params.lockToken, lockedUntil, now, now)
+    .run();
+  return Number(res.meta?.changes ?? 0) > 0;
+}
+
+export async function releaseDriveRefreshLock(
+  db: D1Database,
+  slotId: string,
+  lockToken: string
+): Promise<void> {
+  await db
+    .prepare("DELETE FROM drive_token_refresh_locks WHERE slot_id = ? AND lock_token = ?")
+    .bind(slotId, lockToken)
+    .run();
+}
+
+export interface DriveTokenHealthRow {
+  slot_id: string;
+  owner_id: string;
+  health_status: DriveTokenHealthStatus;
+  last_refresh_attempt_at: number | null;
+  last_refresh_succeeded_at: number | null;
+  last_refresh_error_code: string | null;
+  last_refresh_error: string | null;
+  consecutive_failures: number;
+  oauth_app_mode_hint: "testing" | "production" | "internal" | "unknown";
+  oauth_consent_hint: "verified" | "unverified" | "internal" | "unknown";
+  updated_at: number;
+}
+
+export async function getDriveTokenHealth(
+  db: D1Database,
+  ownerId: string,
+  slotId: string
+): Promise<DriveTokenHealthRow | null> {
+  return db
+    .prepare("SELECT * FROM drive_token_health WHERE owner_id = ? AND slot_id = ? LIMIT 1")
+    .bind(ownerId, slotId)
+    .first<DriveTokenHealthRow>();
+}
+
+export async function upsertDriveTokenHealth(
+  db: D1Database,
+  params: {
+    slotId: string;
+    ownerId: string;
+    healthStatus: DriveTokenHealthStatus;
+    lastRefreshAttemptAt?: number | null;
+    lastRefreshSucceededAt?: number | null;
+    lastRefreshErrorCode?: string | null;
+    lastRefreshError?: string | null;
+    consecutiveFailures?: number;
+    oauthAppModeHint?: "testing" | "production" | "internal" | "unknown";
+    oauthConsentHint?: "verified" | "unverified" | "internal" | "unknown";
+    now?: number;
+  }
+): Promise<void> {
+  const now = params.now ?? Date.now();
+  await db
+    .prepare(
+      `INSERT INTO drive_token_health (
+         slot_id, owner_id, health_status, last_refresh_attempt_at, last_refresh_succeeded_at,
+         last_refresh_error_code, last_refresh_error, consecutive_failures,
+         oauth_app_mode_hint, oauth_consent_hint, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(slot_id) DO UPDATE SET
+         health_status = excluded.health_status,
+         last_refresh_attempt_at = COALESCE(excluded.last_refresh_attempt_at, drive_token_health.last_refresh_attempt_at),
+         last_refresh_succeeded_at = COALESCE(excluded.last_refresh_succeeded_at, drive_token_health.last_refresh_succeeded_at),
+         last_refresh_error_code = excluded.last_refresh_error_code,
+         last_refresh_error = excluded.last_refresh_error,
+         consecutive_failures = excluded.consecutive_failures,
+         oauth_app_mode_hint = COALESCE(excluded.oauth_app_mode_hint, drive_token_health.oauth_app_mode_hint),
+         oauth_consent_hint = COALESCE(excluded.oauth_consent_hint, drive_token_health.oauth_consent_hint),
+         updated_at = excluded.updated_at`
+    )
+    .bind(
+      params.slotId,
+      params.ownerId,
+      params.healthStatus,
+      params.lastRefreshAttemptAt ?? null,
+      params.lastRefreshSucceededAt ?? null,
+      params.lastRefreshErrorCode ?? null,
+      params.lastRefreshError ? params.lastRefreshError.slice(0, 400) : null,
+      Math.max(0, params.consecutiveFailures ?? 0),
+      params.oauthAppModeHint ?? "unknown",
+      params.oauthConsentHint ?? "unknown",
+      now
+    )
+    .run();
+}
+
+export interface DriveSyncCheckpointRow {
+  owner_id: string;
+  slot_index: number;
+  sync_phase: "idle" | "full_resuming" | "incremental_resuming" | "completed" | "error";
+  pending_list_page_token: string | null;
+  pending_changes_page_token: string | null;
+  pending_baseline_start_token: string | null;
+  pages_processed_this_cycle: number;
+  files_processed_this_cycle: number;
+  last_run_had_more_pages: number;
+  last_sync_summary_status: "idle" | "partial" | "completed" | "error";
+  updated_at: number;
+}
+
+export async function getDriveSyncCheckpoint(
+  db: D1Database,
+  ownerId: string,
+  slotIndex: number
+): Promise<DriveSyncCheckpointRow | null> {
+  return db
+    .prepare("SELECT * FROM drive_sync_checkpoints WHERE owner_id = ? AND slot_index = ? LIMIT 1")
+    .bind(ownerId, slotIndex)
+    .first<DriveSyncCheckpointRow>();
+}
+
+export async function upsertDriveSyncCheckpoint(
+  db: D1Database,
+  params: {
+    ownerId: string;
+    slotIndex: number;
+    syncPhase: DriveSyncCheckpointRow["sync_phase"];
+    pendingListPageToken: string | null;
+    pendingChangesPageToken: string | null;
+    pendingBaselineStartToken: string | null;
+    pagesProcessedThisCycle: number;
+    filesProcessedThisCycle: number;
+    lastRunHadMorePages: boolean;
+    lastSyncSummaryStatus: DriveSyncCheckpointRow["last_sync_summary_status"];
+    now?: number;
+  }
+): Promise<void> {
+  const now = params.now ?? Date.now();
+  await db
+    .prepare(
+      `INSERT INTO drive_sync_checkpoints (
+         owner_id, slot_index, sync_phase, pending_list_page_token, pending_changes_page_token,
+         pending_baseline_start_token, pages_processed_this_cycle, files_processed_this_cycle,
+         last_run_had_more_pages, last_sync_summary_status, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(owner_id, slot_index) DO UPDATE SET
+         sync_phase = excluded.sync_phase,
+         pending_list_page_token = excluded.pending_list_page_token,
+         pending_changes_page_token = excluded.pending_changes_page_token,
+         pending_baseline_start_token = excluded.pending_baseline_start_token,
+         pages_processed_this_cycle = excluded.pages_processed_this_cycle,
+         files_processed_this_cycle = excluded.files_processed_this_cycle,
+         last_run_had_more_pages = excluded.last_run_had_more_pages,
+         last_sync_summary_status = excluded.last_sync_summary_status,
+         updated_at = excluded.updated_at`
+    )
+    .bind(
+      params.ownerId,
+      params.slotIndex,
+      params.syncPhase,
+      params.pendingListPageToken,
+      params.pendingChangesPageToken,
+      params.pendingBaselineStartToken,
+      Math.max(0, params.pagesProcessedThisCycle),
+      Math.max(0, params.filesProcessedThisCycle),
+      params.lastRunHadMorePages ? 1 : 0,
+      params.lastSyncSummaryStatus,
+      now
+    )
+    .run();
+}
+
+export async function upsertDriveFileContentIndex(
+  db: D1Database,
+  params: {
+    ownerId: string;
+    slotIndex: number;
+    driveFileId: string;
+    fileName: string;
+    mimeType: string;
+    contentCategory: string;
+    sha256Checksum: string | null;
+    extractedText: string;
+    now?: number;
+  }
+): Promise<void> {
+  const now = params.now ?? Date.now();
+  const bounded = params.extractedText.slice(0, 16_000);
+  const excerpt = bounded.slice(0, 400);
+  const wordCount = bounded.trim().length > 0 ? bounded.trim().split(/\s+/).length : 0;
+
+  await db
+    .prepare(
+      `INSERT INTO drive_file_content_index (
+         owner_id, slot_index, drive_file_id, file_name, mime_type, content_category,
+         sha256_checksum, extracted_excerpt, searchable_text, word_count, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(owner_id, slot_index, drive_file_id) DO UPDATE SET
+         file_name = excluded.file_name,
+         mime_type = excluded.mime_type,
+         content_category = excluded.content_category,
+         sha256_checksum = COALESCE(excluded.sha256_checksum, drive_file_content_index.sha256_checksum),
+         extracted_excerpt = excluded.extracted_excerpt,
+         searchable_text = excluded.searchable_text,
+         word_count = excluded.word_count,
+         updated_at = excluded.updated_at`
+    )
+    .bind(
+      params.ownerId,
+      params.slotIndex,
+      params.driveFileId,
+      params.fileName,
+      params.mimeType,
+      params.contentCategory,
+      params.sha256Checksum,
+      excerpt,
+      bounded.toLowerCase(),
+      wordCount,
+      now
+    )
+    .run();
+}
+
+export interface DriveCrossAccountSearchResult {
+  slot_index: number;
+  drive_file_id: string;
+  name: string;
+  mime_type: string;
+  size_bytes: number;
+  content_category: string;
+  web_view_link: string | null;
+  modified_time: string | null;
+  sha256_checksum: string | null;
+  extracted_excerpt: string | null;
+  match_source: "filename" | "content" | "both";
+}
+
+export async function searchDriveKnowledgeAcrossAccounts(
+  db: D1Database,
+  ownerId: string,
+  query: string,
+  options?: {
+    slotIndex?: number;
+    category?: string;
+    limit?: number;
+  }
+): Promise<DriveCrossAccountSearchResult[]> {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return [];
+  const like = `%${clean}%`;
+  const limit = Math.min(100, Math.max(1, options?.limit ?? 30));
+  const filters = ["f.owner_id = ?", "f.deleted_at IS NULL", "f.trashed = 0"];
+  const bindings: unknown[] = [like, like, ownerId];
+
+  if (options?.slotIndex !== undefined) {
+    filters.push("f.slot_index = ?");
+    bindings.push(options.slotIndex);
+  }
+  if (options?.category && options.category.trim().length > 0) {
+    filters.push("f.content_category = ?");
+    bindings.push(options.category.trim());
+  }
+  filters.push("(LOWER(f.name) LIKE ? OR (c.searchable_text IS NOT NULL AND c.searchable_text LIKE ?))");
+  bindings.push(like, like, limit);
+
+  const res = await db
+    .prepare(
+      `SELECT f.slot_index,
+              f.drive_file_id,
+              f.name,
+              f.mime_type,
+              f.size_bytes,
+              f.content_category,
+              f.web_view_link,
+              f.modified_time,
+              COALESCE(f.sha256_checksum, c.sha256_checksum) AS sha256_checksum,
+              c.extracted_excerpt,
+              CASE
+                WHEN LOWER(f.name) LIKE ? AND c.searchable_text LIKE ? THEN 'both'
+                WHEN c.searchable_text IS NOT NULL AND c.searchable_text LIKE ? THEN 'content'
+                ELSE 'filename'
+              END AS match_source
+       FROM drive_file_index f
+       LEFT JOIN drive_file_content_index c
+         ON c.owner_id = f.owner_id AND c.slot_index = f.slot_index AND c.drive_file_id = f.drive_file_id
+       WHERE ${filters.join(" AND ")}
+       ORDER BY (match_source = 'both') DESC, (match_source = 'content') DESC, COALESCE(f.modified_time, '') DESC
+       LIMIT ?`
+    )
+    .bind(like, ...bindings)
+    .all<DriveCrossAccountSearchResult>();
+
+  return res.results;
+}
+
+export interface DriveDuplicateGroup {
+  checksum_type: "sha256" | "md5";
+  checksum: string;
+  occurrences: Array<{
+    slot_index: number;
+    drive_file_id: string;
+    name: string;
+    size_bytes: number;
+    modified_time: string | null;
+  }>;
+}
+
+export async function findDuplicateDriveFiles(
+  db: D1Database,
+  ownerId: string,
+  limitGroups = 50
+): Promise<DriveDuplicateGroup[]> {
+  const rows = await db
+    .prepare(
+      `SELECT slot_index, drive_file_id, name, size_bytes, modified_time, sha256_checksum, md5_checksum
+       FROM drive_file_index
+       WHERE owner_id = ? AND deleted_at IS NULL AND trashed = 0 AND is_folder = 0
+         AND (sha256_checksum IS NOT NULL OR md5_checksum IS NOT NULL)
+       ORDER BY size_bytes DESC, name ASC
+       LIMIT 1000`
+    )
+    .bind(ownerId)
+    .all<{
+      slot_index: number;
+      drive_file_id: string;
+      name: string;
+      size_bytes: number;
+      modified_time: string | null;
+      sha256_checksum: string | null;
+      md5_checksum: string | null;
+    }>();
+
+  const grouped = new Map<string, DriveDuplicateGroup>();
+  for (const r of rows.results) {
+    const checksumType: "sha256" | "md5" = r.sha256_checksum ? "sha256" : "md5";
+    const checksum = (r.sha256_checksum ?? r.md5_checksum ?? "").trim();
+    if (!checksum) continue;
+    const key = `${checksumType}:${checksum}`;
+    const existing = grouped.get(key) ?? {
+      checksum_type: checksumType,
+      checksum,
+      occurrences: [],
+    };
+    existing.occurrences.push({
+      slot_index: r.slot_index,
+      drive_file_id: r.drive_file_id,
+      name: r.name,
+      size_bytes: r.size_bytes,
+      modified_time: r.modified_time,
+    });
+    grouped.set(key, existing);
+  }
+
+  return Array.from(grouped.values())
+    .filter((g) => g.occurrences.length > 1)
+    .slice(0, Math.max(1, limitGroups));
+}
+
+export interface DriveRegistryAccountDto {
+  account_id: string;
+  legacy_slot_index: number | null;
+  display_label: string | null;
+  linked_email: string | null;
+  status: DriveSlotStatusDb;
+  access_mode: DriveAccessMode;
+  health_status: string;
+  last_synced_at: number | null;
+  indexed_file_count: number;
+  updated_at: number;
+}
+
+export async function syncLegacySlotsIntoRegistry(
+  db: D1Database,
+  ownerId: string,
+  now = Date.now()
+): Promise<void> {
+  const slots = await listDriveSlotsForOwner(db, ownerId);
+  for (const s of slots) {
+    await db
+      .prepare(
+        `INSERT INTO drive_accounts_registry (
+           account_id, owner_id, legacy_slot_index, display_label, linked_email,
+           status, access_mode, health_status, last_synced_at, indexed_file_count,
+           created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(owner_id, legacy_slot_index) DO UPDATE SET
+           display_label = excluded.display_label,
+           linked_email = excluded.linked_email,
+           status = excluded.status,
+           access_mode = excluded.access_mode,
+           health_status = excluded.health_status,
+           last_synced_at = excluded.last_synced_at,
+           indexed_file_count = excluded.indexed_file_count,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        `legacy-${ownerId.slice(0, 8)}-${s.slot_index}`,
+        ownerId,
+        s.slot_index,
+        s.display_label,
+        s.linked_email,
+        s.status,
+        s.access_mode,
+        s.token_health ?? "unknown",
+        s.last_synced_at,
+        s.indexed_file_count,
+        now,
+        now
+      )
+      .run();
+  }
+}
+
+export async function listDriveAccountsPaginated(
+  db: D1Database,
+  ownerId: string,
+  limit = 20,
+  offset = 0
+): Promise<{ accounts: DriveRegistryAccountDto[]; total: number; supportsExpansionBeyondFive: boolean }> {
+  await syncLegacySlotsIntoRegistry(db, ownerId);
+  const clampedLimit = Math.min(100, Math.max(1, limit));
+  const clampedOffset = Math.max(0, offset);
+
+  const [countRow, rows] = await Promise.all([
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM drive_accounts_registry WHERE owner_id = ?")
+      .bind(ownerId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare(
+        `SELECT account_id, legacy_slot_index, display_label, linked_email, status,
+                access_mode, health_status, last_synced_at, indexed_file_count, updated_at
+         FROM drive_accounts_registry
+         WHERE owner_id = ?
+         ORDER BY COALESCE(legacy_slot_index, 999999) ASC, updated_at DESC
+         LIMIT ? OFFSET ?`
+      )
+      .bind(ownerId, clampedLimit, clampedOffset)
+      .all<DriveRegistryAccountDto>(),
+  ]);
+
+  return {
+    accounts: rows.results,
+    total: Number(countRow?.cnt ?? 0),
+    supportsExpansionBeyondFive: true,
+  };
 }

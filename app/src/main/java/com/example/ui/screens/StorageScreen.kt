@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,6 +127,7 @@ fun StorageScreen(
     }
     var brokerDialogSlot by remember { mutableStateOf<Int?>(null) }
     var scopePickerSlot by remember { mutableStateOf<Int?>(null) }
+    var disconnectConfirmSlot by remember { mutableStateOf<DriveAccountSlot?>(null) }
     var githubKnowledgePath by remember { mutableStateOf("notes/aci-knowledge.md") }
     var githubKnowledgeContent by remember { mutableStateOf("") }
     var editingSha by remember { mutableStateOf<String?>(null) }
@@ -515,7 +517,7 @@ fun StorageScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Multi-account architecture supporting five independent Google Drive pools.",
+                                text = "Multi-account Google Drive pools with encrypted server-side token refresh and resumable sync (5 active slots; scalable registry ready).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -608,7 +610,7 @@ fun StorageScreen(
                     onBrowseClick = { onBrowseSlot(slot.slotIndex) },
                     onSyncClick = { onSyncSlot(slot.slotIndex) },
                     onRefreshClick = { onRefreshSlotToken(slot.slotIndex) },
-                    onDisconnectClick = { onDisconnectSlot(slot.slotIndex) }
+                    onDisconnectClick = { disconnectConfirmSlot = slot }
                 )
             }
         }
@@ -685,6 +687,35 @@ fun StorageScreen(
                     ) {
                         Text("Read-Only", color = StatusVerified)
                     }
+                }
+            }
+        )
+    }
+
+    disconnectConfirmSlot?.let { target ->
+        AlertDialog(
+            onDismissRequest = { disconnectConfirmSlot = null },
+            containerColor = CharcoalElevated,
+            title = { Text("Disconnect ${target.slotCode}?") },
+            text = {
+                Text(
+                    "Remove the Google Drive connection for ${target.linkedEmail ?: target.displayLabel ?: "Slot ${target.slotIndex}"}. Stored OAuth tokens will be revoked and deleted from the backend. Your files in Google Drive are never deleted."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        disconnectConfirmSlot = null
+                        onDisconnectSlot(target.slotIndex)
+                    },
+                    modifier = Modifier.testTag("dialog_confirm_disconnect_drive")
+                ) {
+                    Text("Disconnect", color = StatusError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { disconnectConfirmSlot = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -862,7 +893,12 @@ private fun DriveSlotCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
                     StatusPill(
                         label = badgeStyle.label,
                         dotColor = badgeStyle.dotColor,
@@ -875,6 +911,65 @@ private fun DriveSlotCard(
                             dotColor = AciBlueBright,
                             containerColor = AciBlueContainer,
                             contentColor = AciBlueBright
+                        )
+                    }
+                    when (slot.tokenHealth?.lowercase()) {
+                        "temporary_error" -> StatusPill(
+                            label = "TEMP ERROR",
+                            dotColor = StatusWarning,
+                            containerColor = StatusWarningContainer,
+                            contentColor = StatusWarning
+                        )
+                        "configuration_error" -> StatusPill(
+                            label = "CONFIG ERROR",
+                            dotColor = StatusError,
+                            containerColor = StatusErrorContainer,
+                            contentColor = StatusError
+                        )
+                        "expiring_soon" -> StatusPill(
+                            label = "EXPIRING SOON",
+                            dotColor = StatusWarning,
+                            containerColor = StatusWarningContainer,
+                            contentColor = StatusWarning
+                        )
+                        else -> Unit
+                    }
+                    if (slot.syncHasMorePages) {
+                        StatusPill(
+                            label = "PARTIAL · ${slot.syncPagesProcessed}P",
+                            dotColor = StatusWarning,
+                            containerColor = StatusWarningContainer,
+                            contentColor = StatusWarning
+                        )
+                    }
+                }
+                if (slot.lastRefreshedAtMillis != null || slot.lastSyncedAtMillis != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val parts = buildList {
+                        slot.lastRefreshedAtMillis?.let { add("Refreshed ${formatRelativeDriveTime(it)}") }
+                        slot.lastSyncedAtMillis?.let { add("Synced ${formatRelativeDriveTime(it)}") }
+                    }
+                    Text(
+                        text = parts.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                val errorNote = slot.lastRefreshError ?: slot.syncLastError
+                if (!errorNote.isNullOrBlank() && slot.status != DriveSlotStatus.Unlinked) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        color = StatusWarningContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusWarning,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -929,6 +1024,10 @@ private fun DriveSlotCard(
                             .testTag("drive_slot_sync_${slot.slotIndex}")
                     ) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "Sync slot ${slot.slotIndex}", modifier = Modifier.size(15.dp))
+                        if (slot.syncHasMorePages) {
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Resume")
+                        }
                     }
                 } else {
                     OutlinedButton(
@@ -959,5 +1058,18 @@ private fun DriveSlotCard(
                 }
             }
         }
+    }
+}
+
+private fun formatRelativeDriveTime(timestampMs: Long): String {
+    val deltaMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val mins = deltaMs / 60_000L
+    val hours = mins / 60L
+    val days = hours / 24L
+    return when {
+        mins < 1L -> "just now"
+        mins < 60L -> "${mins}m ago"
+        hours < 24L -> "${hours}h ago"
+        else -> "${days}d ago"
     }
 }

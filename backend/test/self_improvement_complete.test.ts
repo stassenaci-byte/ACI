@@ -88,7 +88,15 @@ test("scheduled tick records a durable heartbeat and isolates subsystem failures
     .map((event) => JSON.parse(event.metadata_json) as { phase: string });
   assert.deepEqual(
     phases.map((phase) => phase.phase).sort(),
-    ["assessment", "knowledge_compaction", "mission", "opportunities", "tasks"]
+    [
+      "assessment",
+      "drive_sync_resume",
+      "drive_token_health",
+      "knowledge_compaction",
+      "mission",
+      "opportunities",
+      "tasks",
+    ]
   );
 
   const tickIds = new Set(events

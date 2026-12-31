@@ -1,14 +1,19 @@
 import type { Env } from "../env.js";
-import { inspectSecretStatus } from "../env.js";
+import { inspectGoogleOAuthPolicyStatus, inspectSecretStatus } from "../env.js";
 import {
   cleanupExpiredOAuthStates,
   consumeValidOAuthState,
   deriveDriveAccessMode,
   disconnectDriveSlotInDb,
   getDriveSlot,
+  getDriveTokenHealth,
   getDriveTokenMetadataForSlot,
   insertOAuthState,
+  listDriveSlotsForOwner,
+  releaseDriveRefreshLock,
+  tryAcquireDriveRefreshLock,
   updateDriveSlotStatus,
+  upsertDriveTokenHealth,
   upsertDriveTokenMetadata,
   type DriveAccessMode,
 } from "../db/drive.js";
@@ -43,6 +48,54 @@ export const DRIVE_READWRITE_SCOPES = [
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const ACCESS_TOKEN_EXPIRY_SKEW_MS = 60 * 1000;
+const REFRESH_LOCK_TTL_MS = 30 * 1000;
+const REFRESH_LOCK_WAIT_MS = 150;
+const REFRESH_LOCK_WAIT_ATTEMPTS = 4;
+const REFRESH_RETRY_ATTEMPTS = 3;
+const REFRESH_BASE_BACKOFF_MS = 120;
+const PROACTIVE_REFRESH_WINDOW_MS = 10 * 60 * 1000;
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sanitizeOAuthDiagnostic(input: string, env: Env, extraSecrets: string[] = []): string {
+  let out = input.replaceAll(/[\r\n]+/g, " ").trim();
+  const candidates = [
+    env.GOOGLE_OAUTH_CLIENT_SECRET,
+    env.TOKEN_ENCRYPTION_KEY,
+    ...extraSecrets,
+  ].filter((v): v is string => typeof v === "string" && v.trim().length >= 8);
+  for (const secret of candidates) {
+    out = out.split(secret).join("[REDACTED]");
+  }
+  // Redact any bearer/access/refresh token-like fragments (ya29.*, 1//*)
+  out = out.replaceAll(/ya29\.[A-Za-z0-9._-]+/g, "[REDACTED_ACCESS_TOKEN]");
+  out = out.replaceAll(/1\/\/[A-Za-z0-9._-]+/g, "[REDACTED_REFRESH_TOKEN]");
+  return out.slice(0, 320);
+}
+
+async function parseGoogleOAuthError(
+  res: Response
+): Promise<{ errorCode: string | null; errorDescription: string | null }> {
+  try {
+    const raw = (await res.json()) as { error?: unknown; error_description?: unknown };
+    const errorCode =
+      typeof raw.error === "string" && raw.error.trim().length > 0 ? raw.error.trim() : null;
+    const errorDescription =
+      typeof raw.error_description === "string" && raw.error_description.trim().length > 0
+        ? raw.error_description.trim()
+        : null;
+    return { errorCode, errorDescription };
+  } catch {
+    return { errorCode: null, errorDescription: null };
+  }
+}
+
+function isTransientHttpStatus(status: number): boolean {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
 
 export interface OAuthStartResult {
   authorizationUrl: string;
@@ -301,12 +354,27 @@ export async function handleDriveOAuthCallback(
   });
 
   const scopeLabel = accessMode === "readwrite" ? "Read & Write Drive" : "Read-only Drive";
+  const policy = inspectGoogleOAuthPolicyStatus(env);
   await updateDriveSlotStatus(env.DB, {
     slotId: slot.id,
     status: "linked",
     statusNote: `Linked · ${scopeLabel} OAuth active (tokens encrypted in D1)`,
     googleSub: userInfo.id ?? null,
     linkedEmail,
+    now,
+  });
+
+  await upsertDriveTokenHealth(env.DB, {
+    slotId: slot.id,
+    ownerId: oauthState.owner_id,
+    healthStatus: "healthy",
+    lastRefreshAttemptAt: now,
+    lastRefreshSucceededAt: now,
+    lastRefreshErrorCode: null,
+    lastRefreshError: null,
+    consecutiveFailures: 0,
+    oauthAppModeHint: policy.appMode,
+    oauthConsentHint: policy.consentStatus,
     now,
   });
 
@@ -317,17 +385,28 @@ export async function handleDriveOAuthCallback(
   };
 }
 
+export interface RefreshDriveSlotOptions {
+  retryBaseBackoffMs?: number;
+  lockWaitMs?: number;
+  lockWaitAttempts?: number;
+  lockTtlMs?: number;
+  reuseFreshTokenIfExpiresAfter?: number;
+}
+
 export async function refreshDriveSlotToken(
   env: Env,
   ownerId: string,
   slotIndex: number,
   fetchImpl: typeof fetch = fetch,
-  now = Date.now()
+  now = Date.now(),
+  options?: RefreshDriveSlotOptions
 ): Promise<{
   slotIndex: number;
   tokenExpiresAt: number | null;
   accessToken: string;
   accessMode: DriveAccessMode;
+  scopes: string;
+  reusedConcurrentRefresh?: boolean;
 }> {
   const secretStatus = inspectSecretStatus(env);
   if (!secretStatus.tokenEncryptionConfigured || !secretStatus.googleOAuthConfigured) {
@@ -339,94 +418,362 @@ export async function refreshDriveSlotToken(
     throw new OAuthValidationError(`Drive slot ${slotIndex} not found.`);
   }
 
-  const tokenRecord = await getDriveTokenMetadataForSlot(env.DB, ownerId, slot.id);
-  if (!tokenRecord) {
+  const initialRecord = await getDriveTokenMetadataForSlot(env.DB, ownerId, slot.id);
+  if (!initialRecord) {
     throw new DriveAuthExpiredError(`Drive slot ${slotIndex} has no stored OAuth credentials.`);
   }
 
-  const refreshToken = await decryptSecret(
-    {
-      ciphertext: tokenRecord.encrypted_refresh_token,
-      iv: tokenRecord.refresh_token_iv,
-    },
-    env.TOKEN_ENCRYPTION_KEY!
-  );
+  const lockToken = crypto.randomUUID();
+  const lockTtlMs = options?.lockTtlMs ?? REFRESH_LOCK_TTL_MS;
+  const lockWaitMs = options?.lockWaitMs ?? REFRESH_LOCK_WAIT_MS;
+  const lockWaitAttempts = options?.lockWaitAttempts ?? REFRESH_LOCK_WAIT_ATTEMPTS;
+  const retryBaseBackoffMs = options?.retryBaseBackoffMs ?? REFRESH_BASE_BACKOFF_MS;
+  const policy = inspectGoogleOAuthPolicyStatus(env);
 
-  const form = new URLSearchParams({
-    client_id: env.GOOGLE_OAUTH_CLIENT_ID!.trim(),
-    client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET!.trim(),
-    refresh_token: refreshToken,
-    grant_type: "refresh_token",
+  let acquiredLock = await tryAcquireDriveRefreshLock(env.DB, {
+    slotId: slot.id,
+    ownerId,
+    lockToken,
+    ttlMs: lockTtlMs,
+    now,
   });
 
-  const refreshRes = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: form.toString(),
-  });
-
-  if (!refreshRes.ok) {
-    if (refreshRes.status === 400 || refreshRes.status === 401) {
-      await updateDriveSlotStatus(env.DB, {
+  if (!acquiredLock) {
+    for (let attempt = 0; attempt < lockWaitAttempts; attempt++) {
+      await sleep(lockWaitMs);
+      const refreshedCheck = await getDriveTokenMetadataForSlot(env.DB, ownerId, slot.id);
+      if (
+        refreshedCheck &&
+        refreshedCheck.encrypted_access_token &&
+        refreshedCheck.access_token_iv &&
+        refreshedCheck.token_expires_at !== null &&
+        refreshedCheck.token_expires_at > (options?.reuseFreshTokenIfExpiresAfter ?? now + ACCESS_TOKEN_EXPIRY_SKEW_MS) &&
+        (refreshedCheck.token_expires_at !== initialRecord.token_expires_at ||
+          refreshedCheck.encrypted_access_token !== initialRecord.encrypted_access_token)
+      ) {
+        const accessToken = await decryptSecret(
+          {
+            ciphertext: refreshedCheck.encrypted_access_token,
+            iv: refreshedCheck.access_token_iv,
+          },
+          env.TOKEN_ENCRYPTION_KEY!
+        );
+        return {
+          slotIndex,
+          tokenExpiresAt: refreshedCheck.token_expires_at,
+          accessToken,
+          accessMode: deriveDriveAccessMode(refreshedCheck.scopes),
+          scopes: refreshedCheck.scopes,
+          reusedConcurrentRefresh: true,
+        };
+      }
+      acquiredLock = await tryAcquireDriveRefreshLock(env.DB, {
         slotId: slot.id,
-        status: "token_expired",
-        statusNote: "OAuth authorization expired or revoked; reconnect required.",
-        now,
+        ownerId,
+        lockToken,
+        ttlMs: lockTtlMs,
+        now: Date.now(),
       });
-      throw new DriveAuthExpiredError(
-        `Google authorization for slot ${slotIndex} expired or was revoked (HTTP ${refreshRes.status}). Reconnect this account.`
-      );
+      if (acquiredLock) break;
     }
-    throw new OAuthValidationError(`Google token refresh failed (HTTP ${refreshRes.status}).`);
   }
 
-  const body = (await refreshRes.json()) as {
-    access_token?: string;
-    refresh_token?: string;
-    expires_in?: number;
-    scope?: string;
-  };
-  if (!body.access_token) {
-    throw new OAuthValidationError("Refresh response did not contain an access token.");
+  if (!acquiredLock) {
+    throw new OAuthValidationError(
+      `A token refresh is already in progress for Drive slot ${slotIndex}. Please retry shortly.`
+    );
   }
 
-  const encryptedAccess = await encryptSecret(body.access_token, env.TOKEN_ENCRYPTION_KEY!);
-  const encryptedRefresh = body.refresh_token
-    ? await encryptSecret(body.refresh_token, env.TOKEN_ENCRYPTION_KEY!)
-    : {
+  try {
+    const tokenRecord = await getDriveTokenMetadataForSlot(env.DB, ownerId, slot.id);
+    if (!tokenRecord) {
+      throw new DriveAuthExpiredError(`Drive slot ${slotIndex} has no stored OAuth credentials.`);
+    }
+
+    if (
+      options?.reuseFreshTokenIfExpiresAfter !== undefined &&
+      tokenRecord.encrypted_access_token &&
+      tokenRecord.access_token_iv &&
+      tokenRecord.token_expires_at !== null &&
+      tokenRecord.token_expires_at > options.reuseFreshTokenIfExpiresAfter
+    ) {
+      const accessToken = await decryptSecret(
+        {
+          ciphertext: tokenRecord.encrypted_access_token,
+          iv: tokenRecord.access_token_iv,
+        },
+        env.TOKEN_ENCRYPTION_KEY!
+      );
+      return {
+        slotIndex,
+        tokenExpiresAt: tokenRecord.token_expires_at,
+        accessToken,
+        accessMode: deriveDriveAccessMode(tokenRecord.scopes),
+        scopes: tokenRecord.scopes,
+        reusedConcurrentRefresh: true,
+      };
+    }
+
+    const previousHealth = await getDriveTokenHealth(env.DB, ownerId, slot.id);
+    const prevFailures = previousHealth?.consecutive_failures ?? 0;
+
+    const refreshToken = await decryptSecret(
+      {
         ciphertext: tokenRecord.encrypted_refresh_token,
         iv: tokenRecord.refresh_token_iv,
-      };
+      },
+      env.TOKEN_ENCRYPTION_KEY!
+    );
 
-  const scopes = body.scope ?? tokenRecord.scopes;
-  const accessMode = deriveDriveAccessMode(scopes);
-  const tokenExpiresAt = typeof body.expires_in === "number" ? now + body.expires_in * 1000 : null;
+    const form = new URLSearchParams({
+      client_id: env.GOOGLE_OAUTH_CLIENT_ID!.trim(),
+      client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET!.trim(),
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    });
 
-  await upsertDriveTokenMetadata(env.DB, {
-    ownerId,
-    slotId: slot.id,
-    encryptedRefreshToken: encryptedRefresh.ciphertext,
-    refreshTokenIv: encryptedRefresh.iv,
-    encryptedAccessToken: encryptedAccess.ciphertext,
-    accessTokenIv: encryptedAccess.iv,
-    scopes,
-    tokenExpiresAt,
-    now,
-  });
+    let lastTransientCode = "temporary_error";
+    let lastTransientMsg = "Google token refresh encountered a temporary error.";
+    let body: {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+    } | null = null;
 
-  await updateDriveSlotStatus(env.DB, {
-    slotId: slot.id,
-    status: "linked",
-    statusNote: `Linked · ${accessMode === "readwrite" ? "Read & Write" : "Read-only"} token active`,
-    now,
-  });
+    for (let attempt = 0; attempt < REFRESH_RETRY_ATTEMPTS; attempt++) {
+      let refreshRes: Response;
+      try {
+        refreshRes = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: form.toString(),
+        });
+      } catch (err) {
+        const rawErr = err instanceof Error ? err.message : "Network error during token refresh.";
+        lastTransientCode = "network_error";
+        lastTransientMsg = sanitizeOAuthDiagnostic(rawErr, env, [refreshToken]);
+        if (attempt < REFRESH_RETRY_ATTEMPTS - 1) {
+          await sleep(retryBaseBackoffMs * Math.pow(2, attempt));
+          continue;
+        }
+        await upsertDriveTokenHealth(env.DB, {
+          slotId: slot.id,
+          ownerId,
+          healthStatus: "temporary_error",
+          lastRefreshAttemptAt: now,
+          lastRefreshErrorCode: lastTransientCode,
+          lastRefreshError: lastTransientMsg,
+          consecutiveFailures: prevFailures + 1,
+          oauthAppModeHint: policy.appMode,
+          oauthConsentHint: policy.consentStatus,
+          now,
+        });
+        throw new OAuthValidationError(
+          `Temporary network failure refreshing Drive slot ${slotIndex}. Account remains linked; ACI will retry automatically.`
+        );
+      }
 
-  return {
-    slotIndex,
-    tokenExpiresAt,
-    accessToken: body.access_token,
-    accessMode,
-  };
+      if (refreshRes.ok) {
+        body = (await refreshRes.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+          scope?: string;
+        };
+        break;
+      }
+
+      const parsedErr = await parseGoogleOAuthError(refreshRes);
+      const errorCode = parsedErr.errorCode ?? `http_${refreshRes.status}`;
+      const safeDesc = parsedErr.errorDescription
+        ? sanitizeOAuthDiagnostic(parsedErr.errorDescription, env, [refreshToken])
+        : "";
+
+      if (
+        isTransientHttpStatus(refreshRes.status) ||
+        errorCode === "temporarily_unavailable" ||
+        errorCode === "rate_limit_exceeded"
+      ) {
+        lastTransientCode = errorCode;
+        lastTransientMsg =
+          safeDesc || `Google token endpoint returned temporary HTTP ${refreshRes.status}.`;
+        if (attempt < REFRESH_RETRY_ATTEMPTS - 1) {
+          await sleep(retryBaseBackoffMs * Math.pow(2, attempt));
+          continue;
+        }
+        await upsertDriveTokenHealth(env.DB, {
+          slotId: slot.id,
+          ownerId,
+          healthStatus: "temporary_error",
+          lastRefreshAttemptAt: now,
+          lastRefreshErrorCode: lastTransientCode,
+          lastRefreshError: lastTransientMsg,
+          consecutiveFailures: prevFailures + 1,
+          oauthAppModeHint: policy.appMode,
+          oauthConsentHint: policy.consentStatus,
+          now,
+        });
+        throw new OAuthValidationError(
+          `Temporary Google error (${errorCode}) refreshing Drive slot ${slotIndex} (HTTP ${refreshRes.status}). Account remains linked; ACI will retry automatically.`
+        );
+      }
+
+      if (errorCode === "invalid_client" || errorCode === "unauthorized_client") {
+        const configMsg = sanitizeOAuthDiagnostic(
+          `OAuth client configuration rejected (${errorCode}). Check GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET on the Worker.`,
+          env,
+          [refreshToken]
+        );
+        await upsertDriveTokenHealth(env.DB, {
+          slotId: slot.id,
+          ownerId,
+          healthStatus: "configuration_error",
+          lastRefreshAttemptAt: now,
+          lastRefreshErrorCode: errorCode,
+          lastRefreshError: configMsg,
+          consecutiveFailures: prevFailures + 1,
+          oauthAppModeHint: policy.appMode,
+          oauthConsentHint: policy.consentStatus,
+          now,
+        });
+        throw new OAuthConfigurationError(configMsg);
+      }
+
+      if (errorCode === "invalid_grant" || refreshRes.status === 401 || refreshRes.status === 400) {
+        const testingHint = policy.sevenDayRefreshExpiryApplies
+          ? " This deployment is in Google OAuth Testing mode, where refresh tokens expire after 7 days regardless of automatic refresh."
+          : policy.appMode === "unknown"
+            ? " If this repeats every 7 days, check whether the Google Cloud OAuth consent screen is still in Testing mode."
+            : "";
+        const expiredNote = sanitizeOAuthDiagnostic(
+          `OAuth authorization expired or revoked (${errorCode}${safeDesc ? `: ${safeDesc}` : ""}).${testingHint} Reconnect this account.`,
+          env,
+          [refreshToken]
+        );
+        await updateDriveSlotStatus(env.DB, {
+          slotId: slot.id,
+          status: "token_expired",
+          statusNote: expiredNote.slice(0, 240),
+          now,
+        });
+        await upsertDriveTokenHealth(env.DB, {
+          slotId: slot.id,
+          ownerId,
+          healthStatus: "revoked_or_expired",
+          lastRefreshAttemptAt: now,
+          lastRefreshErrorCode: errorCode,
+          lastRefreshError: expiredNote,
+          consecutiveFailures: prevFailures + 1,
+          oauthAppModeHint: policy.appMode,
+          oauthConsentHint: policy.consentStatus,
+          now,
+        });
+        throw new DriveAuthExpiredError(
+          `Google authorization for slot ${slotIndex} expired or was revoked (${errorCode}).${testingHint} Reconnect this account.`
+        );
+      }
+
+      lastTransientCode = errorCode;
+      lastTransientMsg = safeDesc || `Google token refresh failed (HTTP ${refreshRes.status}).`;
+      await upsertDriveTokenHealth(env.DB, {
+        slotId: slot.id,
+        ownerId,
+        healthStatus: "temporary_error",
+        lastRefreshAttemptAt: now,
+        lastRefreshErrorCode: lastTransientCode,
+        lastRefreshError: lastTransientMsg,
+        consecutiveFailures: prevFailures + 1,
+        oauthAppModeHint: policy.appMode,
+        oauthConsentHint: policy.consentStatus,
+        now,
+      });
+      throw new OAuthValidationError(
+        `Google token refresh failed for slot ${slotIndex} (HTTP ${refreshRes.status}, ${errorCode}).`
+      );
+    }
+
+    if (!body?.access_token) {
+      await upsertDriveTokenHealth(env.DB, {
+        slotId: slot.id,
+        ownerId,
+        healthStatus: "temporary_error",
+        lastRefreshAttemptAt: now,
+        lastRefreshErrorCode: "missing_access_token",
+        lastRefreshError: "Refresh response did not contain an access token.",
+        consecutiveFailures: prevFailures + 1,
+        oauthAppModeHint: policy.appMode,
+        oauthConsentHint: policy.consentStatus,
+        now,
+      });
+      throw new OAuthValidationError("Refresh response did not contain an access token.");
+    }
+
+    const encryptedAccess = await encryptSecret(body.access_token, env.TOKEN_ENCRYPTION_KEY!);
+    const hasRotatedRefresh =
+      typeof body.refresh_token === "string" && body.refresh_token.trim().length > 0;
+    // Never overwrite an existing encrypted refresh token with null/empty.
+    const encryptedRefresh = hasRotatedRefresh
+      ? await encryptSecret(body.refresh_token!.trim(), env.TOKEN_ENCRYPTION_KEY!)
+      : {
+          ciphertext: tokenRecord.encrypted_refresh_token,
+          iv: tokenRecord.refresh_token_iv,
+        };
+
+    const scopes =
+      typeof body.scope === "string" && body.scope.trim().length > 0
+        ? body.scope.trim()
+        : tokenRecord.scopes;
+    const accessMode = deriveDriveAccessMode(scopes);
+    const tokenExpiresAt = typeof body.expires_in === "number" ? now + body.expires_in * 1000 : null;
+
+    await upsertDriveTokenMetadata(env.DB, {
+      ownerId,
+      slotId: slot.id,
+      encryptedRefreshToken: encryptedRefresh.ciphertext,
+      refreshTokenIv: encryptedRefresh.iv,
+      encryptedAccessToken: encryptedAccess.ciphertext,
+      accessTokenIv: encryptedAccess.iv,
+      scopes,
+      tokenExpiresAt,
+      now,
+    });
+
+    await updateDriveSlotStatus(env.DB, {
+      slotId: slot.id,
+      status: "linked",
+      statusNote: `Linked · ${accessMode === "readwrite" ? "Read & Write" : "Read-only"} token active`,
+      now,
+    });
+
+    await upsertDriveTokenHealth(env.DB, {
+      slotId: slot.id,
+      ownerId,
+      healthStatus: "healthy",
+      lastRefreshAttemptAt: now,
+      lastRefreshSucceededAt: now,
+      lastRefreshErrorCode: null,
+      lastRefreshError: null,
+      consecutiveFailures: 0,
+      oauthAppModeHint: policy.appMode,
+      oauthConsentHint: policy.consentStatus,
+      now,
+    });
+
+    return {
+      slotIndex,
+      tokenExpiresAt,
+      accessToken: body.access_token,
+      accessMode,
+      scopes,
+    };
+  } finally {
+    try {
+      await releaseDriveRefreshLock(env.DB, slot.id, lockToken);
+    } catch {
+      // Lock TTL ensures crash recovery even if release fails.
+    }
+  }
 }
 
 export interface ValidDriveCredential {
@@ -494,14 +841,118 @@ export async function getValidDriveCredential(
     };
   }
 
-  const refreshed = await refreshDriveSlotToken(env, ownerId, slotIndex, fetchImpl, now);
+  const refreshed = await refreshDriveSlotToken(
+    env,
+    ownerId,
+    slotIndex,
+    fetchImpl,
+    now,
+    options?.forceRefresh
+      ? undefined
+      : { reuseFreshTokenIfExpiresAfter: now + ACCESS_TOKEN_EXPIRY_SKEW_MS }
+  );
   return {
     slotId: slot.id,
     slotIndex,
     linkedEmail: slot.linked_email,
     accessToken: refreshed.accessToken,
     accessMode: refreshed.accessMode,
-    scopes: tokenRecord.scopes,
+    scopes: refreshed.scopes,
+  };
+}
+
+export interface DriveTokenMonitorSummary {
+  status: "completed" | "idle";
+  checked: number;
+  refreshed: number;
+  healthy: number;
+  temporaryFailures: number;
+  expired: number;
+  policyMode: string;
+}
+
+export async function monitorAndRefreshDriveTokens(
+  env: Env,
+  ownerId: string,
+  options?: {
+    fetchImpl?: typeof fetch;
+    now?: number;
+    proactiveWindowMs?: number;
+    shouldContinue?: () => boolean;
+    retryBaseBackoffMs?: number;
+  }
+): Promise<DriveTokenMonitorSummary> {
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const now = options?.now ?? Date.now();
+  const proactiveWindowMs = options?.proactiveWindowMs ?? PROACTIVE_REFRESH_WINDOW_MS;
+  const policy = inspectGoogleOAuthPolicyStatus(env);
+  const secretStatus = inspectSecretStatus(env);
+
+  if (!secretStatus.tokenEncryptionConfigured || !secretStatus.googleOAuthConfigured) {
+    return {
+      status: "idle",
+      checked: 0,
+      refreshed: 0,
+      healthy: 0,
+      temporaryFailures: 0,
+      expired: 0,
+      policyMode: policy.appMode,
+    };
+  }
+
+  const slots = await listDriveSlotsForOwner(env.DB, ownerId);
+  let checked = 0;
+  let refreshed = 0;
+  let healthy = 0;
+  let temporaryFailures = 0;
+  let expired = 0;
+
+  for (const s of slots) {
+    if (options?.shouldContinue && !options.shouldContinue()) break;
+    if (s.status !== "linked") continue;
+    checked++;
+
+    const slotRow = await getDriveSlot(env.DB, ownerId, s.slot_index);
+    if (!slotRow) continue;
+    const tokenRecord = await getDriveTokenMetadataForSlot(env.DB, ownerId, slotRow.id);
+    if (!tokenRecord) {
+      expired++;
+      continue;
+    }
+
+    const needsRefresh =
+      tokenRecord.token_expires_at === null ||
+      tokenRecord.token_expires_at <= now + proactiveWindowMs;
+
+    if (!needsRefresh) {
+      healthy++;
+      continue;
+    }
+
+    try {
+      await refreshDriveSlotToken(env, ownerId, s.slot_index, fetchImpl, now, {
+        retryBaseBackoffMs: options?.retryBaseBackoffMs,
+        reuseFreshTokenIfExpiresAfter: now + proactiveWindowMs,
+      });
+      refreshed++;
+      healthy++;
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        expired++;
+      } else {
+        temporaryFailures++;
+      }
+    }
+  }
+
+  return {
+    status: checked > 0 ? "completed" : "idle",
+    checked,
+    refreshed,
+    healthy,
+    temporaryFailures,
+    expired,
+    policyMode: policy.appMode,
   };
 }
 

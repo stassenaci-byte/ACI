@@ -329,7 +329,16 @@ data class DriveSlotDto(
     @Json(name = "access_mode") val accessMode: String? = null,
     @Json(name = "can_write") val canWrite: Boolean = false,
     @Json(name = "last_synced_at") val lastSyncedAt: Long? = null,
-    @Json(name = "indexed_file_count") val indexedFileCount: Int = 0
+    @Json(name = "indexed_file_count") val indexedFileCount: Int = 0,
+    @Json(name = "token_health") val tokenHealth: String? = null,
+    @Json(name = "last_refreshed_at") val lastRefreshedAt: Long? = null,
+    @Json(name = "token_expires_at") val tokenExpiresAt: Long? = null,
+    @Json(name = "last_refresh_error_code") val lastRefreshErrorCode: String? = null,
+    @Json(name = "last_refresh_error") val lastRefreshError: String? = null,
+    @Json(name = "sync_status") val syncStatus: String? = null,
+    @Json(name = "sync_has_more_pages") val syncHasMorePages: Boolean = false,
+    @Json(name = "sync_pages_processed") val syncPagesProcessed: Int = 0,
+    @Json(name = "sync_last_error") val syncLastError: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -488,7 +497,12 @@ data class DriveSyncResponse(
     @Json(name = "files_indexed_or_updated") val filesIndexedOrUpdated: Int = 0,
     @Json(name = "files_removed") val filesRemoved: Int = 0,
     @Json(name = "total_active_indexed") val totalActiveIndexed: Int = 0,
-    @Json(name = "synced_at") val syncedAt: Long = 0L
+    @Json(name = "synced_at") val syncedAt: Long = 0L,
+    @Json(name = "sync_status") val syncStatus: String = "completed",
+    @Json(name = "has_more_pages") val hasMorePages: Boolean = false,
+    @Json(name = "pages_processed") val pagesProcessed: Int = 0,
+    @Json(name = "total_pages_processed") val totalPagesProcessed: Int = 0,
+    @Json(name = "resumed_from_checkpoint") val resumedFromCheckpoint: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)

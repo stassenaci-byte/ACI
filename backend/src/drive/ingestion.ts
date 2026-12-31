@@ -1,5 +1,5 @@
 import type { Env } from "../env.js";
-import { upsertDriveIndexedFile } from "../db/drive.js";
+import { upsertDriveFileContentIndex, upsertDriveIndexedFile } from "../db/drive.js";
 import { sha256Hex, toBase64 } from "../security/crypto.js";
 import { downloadDriveFileContent, type DriveRemoteFile } from "./client.js";
 import {
@@ -354,6 +354,19 @@ export async function ingestDriveFileForProcessing(
     ingestionStatus: extractionStatus,
     ingestionNote: limitationsNote ?? `Extracted (${extractionStatus})`,
   });
+
+  if (extractedText && extractedText.trim().length > 0) {
+    await upsertDriveFileContentIndex(env.DB, {
+      ownerId,
+      slotIndex,
+      driveFileId: file.id,
+      fileName: file.name,
+      mimeType: file.mimeType,
+      contentCategory: category,
+      sha256Checksum: sha256,
+      extractedText,
+    });
+  }
 
   if (options?.persistKnowledge && textExcerpt) {
     const knowledgeId = crypto.randomUUID();

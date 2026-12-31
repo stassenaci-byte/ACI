@@ -588,9 +588,20 @@ class GoogleConnectorController(
                 slotIndex = slotIndex,
                 mode = mode
             ).onSuccess { report ->
-                taskTracker.completeTask(taskId, "Indexed ${report.totalActiveIndexed} files (${report.mode})")
+                val summary = if (report.hasMorePages) {
+                    "Partial sync (${report.mode}): ${report.totalActiveIndexed} indexed, ${report.totalPagesProcessed} page(s) done — more pending"
+                } else {
+                    "Indexed ${report.totalActiveIndexed} files (${report.mode})"
+                }
+                taskTracker.completeTask(taskId, summary)
                 _driveBrowserState.update { it.copy(isSyncing = false) }
-                onNotice("DRV-0$slotIndex sync (${report.mode}): ${report.totalActiveIndexed} active items indexed.")
+                onNotice(
+                    if (report.hasMorePages) {
+                        "DRV-0$slotIndex partial sync: ${report.totalActiveIndexed} items indexed (${report.totalPagesProcessed} pages done). Tap Resume or wait for automatic continuation."
+                    } else {
+                        "DRV-0$slotIndex sync (${report.mode}): ${report.totalActiveIndexed} active items indexed."
+                    }
+                )
                 refreshDriveSlots()
                 if (_driveBrowserState.value.activeSlotIndex == slotIndex) {
                     searchActiveDriveSlot()

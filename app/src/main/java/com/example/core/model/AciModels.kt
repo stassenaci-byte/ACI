@@ -255,7 +255,16 @@ data class DriveAccountSlot(
     val accessMode: DriveAccessMode = DriveAccessMode.None,
     val canWrite: Boolean = false,
     val lastSyncedAtMillis: Long? = null,
-    val indexedFileCount: Int = 0
+    val indexedFileCount: Int = 0,
+    val tokenHealth: String? = null,
+    val lastRefreshedAtMillis: Long? = null,
+    val tokenExpiresAtMillis: Long? = null,
+    val lastRefreshErrorCode: String? = null,
+    val lastRefreshError: String? = null,
+    val syncStatus: String? = null,
+    val syncHasMorePages: Boolean = false,
+    val syncPagesProcessed: Int = 0,
+    val syncLastError: String? = null
 )
 
 data class DriveAccountInfo(
@@ -295,7 +304,12 @@ data class DriveSyncReport(
     val filesIndexedOrUpdated: Int,
     val filesRemoved: Int,
     val totalActiveIndexed: Int,
-    val syncedAtMillis: Long
+    val syncedAtMillis: Long,
+    val syncStatus: String = "completed",
+    val hasMorePages: Boolean = false,
+    val pagesProcessed: Int = 0,
+    val totalPagesProcessed: Int = 0,
+    val resumedFromCheckpoint: Boolean = false
 )
 
 data class DriveIngestionReport(

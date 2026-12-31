@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -126,6 +127,7 @@ import com.example.ui.components.ClipboardCopyResult
 import com.example.ui.components.EndpointSummaryRow
 import com.example.ui.components.OfflineDeviceWarningBanner
 import com.example.ui.components.StatusPill
+import com.example.ui.visual.VisualResponseView
 import kotlinx.coroutines.delay
 import com.example.ui.theme.AciBlueBright
 import com.example.ui.theme.AciBlueContainer
@@ -563,12 +565,18 @@ fun HomeScreen(
                         }
                     }
 
-                    items(turns, key = { it.id }) { turn ->
+                    itemsIndexed(turns, key = { _, it -> it.id }) { index, turn ->
+                        val precedingUserPrompt = if (turn.role == TurnRole.Assistant && index > 0 && turns[index - 1].role == TurnRole.User) {
+                            turns[index - 1].content
+                        } else {
+                            ""
+                        }
                         ConversationTurnCard(
                             turn = turn,
                             onRetryTurn = onRetryTurn,
                             ttsPlayer = ttsPlayer,
-                            onCopyFeedback = onCopyFeedback
+                            onCopyFeedback = onCopyFeedback,
+                            userPromptHint = precedingUserPrompt
                         )
                     }
                 }
@@ -1411,7 +1419,8 @@ private fun ConversationTurnCard(
     turn: ConversationTurn,
     onRetryTurn: (ConversationTurn) -> Unit,
     ttsPlayer: AciTtsPlayer,
-    onCopyFeedback: ((String) -> Unit)? = null
+    onCopyFeedback: ((String) -> Unit)? = null,
+    userPromptHint: String = ""
 ) {
     val context = LocalContext.current
     val timeText = remember(turn.timestampMillis) {
@@ -1552,36 +1561,31 @@ private fun ConversationTurnCard(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                // Keep the long-press handler as the direct text gesture target.
-                // Wrapping this Text in SelectionContainer competes for the same
-                // long-press gesture and can prevent the explicit copy action firing.
-                Text(
-                    text = turn.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                val result = AciClipboard.copyPlainText(
-                                    context = context,
-                                    label = "ACI Response",
-                                    text = turn.content
-                                )
-                                copyState = result
-                                val message = when (result) {
-                                    is ClipboardCopyResult.Success -> "Response copied"
-                                    is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
-                                }
-                                if (onCopyFeedback != null) {
-                                    onCopyFeedback(message)
-                                } else {
-                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                // Render rich conversational visual blocks (text, Markdown, charts w/ table toggle,
+                // diagrams, maps, timelines, images, video/movie scenes, audio, documents) directly
+                // inside the main chat while preserving the direct long-press copy handler + response_text tag.
+                VisualResponseView(
+                    content = turn.content,
+                    retrievedImages = turn.retrievedImages,
+                    sources = turn.sources,
+                    userPromptHint = userPromptHint,
+                    onLongClickCopy = {
+                        val result = AciClipboard.copyPlainText(
+                            context = context,
+                            label = "ACI Response",
+                            text = turn.content
                         )
-                        .testTag("response_text")
+                        copyState = result
+                        val message = when (result) {
+                            is ClipboardCopyResult.Success -> "Response copied"
+                            is ClipboardCopyResult.Failure -> "Copy failed: ${result.reason}"
+                        }
+                        if (onCopyFeedback != null) {
+                            onCopyFeedback(message)
+                        } else {
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))

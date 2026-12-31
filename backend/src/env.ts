@@ -17,6 +17,8 @@ export interface Env {
   ACI_VERSION?: string;
   ACI_ENVIRONMENT?: string;
   GOOGLE_OAUTH_REDIRECT_URI?: string;
+  GOOGLE_OAUTH_APP_MODE?: string;
+  GOOGLE_OAUTH_VERIFICATION_STATUS?: string;
   GEMINI_MODEL?: string;
   GEMINI_ALLOWED_MODELS?: string;
   OPENAI_MODEL?: string;
@@ -94,6 +96,54 @@ export function inspectSecretStatus(env: Env): SecretStatus {
     geminiConfigured: hasGemini,
     openaiConfigured: hasOpenAi,
     composioConfigured: hasComposio,
+  };
+}
+
+export type GoogleOAuthAppMode = "testing" | "production" | "internal" | "unknown";
+export type GoogleOAuthConsentStatus = "verified" | "unverified" | "internal" | "unknown";
+
+export interface GoogleOAuthPolicyStatus {
+  configured: boolean;
+  appMode: GoogleOAuthAppMode;
+  consentStatus: GoogleOAuthConsentStatus;
+  sevenDayRefreshExpiryApplies: boolean;
+  guidance: string;
+}
+
+export function inspectGoogleOAuthPolicyStatus(env: Env): GoogleOAuthPolicyStatus {
+  const configured = inspectSecretStatus(env).googleOAuthConfigured;
+  const rawMode = env.GOOGLE_OAUTH_APP_MODE?.trim().toLowerCase();
+  const appMode: GoogleOAuthAppMode =
+    rawMode === "testing" || rawMode === "production" || rawMode === "internal"
+      ? rawMode
+      : "unknown";
+  const rawConsent = env.GOOGLE_OAUTH_VERIFICATION_STATUS?.trim().toLowerCase();
+  const consentStatus: GoogleOAuthConsentStatus =
+    rawConsent === "verified" || rawConsent === "unverified" || rawConsent === "internal"
+      ? rawConsent
+      : appMode === "internal"
+        ? "internal"
+        : "unknown";
+
+  const sevenDayRefreshExpiryApplies = appMode === "testing";
+  const guidance = !configured
+    ? "Google OAuth credentials are not configured on this Worker."
+    : appMode === "testing"
+      ? "External Testing mode: Google expires OAuth refresh tokens after 7 days regardless of automatic refresh. Move the OAuth consent screen to Production (and complete verification if requesting restricted scopes like drive/drive.readonly for external users) to maintain long-lived connections."
+      : appMode === "production" && consentStatus === "unverified"
+        ? "External Production (unverified): Google may show an unverified-app warning and cap user counts until verification is completed. Automatic refresh works normally until the user revokes access or changes credentials."
+        : appMode === "production"
+          ? "External Production mode: refresh tokens remain valid until revoked by the user, password change, admin policy, or 6 months of inactivity."
+          : appMode === "internal"
+            ? "Internal Workspace mode: tokens are limited to your Google Workspace organization and do not incur the 7-day External Testing expiry."
+            : "OAuth publishing mode is not declared on this Worker (set GOOGLE_OAUTH_APP_MODE to 'testing', 'production', or 'internal' for accurate expiry diagnostics). If tokens unexpectedly expire every 7 days, check whether the Google Cloud OAuth consent screen is still in Testing mode.";
+
+  return {
+    configured,
+    appMode,
+    consentStatus,
+    sevenDayRefreshExpiryApplies,
+    guidance,
   };
 }
 

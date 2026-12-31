@@ -1,4 +1,11 @@
-import { queryDriveFileIndex, listDriveSlotsForOwner } from "../db/drive.js";
+import {
+  findDuplicateDriveFiles,
+  listDriveAccountsPaginated,
+  listDriveSlotsForOwner,
+  queryDriveFileIndex,
+  searchDriveKnowledgeAcrossAccounts,
+} from "../db/drive.js";
+import { inspectGoogleOAuthPolicyStatus } from "../env.js";
 import {
   createDriveFolder,
   deleteDriveFileWithConfirmation,
@@ -64,7 +71,17 @@ export async function handleListDriveSlots(ctx: RouteContext): Promise<Response>
   if (!auth.ok) return auth.response;
 
   const slots = await listDriveSlotsForOwner(ctx.env.DB, auth.owner.ownerId);
-  return jsonOk({ slots });
+  const policy = inspectGoogleOAuthPolicyStatus(ctx.env);
+  return jsonOk({
+    slots,
+    oauth_policy: {
+      configured: policy.configured,
+      app_mode: policy.appMode,
+      consent_status: policy.consentStatus,
+      seven_day_refresh_expiry_applies: policy.sevenDayRefreshExpiryApplies,
+      guidance: policy.guidance,
+    },
+  });
 }
 
 export async function handleStartDriveOAuth(ctx: RouteContext): Promise<Response> {
@@ -726,7 +743,7 @@ export async function handleTriggerDriveSync(ctx: RouteContext): Promise<Respons
     return jsonError(400, "INVALID_SLOT", "slotIndex must be an integer between 1 and 5.");
   }
 
-  const parsed = await readOptionalJsonBody<{ mode?: string }>(ctx.request);
+  const parsed = await readOptionalJsonBody<{ mode?: string; max_pages?: number }>(ctx.request);
   if (!parsed.ok) {
     return jsonError(400, "INVALID_REQUEST", parsed.error);
   }
@@ -736,14 +753,28 @@ export async function handleTriggerDriveSync(ctx: RouteContext): Promise<Respons
   }
   const mode = (rawMode ?? "auto") as "auto" | "full" | "incremental";
 
+  const rawMaxPages = parsed.data.max_pages;
+  if (
+    rawMaxPages !== undefined &&
+    (!Number.isInteger(rawMaxPages) || rawMaxPages < 1 || rawMaxPages > 50)
+  ) {
+    return jsonError(400, "INVALID_MAX_PAGES", "max_pages must be an integer between 1 and 50.");
+  }
+
   try {
     const result = await synchronizeDriveSlot(ctx.env, auth.owner.ownerId, slotIndex, {
       mode,
+      maxPagesPerRun: rawMaxPages,
       fetchImpl: ctx.fetchImpl,
     });
     return jsonOk({
       slot_index: result.slotIndex,
       mode: result.mode,
+      sync_status: result.status,
+      has_more_pages: result.hasMorePages,
+      pages_processed: result.pagesProcessedThisRun,
+      total_pages_processed: result.totalPagesProcessedThisCycle,
+      resumed_from_checkpoint: result.resumedFromCheckpoint,
       files_indexed_or_updated: result.filesIndexedOrUpdated,
       files_removed: result.filesRemoved,
       total_active_indexed: result.totalActiveIndexed,
@@ -769,18 +800,31 @@ export async function handleGetDriveSyncStatus(ctx: RouteContext): Promise<Respo
   }
 
   const report = await getDriveSlotSyncReport(ctx.env, auth.owner.ownerId, slotIndex);
+  const checkpoint = report.checkpoint;
+  const hasMorePages = checkpoint?.last_run_had_more_pages === 1;
+  const effectiveStatus =
+    report.state?.sync_status === "error"
+      ? "error"
+      : hasMorePages
+        ? "partial"
+        : report.state?.sync_status ?? null;
+
   return jsonOk({
     slot_index: report.slotIndex,
     active_indexed_count: report.activeIndexedCount,
     state: report.state
       ? {
-          sync_status: report.state.sync_status,
+          sync_status: effectiveStatus,
           last_sync_mode: report.state.last_sync_mode,
           last_sync_started_at: report.state.last_sync_started_at,
           last_sync_completed_at: report.state.last_sync_completed_at,
           indexed_file_count: report.state.indexed_file_count,
           last_error: report.state.last_error,
           has_change_token: Boolean(report.state.start_page_token),
+          has_more_pages: hasMorePages,
+          pages_processed_this_cycle: checkpoint?.pages_processed_this_cycle ?? 0,
+          files_processed_this_cycle: checkpoint?.files_processed_this_cycle ?? 0,
+          sync_phase: checkpoint?.sync_phase ?? "idle",
         }
       : null,
   });
@@ -823,5 +867,84 @@ export async function handleQueryDriveIndex(ctx: RouteContext): Promise<Response
       ingestion_note: f.ingestion_note,
       last_indexed_at: f.last_indexed_at,
     })),
+  });
+}
+
+export async function handleSearchDriveAcrossAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const sp = ctx.url.searchParams;
+  const query = (sp.get("q") ?? "").trim();
+  if (!query) {
+    return jsonError(400, "MISSING_QUERY", "Query parameter 'q' is required.");
+  }
+
+  const rawSlot = sp.get("slot_index");
+  let slotIndex: number | undefined;
+  if (rawSlot !== null && rawSlot.trim().length > 0) {
+    const parsedSlot = parseSlotIndex(rawSlot);
+    if (parsedSlot === null) {
+      return jsonError(400, "INVALID_SLOT", "slot_index must be an integer between 1 and 5.");
+    }
+    slotIndex = parsedSlot;
+  }
+
+  const limitRaw = sp.get("limit");
+  const limit = limitRaw ? Number(limitRaw) : 30;
+  const results = await searchDriveKnowledgeAcrossAccounts(ctx.env.DB, auth.owner.ownerId, query, {
+    slotIndex,
+    category: sp.get("category") ?? undefined,
+    limit: Number.isFinite(limit) ? limit : 30,
+  });
+
+  return jsonOk({
+    query,
+    count: results.length,
+    results,
+  });
+}
+
+export async function handleFindDriveDuplicates(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const limitRaw = ctx.url.searchParams.get("limit");
+  const parsedLimit = limitRaw ? Number(limitRaw) : 50;
+  const limitGroups = Number.isFinite(parsedLimit) ? Math.min(100, Math.max(1, parsedLimit)) : 50;
+  const groups = await findDuplicateDriveFiles(ctx.env.DB, auth.owner.ownerId, limitGroups);
+
+  return jsonOk({
+    group_count: groups.length,
+    groups,
+  });
+}
+
+export async function handleListDriveAccountsRegistry(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const sp = ctx.url.searchParams;
+  const limit = Number(sp.get("limit") ?? 20);
+  const offset = Number(sp.get("offset") ?? 0);
+  const registry = await listDriveAccountsPaginated(
+    ctx.env.DB,
+    auth.owner.ownerId,
+    Number.isFinite(limit) ? limit : 20,
+    Number.isFinite(offset) ? offset : 0
+  );
+  const policy = inspectGoogleOAuthPolicyStatus(ctx.env);
+
+  return jsonOk({
+    accounts: registry.accounts,
+    total: registry.total,
+    supports_expansion_beyond_five: registry.supportsExpansionBeyondFive,
+    oauth_policy: {
+      configured: policy.configured,
+      app_mode: policy.appMode,
+      consent_status: policy.consentStatus,
+      seven_day_refresh_expiry_applies: policy.sevenDayRefreshExpiryApplies,
+      guidance: policy.guidance,
+    },
   });
 }
