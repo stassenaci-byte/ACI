@@ -343,6 +343,14 @@ data class DriveOAuthStartRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class ComposioDriveLinkResponse(
+    @Json(name = "authorization_url") val authorizationUrl: String,
+    @Json(name = "connected_account_id") val connectedAccountId: String,
+    @Json(name = "slot_index") val slotIndex: Int,
+    val status: String = "awaiting_authorization"
+)
+
+@JsonClass(generateAdapter = true)
 data class OAuthStartResponse(
     @Json(name = "authorization_url") val authorizationUrl: String,
     @Json(name = "slot_index") val slotIndex: Int? = null,
@@ -833,6 +841,9 @@ interface AciBackendApi {
     suspend fun downloadUpdateApk(
         @Path("tag") tag: String
     ): Response<ResponseBody>
+
+    @POST("v1/integrations/composio/drive/slots/{slotIndex}/link")
+    suspend fun startComposioDriveLink(@Path("slotIndex") slotIndex: Int): Response<ComposioDriveLinkResponse>
 
     @GET("v1/drive/slots")
     suspend fun getDriveSlots(): Response<DriveSlotsResponse>

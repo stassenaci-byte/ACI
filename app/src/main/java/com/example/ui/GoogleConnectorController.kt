@@ -24,7 +24,7 @@ import com.example.core.network.fetchDriveSlots
 import com.example.core.network.ingestDriveFile
 import com.example.core.network.listDriveFiles
 import com.example.core.network.refreshDriveSlot
-import com.example.core.network.startDriveOAuthWithAccessMode
+import com.example.core.network.startComposioDriveLink
 import com.example.core.network.syncDriveSlot
 import com.example.core.network.updateDriveFile
 import com.example.core.network.uploadDriveFile
@@ -213,20 +213,11 @@ class GoogleConnectorController(
                 title = "Drive OAuth Slot 0$slotIndex",
                 detail = "POST /v1/drive/slots/$slotIndex/oauth/start (${accessMode.apiValue})"
             )
-            val result = if (accessMode == DriveAccessMode.ReadOnly) {
-                gateway.startDriveOAuth(
-                    rawUrl = currentSettings.workerBaseUrl,
-                    timeoutSeconds = currentSettings.timeoutSeconds,
-                    slotIndex = slotIndex
-                )
-            } else {
-                gateway.startDriveOAuthWithAccessMode(
-                    rawUrl = currentSettings.workerBaseUrl,
-                    timeoutSeconds = currentSettings.timeoutSeconds,
-                    slotIndex = slotIndex,
-                    accessMode = accessMode
-                )
-            }
+            val result = gateway.startComposioDriveLink(
+                rawUrl = currentSettings.workerBaseUrl,
+                timeoutSeconds = currentSettings.timeoutSeconds,
+                slotIndex = slotIndex
+            )
 
             result.onSuccess { authUrl ->
                 taskTracker.completeTask(taskId, "Received OAuth authorization URL")
