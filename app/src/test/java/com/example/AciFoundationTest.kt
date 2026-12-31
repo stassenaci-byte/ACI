@@ -204,4 +204,24 @@ class AciFoundationTest {
         source.delete()
     }
 
+
+    @Test
+    fun zipExtractionReportsTextTruncationInsteadOfSilentlyClaimingCompleteness() {
+        val file = java.io.File.createTempFile("aci-large-archive-", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("large-notes.txt"))
+                zip.write("x".repeat(250_000).toByteArray())
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/zip")
+
+            assertTrue(extracted.truncated)
+            assertEquals(240_000, extracted.text.length)
+        } finally {
+            file.delete()
+        }
+    }
+
 }
