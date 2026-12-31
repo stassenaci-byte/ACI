@@ -155,8 +155,7 @@ object LocalFileTextExtractor {
                 }
                 '}' -> {
                     if (skippedGroups.isNotEmpty()) skipGroup = skippedGroups.removeLast()
-                    if (groupStarts.isNotEmpty()) groupStarts.removeLast()
-                    atGroupStart = false
+                    atGroupStart = if (groupStarts.isNotEmpty()) groupStarts.removeLast() else false
                     index++
                 }
                 '\\' -> {
@@ -172,7 +171,7 @@ object LocalFileTextExtractor {
                         next == '\'' && index + 3 < source.length -> {
                             val hex = source.substring(index + 2, index + 4).toIntOrNull(16)
                             if (!skipGroup && hex != null && fallbackRemaining == 0) {
-                                output.append(String(byteArrayOf(hex.toByte()), Charsets.ISO_8859_1))
+                                output.append(String(byteArrayOf(hex.toByte()), java.nio.charset.Charset.forName("windows-1252")))
                             }
                             if (fallbackRemaining > 0) fallbackRemaining--
                             atGroupStart = false
