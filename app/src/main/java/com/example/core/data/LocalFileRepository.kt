@@ -106,6 +106,9 @@ class LocalFileRepository(private val context: Context) {
         bytes: ByteArray
     ): Result<StagedFile> = withContext(Dispatchers.IO) {
         runCatching {
+            require(bytes.size.toLong() <= MAX_LOCAL_ARCHIVE_BYTES) {
+                "Downloaded file exceeds the ACI local archive limit of ${formatBytes(MAX_LOCAL_ARCHIVE_BYTES)}."
+            }
             val dir = File(context.filesDir, "staged_downloads").apply { mkdirs() }
             val safeName = displayName
                 .replace(Regex("""[/\\:*?"<>|\r\n]"""), "_")
@@ -228,11 +231,24 @@ class LocalFileRepository(private val context: Context) {
     }
 
     suspend fun removeFile(id: String) = withContext(Dispatchers.IO) {
+        val entity = dao.getAll().firstOrNull { it.id == id }
+        entity?.let { deletePrivateArchive(it.uriString) }
         dao.deleteById(id)
     }
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
+        dao.getAll().forEach { deletePrivateArchive(it.uriString) }
         dao.clearAll()
+    }
+
+    private fun deletePrivateArchive(uriString: String) {
+        val file = runCatching { Uri.parse(uriString).path?.let(::File) }.getOrNull() ?: return
+        // Only delete files inside ACI's own staging directories; never delete an external SAF source.
+        val roots = listOf(File(context.filesDir, "staged_files"), File(context.filesDir, "staged_downloads"))
+        if (roots.none { root -> file.canonicalPath.startsWith(root.canonicalPath + File.separator) }) return
+        file.delete()
+        File(file.parentFile, file.name + ".acisig").delete()
+        File(file.parentFile, file.name + ".acitext").delete()
     }
 
     private fun writeCompactSignalSidecar(file: File) {
