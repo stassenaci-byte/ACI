@@ -66,3 +66,25 @@ test("does not invoke engines when a task requires owner approval", async () => 
   assert.equal(called, false);
   assert.equal(result.execution.status, "blocked");
 });
+
+test("returns failed execution evidence and persists the failed checkpoint", async () => {
+  const value = project();
+  const saves: string[] = [];
+  const engine: CognitiveEngine = {
+    descriptor: { id: "scene.plan", version: "1", capabilities: [], status: "ready" },
+    async execute() { throw new Error("render provider unavailable"); },
+  };
+  const result = await runProductionTasks(value, [engine], {
+    ownerId: "owner-1",
+    persistCheckpoint: (_project, report) => { saves.push(report.status); },
+  });
+  assert.equal(result.execution.status, "failed");
+  assert.equal(result.project.tasks[0]!.status, "failed");
+  assert.ok(saves.includes("failed"));
+});
+
+test("does not run a task whose prerequisite was cancelled", () => {
+  const value = project();
+  value.tasks[0]!.status = "cancelled";
+  assert.throws(() => buildProductionCognitivePlan(value, "owner-1"), /cancelled or blocked/);
+});
