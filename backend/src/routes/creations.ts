@@ -90,7 +90,7 @@ interface CreateCreationBody extends Record<string, unknown> {
     rows?: Array<Array<string | number>>;
     slides?: Array<{ title: string; bullets: string[] }>;
     shape?: "cube" | "pyramid" | "cylinder" | "tower";
-    svg_style?: "bar_chart" | "flowchart" | "geometric";
+    svg_style?: "bar_chart" | "flowchart" | "geometric" | "logo" | "poster" | "icon";
     audio_style?: "chime" | "chord" | "melody" | "pulse";
     language?: string;
   };
