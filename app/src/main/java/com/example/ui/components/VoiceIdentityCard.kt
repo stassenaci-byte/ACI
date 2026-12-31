@@ -22,6 +22,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.core.audio.rememberAciTtsPlayer
 import com.example.core.audio.AciVoiceRecorder
 import com.example.core.audio.VoiceSampleInfo
 import com.example.core.audio.VoiceVaultRepository
@@ -42,6 +45,7 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val repository = remember(context) { VoiceVaultRepository(context) }
     val recorder = remember(context) { AciVoiceRecorder(context) }
+    val tts = rememberAciTtsPlayer()
     var samples by remember { mutableStateOf(emptyList<VoiceSampleInfo>()) }
     var isRecording by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Your recordings stay encrypted on this device.") }
@@ -95,6 +99,26 @@ fun VoiceIdentityCard(modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(6.dp))
         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Installed speech voices", style = MaterialTheme.typography.titleSmall)
+        Text("Choose from voices already installed on Android. Local voices are listed before network-dependent voices.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (tts.availableVoices.isEmpty()) {
+            Text("Loading available device voices…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            tts.availableVoices.take(8).forEach { voice ->
+                OutlinedButton(onClick = {
+                    if (tts.selectVoice(voice.name)) {
+                        tts.speak("This is a preview of the selected ACI narration voice.")
+                        status = "Selected ${voice.localeLabel} device voice."
+                    } else status = "This voice could not be selected."
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("${voice.localeLabel} · ${if (voice.requiresNetwork) "Network" else "On-device"} · ${voice.name.take(28)}")
+                }
+            }
+        }
+        Text("Narration speed: ${"%.2f".format(tts.speechRate)}×", style = MaterialTheme.typography.labelMedium)
+        Slider(value = tts.speechRate, onValueChange = tts::setSpeechRate, valueRange = 0.75f..1.25f)
+        Text("Voice pitch: ${"%.2f".format(tts.pitch)}", style = MaterialTheme.typography.labelMedium)
+        Slider(value = tts.pitch, onValueChange = tts::setPitch, valueRange = 0.85f..1.15f)
         Text("${samples.size} encrypted sample(s)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         samples.forEach { sample ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
