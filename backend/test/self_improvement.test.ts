@@ -111,6 +111,24 @@ test("bounded source context can preserve a large target file for safe code gene
   assert.ok(context.length > 16_000, "The source context must not silently stop at the old 16k prompt ceiling.");
 });
 
+test("oversized-file detector ignores test suites but still flags production source", () => {
+  const { env } = createTestEnv();
+  const largeContent = Array.from({ length: 701 }, (_, index) => `const line${index} = ${index};`).join("\n");
+  const result = runDeterministicDetectors(
+    [
+      { path: "backend/test/large.test.ts", content: largeContent },
+      { path: "backend/src/large-module.ts", content: largeContent },
+    ],
+    env
+  );
+  const oversizedFindings = result.findings.filter((finding) =>
+    finding.title.startsWith("Modularize oversized file")
+  );
+  assert.deepEqual(oversizedFindings.map((finding) => finding.targetFiles), [
+    ["backend/src/large-module.ts"],
+  ]);
+});
+
 test("retired Gemini model detector ignores test fixtures that intentionally mention legacy IDs", () => {
   const { env } = createTestEnv();
   const result = runDeterministicDetectors(

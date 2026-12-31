@@ -447,8 +447,14 @@ export function runDeterministicDetectors(
   for (const file of files) {
     const content = file.content ?? "";
 
-    // Oversized source file detector (> 600 lines)
-    if (content && /\.(ts|kt|mjs)$/.test(file.path)) {
+    const isTestFile =
+      /(^|\/)(test|tests|__tests__)\//i.test(file.path) ||
+      /\.(test|spec)\.[^.]+$/i.test(file.path) ||
+      /Test\.kt$/i.test(file.path);
+
+    // Oversized production-source detector (> 600 lines). Large test suites are
+    // not source modules and should not create autonomous refactor proposals.
+    if (content && /\.(ts|kt|mjs)$/.test(file.path) && !isTestFile) {
       const lineCount = content.split("\n").length;
       if (lineCount > 600) {
         findings.push({
@@ -474,10 +480,6 @@ export function runDeterministicDetectors(
     // Stale retired Gemini model reference detector.
     // Test fixtures may intentionally mention retired identifiers to verify
     // fallback and migration behavior; never propose changing those as runtime defaults.
-    const isTestFile =
-      /(^|\/)(test|tests|__tests__)\//i.test(file.path) ||
-      /\.(test|spec)\.[^.]+$/i.test(file.path) ||
-      /Test\.kt$/i.test(file.path);
     if (!isTestFile && content.includes("gemini-2.5-flash")) {
       findings.push({
         title: `Replace retired gemini-2.5-flash reference in ${file.path.split("/").pop()}`,
