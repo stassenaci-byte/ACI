@@ -124,7 +124,7 @@ export async function getGeneratedAndroidBuildStatus(
   const workflowUrl = repo
     ? `https://github.com/${repo}/actions/workflows/aci-build-generated-android.yml`
     : "https://github.com/actions";
-  if (!/^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$/.test(repo) || !token) {
+  if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo) || !token) {
     return {
       found: false, status: "not_found", conclusion: null, runId: null,
       workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
