@@ -58,21 +58,29 @@ class VoiceVaultRepository(context: Context) {
         val source = File(directory, "${id}.acivoice")
         require(source.isFile) { "Voice sample not found." }
         val preview = File(cache, "${id}-preview.m4a")
-        DataInputStream(BufferedInputStream(FileInputStream(source))).use { input ->
-            val ivSize = input.readInt()
-            require(ivSize == 12) { "Invalid encrypted voice sample." }
-            val iv = ByteArray(ivSize).also(input::readFully)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            CipherInputStream(input, cipher).use { decrypted ->
-                FileOutputStream(preview).use { output -> decrypted.copyTo(output) }
+        try {
+            DataInputStream(BufferedInputStream(FileInputStream(source))).use { input ->
+                val ivSize = input.readInt()
+                require(ivSize == 12) { "Invalid encrypted voice sample." }
+                val iv = ByteArray(ivSize).also(input::readFully)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+                CipherInputStream(input, cipher).use { decrypted ->
+                    FileOutputStream(preview).use { output -> decrypted.copyTo(output) }
+                }
             }
+            require(preview.isFile && preview.length() > 0L) { "Voice sample could not be decrypted." }
+            return preview
+        } catch (error: Throwable) {
+            preview.delete()
+            throw error
         }
-        return preview
     }
 
     fun deleteSample(id: String): Boolean {
         require(id.matches(Regex("[a-f0-9-]{36}"))) { "Invalid voice sample ID." }
+        val preview = File(cache, "${id}-preview.m4a")
+        preview.delete()
         return File(directory, "${id}.acivoice").delete()
     }
 
@@ -103,17 +111,24 @@ class AciVoiceRecorder(private val context: Context) {
         val directory = File(context.cacheDir, "voice_recordings").apply { mkdirs() }
         val file = File(directory, "${UUID.randomUUID()}.m4a")
         val instance = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
-        instance.setAudioSource(MediaRecorder.AudioSource.MIC)
-        instance.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-        instance.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        instance.setAudioEncodingBitRate(128_000)
-        instance.setAudioSamplingRate(44_100)
-        instance.setOutputFile(file.absolutePath)
-        instance.prepare()
-        instance.start()
-        recorder = instance
-        currentFile = file
-        return file
+        try {
+            instance.setAudioSource(MediaRecorder.AudioSource.MIC)
+            instance.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            instance.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            instance.setAudioEncodingBitRate(128_000)
+            instance.setAudioSamplingRate(44_100)
+            instance.setOutputFile(file.absolutePath)
+            instance.prepare()
+            instance.start()
+            recorder = instance
+            currentFile = file
+            return file
+        } catch (error: Throwable) {
+            runCatching { instance.reset() }
+            runCatching { instance.release() }
+            file.delete()
+            throw error
+        }
     }
 
     fun stop(): File? {
@@ -126,8 +141,8 @@ class AciVoiceRecorder(private val context: Context) {
             file?.delete()
             null
         } finally {
-            active.reset()
-            active.release()
+            runCatching { active.reset() }
+            runCatching { active.release() }
             recorder = null
             currentFile = null
         }
