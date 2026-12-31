@@ -342,7 +342,8 @@ test("opportunity routes require owner auth and enforce strict confirmed vs esti
 
 test("Arbeitnow adapter accepts a valid feed larger than the old 1.5 MB cap while enforcing the byte cap", async () => {
   const adapter = getOpportunityPlatformAdapter("arbeitnow");
-  assert.ok(adapter?.fetchListings);
+  const fetchListings = adapter?.fetchListings;
+  assert.ok(fetchListings);
   const largeValidPayload = `${" ".repeat(1_600_000)}${JSON.stringify({
     data: [{
       slug: "namibia-remote-role",
@@ -356,7 +357,7 @@ test("Arbeitnow adapter accepts a valid feed larger than the old 1.5 MB cap whil
       created_at: 1_798_000_000,
     }],
   })}`;
-  const accepted = await adapter.fetchListings(async () => new Response(largeValidPayload, {
+  const accepted = await fetchListings(async () => new Response(largeValidPayload, {
     status: 200,
     headers: { "Content-Type": "application/json" },
   }), 10);
@@ -372,7 +373,7 @@ test("Arbeitnow adapter accepts a valid feed larger than the old 1.5 MB cap whil
     },
   });
   await assert.rejects(
-    () => adapter.fetchListings(async () => new Response(oversizedWithoutLength, { status: 200 }), 10),
+    () => fetchListings(async () => new Response(oversizedWithoutLength, { status: 200 }), 10),
     /Response exceeded 5000000 byte safety cap/
   );
 });
