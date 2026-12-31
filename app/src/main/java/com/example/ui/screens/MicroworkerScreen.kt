@@ -88,7 +88,7 @@ fun MicroworkerScreen(
     state: MicroworkerUiState,
     onRefresh: () -> Unit,
     onAssistTitleChange: (String) -> Unit,
-    onAssistSourceUrlChange: (String) -> Unit,
+    onAssistSourceUrlChange: (String) -> Unit = {},
     onAssistRewardChange: (String) -> Unit,
     onAssistProofTypeChange: (String) -> Unit,
     onAssistInstructionsChange: (String) -> Unit,
