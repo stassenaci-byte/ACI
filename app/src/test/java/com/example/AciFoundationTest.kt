@@ -274,4 +274,47 @@ class AciFoundationTest {
         assertTrue(!signalSidecar.exists())
     }
 
+
+    @Test
+    fun localTextExtractorReadsOpenDocumentContentXml() {
+        val file = java.io.File.createTempFile("aci-open-document-", ".odt")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("mimetype"))
+                zip.write("application/vnd.oasis.opendocument.text".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("content.xml"))
+                zip.write("<office:document><text:p>OpenDocument knowledge text</text:p></office:document>".toByteArray())
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/vnd.oasis.opendocument.text")
+
+            assertEquals("odt", extracted.format)
+            assertTrue(extracted.text.contains("OpenDocument knowledge text"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun localTextExtractorReadsEpubChapterTextAndRemovesActiveMarkup() {
+        val file = java.io.File.createTempFile("aci-ebook-", ".epub")
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("OEBPS/chapter.xhtml"))
+                zip.write("<html><script>private-script</script><body><p>EPUB chapter knowledge</p></body></html>".toByteArray())
+                zip.closeEntry()
+            }
+
+            val extracted = com.example.core.data.LocalFileTextExtractor.extract(file, "application/epub+zip")
+
+            assertEquals("epub", extracted.format)
+            assertTrue(extracted.text.contains("EPUB chapter knowledge"))
+            assertTrue(!extracted.text.contains("private-script"))
+        } finally {
+            file.delete()
+        }
+    }
+
 }
