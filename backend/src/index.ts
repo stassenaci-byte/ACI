@@ -547,14 +547,24 @@ export async function runScheduledTick(
   };
 
   await runPhase("mission", async () => {
+    // Advance a bounded number of consecutive stages in one invocation. Each
+    // stage is durably checkpointed by the mission engine; approval, conflict,
+    // quota and failure states stop this loop immediately.
+    const maxMissionStepsPerTick = 2;
+    const steps: Array<{ status: string; taskId: string | null; proposalId: string | null }> = [];
     const active = await pickNextFairActiveMission(env.DB, ownerId);
     if (!active) {
       outcomes.mission = "idle";
-      return { status: "idle", reason: "no_due_active_mission" };
+      return { status: "idle", reason: "no_due_active_mission", steps: 0 };
     }
-    return runMissionSchedulerStep(env, ownerId, active.id, {
-      leaseOwner: "cloudflare-cron",
-    });
+    for (let step = 0; step < maxMissionStepsPerTick; step += 1) {
+      const result = await runMissionSchedulerStep(env, ownerId, active.id, {
+        leaseOwner: "cloudflare-cron",
+      });
+      steps.push({ status: result.status, taskId: result.taskId, proposalId: result.proposalId });
+      if (result.status !== "completed") break;
+    }
+    return { status: steps[steps.length - 1]?.status ?? "idle", steps };
   });
 
   await runPhase("assessment", async () =>
@@ -564,7 +574,7 @@ export async function runScheduledTick(
   await runPhase("tasks", async () =>
     runDueTasksBatch(env, ownerId, {
       maxConcurrency: 3,
-      maxTasks: 6,
+      maxTasks: 8,
       leaseOwner: "cloudflare-cron",
     })
   );
