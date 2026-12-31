@@ -76,7 +76,11 @@ test("cognitive execute rate limit returns 429 after 30 requests", async () => {
     }), env
   );
   assert.equal(limited.status, 429);
-  assert.equal((await limited.json() as { code: string }).code, "RATE_LIMIT_EXCEEDED");
+  assert.equal(limited.headers.get("Retry-After"), "60");
+  const limitedBody = await limited.json() as { error: string; code: string; message: string };
+  assert.equal(limitedBody.error, "RATE_LIMIT_EXCEEDED");
+  assert.equal(limitedBody.code, "RATE_LIMIT_EXCEEDED");
+  assert.match(limitedBody.message, /try again shortly/i);
 });
 
 
