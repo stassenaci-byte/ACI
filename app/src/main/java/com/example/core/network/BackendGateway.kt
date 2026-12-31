@@ -695,7 +695,7 @@ class BackendGateway(
         sessionStore?.hydrateCacheIfNeeded()
         try {
             val response = createApi(validation.getOrThrow(), timeoutSeconds)
-                .resolveYouTubeSource(mapOf("url" to videoUrl, "language" to "en"))
+                .resolveYouTubeSource(mapOf("url" to videoUrl, "language" to language))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body.string())
             else Result.failure(handleProtectedFailure(response))
