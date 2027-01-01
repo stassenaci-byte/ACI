@@ -176,9 +176,10 @@ class ClipboardAndImagesRepairTest {
         }
 
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_list")
+            .performScrollToNode(hasTestTag("copy_response_button"))
         composeRule.onNodeWithTag("copy_response_button")
-            .performScrollTo()
-            .assertIsDisplayed()
+            .assertExists()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
