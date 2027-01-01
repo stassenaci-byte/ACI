@@ -101,14 +101,25 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
       ? body.data.start_cursor.trim()
       : undefined;
 
-  const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
-    scope,
-    toolkitSlug,
-    includeTools,
-    maxPages,
-    pageLimit,
-    startCursor,
-  });
+  let result;
+  try {
+    result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
+      scope,
+      toolkitSlug,
+      includeTools,
+      maxPages,
+      pageLimit,
+      startCursor,
+    });
+  } catch (err) {
+    const status = err instanceof ComposioClientError ? err.status : 502;
+    const code = err instanceof ComposioClientError ? err.code : "COMPOSIO_SYNC_FAILED";
+    const msg = redactComposioSecret(
+      err instanceof Error ? err.message : String(err),
+      ctx.env.COMPOSIO_API_KEY
+    );
+    return jsonError(status >= 400 && status <= 599 ? status : 502, code, msg);
+  }
 
   if (result.status === "failed" && !inspectComposioConfig(ctx.env).configured) {
     return jsonResponse(
