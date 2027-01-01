@@ -37,13 +37,27 @@ function parsePositiveInt(raw: string | null, fallback: number, min: number, max
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 }
 
+let cachedCatalogCounts: { counts: any; expiresAt: number } | null = null;
+const CATALOG_COUNTS_TTL_MS = 15_000;
+
 export async function handleComposioStatus(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
   const config = inspectComposioConfig(ctx.env);
-  const [counts, latestSyncRun, recentSyncRuns] = await Promise.all([
-    getCatalogCounts(ctx.env.DB, auth.owner.ownerId),
+  const now = Date.now();
+  let counts;
+  if (cachedCatalogCounts && cachedCatalogCounts.expiresAt > now) {
+    counts = cachedCatalogCounts.counts;
+  } else {
+    counts = await getCatalogCounts(ctx.env.DB, auth.owner.ownerId);
+    cachedCatalogCounts = {
+      counts,
+      expiresAt: now + CATALOG_COUNTS_TTL_MS,
+    };
+  }
+
+  const [latestSyncRun, recentSyncRuns] = await Promise.all([
     getLatestSyncRun(ctx.env.DB, auth.owner.ownerId),
     listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5),
   ]);
