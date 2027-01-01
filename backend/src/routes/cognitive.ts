@@ -34,7 +34,8 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
+  const currentCount = Number(rate?.request_count ?? 0);
+  if (!rate || currentCount > 30) {
     return jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
