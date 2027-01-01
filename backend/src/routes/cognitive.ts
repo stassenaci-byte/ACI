@@ -24,6 +24,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   if (!auth.ok) return auth.response;
 
   // D1 provides a shared atomic window across all Worker isolates and regions.
+  // Rate limit tracking: enforces 30 requests per 60-second sliding window.
   const now = Date.now();
   const windowStart = now - 60_000;
   const rate = await ctx.env.DB.prepare(
