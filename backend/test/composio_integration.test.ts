@@ -192,6 +192,31 @@ test("composio security guards: HTTPS validation, private IP blocking, and secre
   assert.ok(!redacted.includes(FAKE_SECRET));
   assert.ok(!redacted.includes("eyJhbGciOi"));
   assert.ok(redacted.includes("[REDACTED]"));
+
+  const clientErr = new ComposioClientError(`Error with secret ${FAKE_SECRET}`, 400, "BAD_REQUEST", leaked);
+  assert.ok(!clientErr.message.includes(FAKE_SECRET));
+  assert.ok(clientErr.message.includes("[REDACTED]"));
+});
+
+test("composio client retry limits and rate limiting behavior", async () => {
+  let attempts = 0;
+  const client = new ComposioClient({
+    apiKey: FAKE_SECRET,
+    maxRetries: 2,
+    fetchImpl: async () => {
+      attempts++;
+      return new Response(JSON.stringify({ error: "Rate limited" }), {
+        status: 429,
+        headers: { "retry-after": "0" },
+      });
+    },
+  });
+
+  await assert.rejects(
+    () => client.listToolkits(),
+    (err: unknown) => err instanceof ComposioClientError && err.status === 429
+  );
+  assert.equal(attempts, 3);
 });
 
 test("composio risk classifier accurately distinguishes read_only, write, destructive, and external send", () => {
