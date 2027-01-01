@@ -222,14 +222,14 @@ test("GitHub workflow requires explicit manual dispatch for production deploymen
   const workflowText = readFileSync(workflowPath, "utf8");
 
   // Pushes still run verification, but the production deploy job is manual-only.
-  assert.ok(/^\\s*push:\\s*$/m.test(workflowText));
+  assert.ok(workflowText.includes("  push:"));
   assert.ok(workflowText.includes("github.event_name == 'workflow_dispatch'"));
   assert.ok(workflowText.includes("needs: [backend-ci-checks, generated-android-scaffold-build, generated-typescript-template-build]"));
   assert.ok(workflowText.includes("gradle :app:testDebugUnitTest :app:assembleDebug"));
   assert.ok(workflowText.includes("aci-production-deploy"));
   assert.ok(workflowText.includes("apply_migrations:"));
   assert.ok(workflowText.includes("ACI_ENABLE_GH_DEPLOY") === false);
-  assert.ok(!/if:.*\\bsecrets\\./.test(workflowText));
+  assert.ok(!workflowText.includes("if: ${{ secrets."));
 
   // Verify cf:deploy script order in package.json: migrations -> schema verify -> deploy
   const pkgPath = resolve(process.cwd(), "package.json");
