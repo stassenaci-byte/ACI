@@ -20,6 +20,7 @@ import { ingestDriveFileForProcessing } from "../drive/ingestion.js";
 import { listProviderDescriptors } from "./provider-registry.js";
 import { ProviderError } from "./provider.js";
 import { executeRoutedInference } from "./routed-inference.js";
+import { runAutonomousAssessmentCycle } from "./improvement-engine.js";
 
 const DEFAULT_LEASE_MS = 120_000;
 const BASE_RETRY_BACKOFF_MS = 30_000;
@@ -336,12 +337,36 @@ export async function executeTaskById(
         file_id: fileId,
         extraction_status: ingested.extractionStatus,
       });
-    } else if (task.task_type === "integration" || task.task_type === "improvement") {
+    } else if (task.task_type === "improvement") {
+      // Improvement tasks must invoke the actual autonomous assessment engine,
+      // not report provider readiness as if self-improvement had run.
+      const cycle = await runAutonomousAssessmentCycle(env, ownerId, {
+        force: metadata.force === true,
+        useAi: metadata.use_ai === true,
+        fetchImpl: options?.fetchImpl,
+        nowMs: now,
+      });
+      summary = cycle.ranAnalysis
+        ? `Autonomous self-assessment completed: ${cycle.proposalsCreated} new proposal(s), ${cycle.proposalsDeduplicated} deduplicated, ${cycle.activeMissionCount} active mission(s).`
+        : `Autonomous self-assessment scheduler step completed without a repository scan: ${cycle.skippedReason ?? "No eligible work was available."}`;
+      evidence = JSON.stringify({
+        kind: "autonomous_self_improvement_cycle",
+        ran_analysis: cycle.ranAnalysis,
+        skipped_reason: cycle.skippedReason,
+        proposals_created: cycle.proposalsCreated,
+        proposals_deduplicated: cycle.proposalsDeduplicated,
+        mission_created_id: cycle.missionCreatedId,
+        mission_proposal_id: cycle.missionProposalId,
+        cooldown_remaining_ms: cycle.cooldownRemainingMs,
+        active_mission_count: cycle.activeMissionCount,
+        ai_analysis_enabled: metadata.use_ai === true,
+      }).slice(0, 1800);
+    } else if (task.task_type === "integration") {
       const providers = listProviderDescriptors(env);
       const configuredCount = providers.filter((p) => p.configured).length;
-      summary = `Readiness check complete: ${configuredCount}/${providers.length} AI provider adapters configured. External approvals remain gated.`;
+      summary = `Integration readiness check: ${configuredCount}/${providers.length} AI provider adapters configured. No external integration was changed.`;
       evidence = JSON.stringify({
-        kind: `${task.task_type}_check`,
+        kind: "integration_readiness_check",
         providers: providers.map((p) => ({ id: p.id, configured: p.configured })),
       });
     } else if (task.task_type === "creation") {
