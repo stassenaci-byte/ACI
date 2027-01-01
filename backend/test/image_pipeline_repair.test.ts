@@ -27,8 +27,10 @@ test("isSafeHttpsUrl blocks extended SSRF vectors and non-443 ports", () => {
     "https://[::]/a.jpg",
     "https://[::1]/a.jpg",
     "https://[::ffff:127.0.0.1]/a.jpg",
+    "https://[0:0:0:0:0:ffff:127.0.0.1]/a.jpg",
     "https://2130706433/a.jpg",
     "https://0x7f000001/a.jpg",
+    "https://0177.0.0.1/a.jpg",
   ];
   for (const url of blocked) {
     assert.equal(isSafeHttpsUrl(url), null, `Expected SSRF block for ${url}`);
