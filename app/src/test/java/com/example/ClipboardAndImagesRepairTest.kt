@@ -18,6 +18,9 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -249,6 +252,54 @@ class ClipboardAndImagesRepairTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("LATEST ACI RESPONSE").assertIsDisplayed()
+    }
+
+    @Test
+    fun homeScreenStaysPinnedToLatestTurnDuringRapidStreamingUpdates() {
+        val initialTurn = ConversationTurn(
+            id = "streaming-assistant",
+            role = TurnRole.Assistant,
+            content = "Starting response",
+            timestampMillis = 1_700_000_000_000L,
+            status = TurnStatus.Pending,
+            model = "test-model"
+        )
+        var turns by mutableStateOf(listOf(initialTurn))
+
+        composeRule.setContent {
+            AciTheme {
+                HomeScreen(
+                    connectionState = BackendConnectionState.SavedUnverified("https://aci.example.workers.dev"),
+                    networkStatus = DeviceNetworkStatus.Online("Wi-Fi"),
+                    turns = turns,
+                    promptDraft = "",
+                    stagedFiles = emptyList(),
+                    attachedFileIds = emptySet(),
+                    isSendingTurn = true,
+                    onPromptChange = {},
+                    onSendPrompt = {},
+                    onStageUris = {},
+                    onToggleAttachFile = {},
+                    onClearConversation = {},
+                    onNavigateToSettings = {},
+                    onNavigateToFiles = {}
+                )
+            }
+        }
+
+        // Simulate successive token batches arriving before an animated scroll
+        // could finish. The newest response tail must remain visible each time.
+        composeRule.runOnIdle {
+            turns = listOf(initialTurn.copy(content = "Starting response with more streamed text"))
+            turns = listOf(
+                initialTurn.copy(
+                    content = "Starting response with more streamed text and a final marker: STREAMING_TAIL_VISIBLE",
+                    status = TurnStatus.Delivered
+                )
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("STREAMING_TAIL_VISIBLE").assertIsDisplayed()
     }
 
     @Test
