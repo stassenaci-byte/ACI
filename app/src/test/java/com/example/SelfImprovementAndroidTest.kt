@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -191,6 +192,7 @@ class SelfImprovementAndroidTest {
     fun selfImprovementScreen_rendersHonestMetricsTabsAndActions() {
         var scanClicked = false
         var pauseClicked = false
+        var createdMission: Triple<String, String, String?>? = null
         val uiState = SelfImprovementUiState(
             status = ImprovementReadinessStatus(
                 githubConfigured = false,
@@ -264,7 +266,9 @@ class SelfImprovementAndroidTest {
                     onDismissProposal = {},
                     onPlanProposal = {},
                     onDecideProposal = { _, _, _ -> },
-                    onCreateMission = { _, _, _ -> },
+                    onCreateMission = { title, objective, taskType ->
+                        createdMission = Triple(title, objective, taskType)
+                    },
                     onPauseMission = { pauseClicked = true },
                     onResumeMission = {},
                     onStepMission = {},
@@ -289,6 +293,17 @@ class SelfImprovementAndroidTest {
         composeRule.onNodeWithTag("si_list").performScrollToNode(hasTestTag("si_mission_pause_m-1"))
         composeRule.onNodeWithTag("si_mission_pause_m-1").performClick()
         assertTrue(pauseClicked)
+
+        composeRule.onNodeWithTag("si_list").performScrollToNode(hasTestTag("si_tab_capabilities"))
+        composeRule.onNodeWithTag("si_tab_capabilities").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("si_list").performScrollToNode(hasTestTag("si_capability_forge_objective"))
+        composeRule.onNodeWithTag("si_capability_forge_objective").performTextInput("Build a browser-based website editor inside ACI")
+        composeRule.onNodeWithTag("si_capability_forge_start").performClick()
+        assertEquals(
+            Triple("Build capability: Build a browser-based website editor inside ACI", "Build a browser-based website editor inside ACI", "generate_code"),
+            createdMission
+        )
     }
 
     @Test
