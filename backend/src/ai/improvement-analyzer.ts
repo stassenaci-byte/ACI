@@ -36,6 +36,8 @@ const EXCLUDED_FILE_PATTERNS = [
   /(?:^|\/)google-services\.json$/i,
 ];
 
+export const ANALYZER_VERSION = "2.1.0";
+
 export interface InspectedSourceFile {
   path: string;
   sha: string;
@@ -62,6 +64,7 @@ export interface RepositoryInspectionResult {
   commitSha: string;
   treeTruncated: boolean;
   totalTreeBlobs: number;
+  discoveredTreePaths: string[];
   inspectedFiles: InspectedSourceFile[];
   cachedSourceFiles: InspectedSourceFile[];
   cachedPaths: string[];
@@ -69,6 +72,8 @@ export interface RepositoryInspectionResult {
   corruptedCachePaths: string[];
   deletedCachePaths: string[];
   skipped: Array<{ path: string; reason: string }>;
+  skippedByReason: Record<string, number>;
+  analyzerVersion: string;
   totalBytesFetched: number;
   timedOut: boolean;
   analyzedAt: number;
@@ -97,8 +102,12 @@ export function isAnalyzableSourcePath(rawPath: string): boolean {
   return ANALYZABLE_EXTENSIONS.test(normalized) || normalized.endsWith(".gradle.kts");
 }
 
-function prioritizeCandidatePaths(entries: GitHubTreeEntry[]): GitHubTreeEntry[] {
+function prioritizeCandidatePaths(
+  entries: GitHubTreeEntry[],
+  priorityPaths?: ReadonlySet<string>
+): GitHubTreeEntry[] {
   const score = (path: string): number => {
+    if (priorityPaths?.has(path.toLowerCase())) return 200;
     const p = path.toLowerCase();
     if (p.startsWith("backend/src/routes/")) return 100;
     if (p.startsWith("backend/src/ai/")) return 95;
@@ -225,7 +234,7 @@ export async function upsertFileCacheEntries(
   }
 ): Promise<void> {
   const now = params.now ?? Date.now();
-  const maxContentBytes = Math.max(1024, Math.min(80_000, params.maxContentBytes ?? 32_000));
+  const maxContentBytes = Math.max(1024, Math.min(150_000, params.maxContentBytes ?? 64_000));
   const encoder = new TextEncoder();
 
   for (const entry of params.entries) {
@@ -240,6 +249,10 @@ export async function upsertFileCacheEntries(
       isTruncated = 1;
     }
     const contentSha = storedContent !== null ? await sha256Hex(storedContent) : null;
+    const findingsEnvelope = JSON.stringify({
+      analyzer_version: ANALYZER_VERSION,
+      items: entry.findings ?? [],
+    });
 
     try {
       await db
@@ -272,7 +285,7 @@ export async function upsertFileCacheEntries(
           storedContent,
           contentSha,
           isTruncated,
-          JSON.stringify(entry.findings ?? []),
+          findingsEnvelope,
           now
         )
         .run();
@@ -280,6 +293,19 @@ export async function upsertFileCacheEntries(
       return;
     }
   }
+}
+
+function readCachedAnalyzerVersion(findingsJson: string): string | null {
+  try {
+    const parsed = JSON.parse(findingsJson) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const ver = (parsed as Record<string, unknown>).analyzer_version;
+      return typeof ver === "string" && ver.trim().length > 0 ? ver.trim() : null;
+    }
+  } catch {
+    // Legacy array format or malformed JSON
+  }
+  return null;
 }
 
 export async function fetchAndInspectRepositorySources(
@@ -293,21 +319,27 @@ export async function fetchAndInspectRepositorySources(
     maxBytesPerFile?: number;
     maxTotalBytes?: number;
     maxDurationMs?: number;
+    priorityPaths?: string[];
+    rotationCursor?: number;
+    forceReanalyze?: boolean;
     extraSecrets?: string[];
   }
 ): Promise<RepositoryInspectionResult> {
   const branch = options?.branchName ?? client.baseBranch;
   const repoName = options?.repoName ?? env.GITHUB_REPO ?? "unknown/repo";
   const maxFiles = Math.max(1, Math.min(35, options?.maxFilesToFetch ?? 20));
-  const maxBytesPerFile = Math.max(1024, Math.min(80_000, options?.maxBytesPerFile ?? 32_000));
-  const maxTotalBytes = Math.max(4096, Math.min(400_000, options?.maxTotalBytes ?? 160_000));
+  const maxBytesPerFile = Math.max(1024, Math.min(150_000, options?.maxBytesPerFile ?? 64_000));
+  const maxTotalBytes = Math.max(4096, Math.min(600_000, options?.maxTotalBytes ?? 240_000));
   const maxDurationMs = Math.max(1000, Math.min(30_000, options?.maxDurationMs ?? 15_000));
   const startedAt = Date.now();
   const extraSecrets = options?.extraSecrets ?? [];
+  const prioritySet = new Set((options?.priorityPaths ?? []).map((p) => p.trim().toLowerCase()).filter(Boolean));
+  const rotationCursor = Math.max(0, Math.floor(options?.rotationCursor ?? 0));
 
   const tree = await client.getRepoTree(branch);
   const blobs = tree.entries.filter((e) => e.type === "blob");
   const currentBlobPaths = new Set(blobs.map((b) => b.path));
+  const discoveredTreePaths: string[] = [];
   const skipped: Array<{ path: string; reason: string }> = [];
   const candidates: GitHubTreeEntry[] = [];
 
@@ -321,6 +353,7 @@ export async function fetchAndInspectRepositorySources(
       skipped.push({ path: entry.path, reason: "unsupported_extension" });
       continue;
     }
+    discoveredTreePaths.push(entry.path);
     if (entry.size > maxBytesPerFile) {
       skipped.push({ path: entry.path, reason: `exceeds_max_file_bytes_${maxBytesPerFile}` });
       continue;
@@ -332,7 +365,19 @@ export async function fetchAndInspectRepositorySources(
     candidates.push(entry);
   }
 
-  const prioritized = prioritizeCandidatePaths(candidates);
+  const ordered = prioritizeCandidatePaths(candidates, prioritySet);
+  // Rotate only non-priority tail candidates across cycles so deferred files never starve forever.
+  const priorityHead = ordered.filter((e) => prioritySet.has(e.path.toLowerCase()));
+  const regularTail = ordered.filter((e) => !prioritySet.has(e.path.toLowerCase()));
+  const rotatedTail =
+    rotationCursor > 0 && regularTail.length > 0
+      ? (() => {
+          const offset = rotationCursor % regularTail.length;
+          return [...regularTail.slice(offset), ...regularTail.slice(0, offset)];
+        })()
+      : regularTail;
+  const prioritized = [...priorityHead, ...rotatedTail];
+
   const cache = await loadFileCacheMap(env.DB, ownerId, repoName, branch);
 
   // Prune deleted/renamed entries only when we received the complete tree
@@ -348,9 +393,12 @@ export async function fetchAndInspectRepositorySources(
 
   for (const entry of prioritized) {
     const cached = cache.get(entry.path);
-    if (cached && cached.blobSha === entry.sha) {
+    if (!options?.forceReanalyze && cached && cached.blobSha === entry.sha) {
+      const cachedVersion = readCachedAnalyzerVersion(cached.findingsJson);
+      const versionStale = cachedVersion !== null && cachedVersion !== ANALYZER_VERSION;
       // Strictly validate integrity: must have non-null, non-truncated content whose SHA-256 matches
       if (
+        !versionStale &&
         typeof cached.cachedContent === "string" &&
         !cached.isTruncated &&
         typeof cached.contentSha256 === "string" &&
@@ -372,7 +420,7 @@ export async function fetchAndInspectRepositorySources(
         }
         corruptedCachePaths.push(entry.path);
       } else {
-        // Missing/truncated/legacy cache entry cannot supply usable source context -> re-fetch safely
+        // Missing/truncated/version-stale cache entry cannot supply verified fresh analysis -> re-fetch safely
         corruptedCachePaths.push(entry.path);
       }
     }
@@ -413,6 +461,11 @@ export async function fetchAndInspectRepositorySources(
     uninspectedPaths.push(sk.path);
   }
 
+  const skippedByReason: Record<string, number> = {};
+  for (const s of skipped) {
+    skippedByReason[s.reason] = (skippedByReason[s.reason] ?? 0) + 1;
+  }
+
   const inspectedFiles: InspectedSourceFile[] = [];
   for (const f of fetchedResult.files) {
     const redacted = sanitizeSecretText(f.content, extraSecrets);
@@ -433,6 +486,7 @@ export async function fetchAndInspectRepositorySources(
     commitSha: tree.commitSha,
     treeTruncated: tree.truncated,
     totalTreeBlobs: blobs.length,
+    discoveredTreePaths,
     inspectedFiles,
     cachedSourceFiles,
     cachedPaths,
@@ -440,6 +494,8 @@ export async function fetchAndInspectRepositorySources(
     corruptedCachePaths,
     deletedCachePaths,
     skipped,
+    skippedByReason,
+    analyzerVersion: ANALYZER_VERSION,
     totalBytesFetched: fetchedResult.totalBytes,
     timedOut,
     analyzedAt: startedAt,

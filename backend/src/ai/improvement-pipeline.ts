@@ -387,7 +387,6 @@ export async function runTenStagePipelineReview(
     .map((m) => ({
       id: m.id,
       title: m.title,
-      targetFiles: proposal.target_files.filter(() => m.objective.length > 0), // refined below from tasks
     }));
 
   // Refine active mission target files from real improvement_tasks rows
@@ -540,9 +539,18 @@ export async function runTenStagePipelineReview(
   let reviewerStatus: PipelineStageResult["status"] = "pending";
   const reviewerFindings: string[] = [];
   if (latestPatches.length > 0) {
-    const safety = evaluateCodeChangesSafety(latestPatches, { allowTestFileUpdate: true });
-    const guard = evaluatePatchForTestWeakening(latestPatches, new Map());
-    const depFindings = reviewDependencyAndScriptChanges(latestPatches);
+    const originalContentsByPath = new Map<string, string>();
+    for (const sf of sourceFiles) {
+      if (typeof sf.content === "string") {
+        originalContentsByPath.set(sf.path, sf.content);
+      }
+    }
+    const safety = evaluateCodeChangesSafety(latestPatches, {
+      allowTestFileUpdate: true,
+      originalContents: originalContentsByPath,
+    });
+    const guard = evaluatePatchForTestWeakening(latestPatches, originalContentsByPath);
+    const depFindings = reviewDependencyAndScriptChanges(latestPatches, originalContentsByPath);
     for (const f of [...safety.findings, ...guard.findings, ...depFindings]) {
       reviewerFindings.push(`[${f.severity}] ${f.rule}: ${f.message}`);
     }

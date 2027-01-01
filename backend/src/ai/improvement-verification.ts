@@ -25,19 +25,22 @@ export interface VerificationPlan {
 }
 
 const BACKEND_TEST_HINTS: ReadonlyArray<{ pattern: RegExp; testFile: string }> = [
-  { pattern: /auth/i, testFile: "backend/test/auth.test.ts" },
+  { pattern: /auth/i, testFile: "backend/test/security_auth.test.ts" },
   { pattern: /improvement|github/i, testFile: "backend/test/self_improvement.test.ts" },
-  { pattern: /improvement-repair|improvement-test-guard|improvement-engine/i, testFile: "backend/test/self_improvement_hardening.test.ts" },
+  { pattern: /improvement-repair|improvement-test-guard|improvement-engine|improvement-pipeline|improvement-analyzer/i, testFile: "backend/test/self_improvement_hardening.test.ts" },
   { pattern: /improvement-benchmarks/i, testFile: "backend/test/self_improvement_benchmarks.test.ts" },
   { pattern: /knowledge-freshness/i, testFile: "backend/test/knowledge_freshness.test.ts" },
-  { pattern: /memory|knowledge\.ts/i, testFile: "backend/test/memory.test.ts" },
+  { pattern: /memory|knowledge\.ts/i, testFile: "backend/test/memory_retrieval_intelligence.test.ts" },
   { pattern: /chat|gemini/i, testFile: "backend/test/gemini_chat.test.ts" },
   { pattern: /model-router|routed-inference|openai|workers-ai/i, testFile: "backend/test/model_router_and_adapters.test.ts" },
   { pattern: /microworker|mcp/i, testFile: "backend/test/microworker_mcp.test.ts" },
-  { pattern: /opportunit/i, testFile: "backend/test/opportunity_intelligence.test.ts" },
-  { pattern: /image-search|image/i, testFile: "backend/test/image_retrieval.test.ts" },
+  { pattern: /opportunit/i, testFile: "backend/test/opportunities_intelligence.test.ts" },
+  { pattern: /drive/i, testFile: "backend/test/drive_reliability.test.ts" },
+  { pattern: /composio/i, testFile: "backend/test/composio_integration.test.ts" },
+  { pattern: /task-executor|scheduler-lease/i, testFile: "backend/test/scheduler_lease.test.ts" },
+  { pattern: /image-search|image/i, testFile: "backend/test/image_pipeline_repair.test.ts" },
   { pattern: /update/i, testFile: "backend/test/self_update.test.ts" },
-  { pattern: /capability-registry|chat-tool-router/i, testFile: "backend/test/capability_and_routing.test.ts" },
+  { pattern: /capability-registry|chat-tool-router/i, testFile: "backend/test/capability_and_tool_routing.test.ts" },
 ];
 
 export function selectVerificationPlan(targetFiles: string[]): VerificationPlan {
@@ -86,11 +89,14 @@ export function selectVerificationPlan(targetFiles: string[]): VerificationPlan 
 
     if (targetedTests.size > 0) {
       const sorted = Array.from(targetedTests).sort();
+      const compiled = sorted.map((p) =>
+        p.replace(/^backend\/test\//, "dist-test/test/").replace(/\.ts$/, ".js")
+      );
       pushCheck({
         id: "backend_targeted_tests",
         label: `Targeted backend test suite (${sorted.length} file${sorted.length === 1 ? "" : "s"})`,
-        command: `npx --prefix backend tsx --test ${sorted.join(" ")}`,
-        reason: "Exercises modules directly affected by the changed files.",
+        command: `npm --prefix backend run build && node --test ${compiled.join(" ")} # sources: ${sorted.join(", ")}`,
+        reason: "Compiles TypeScript tests to dist-test and runs directly affected suites with Node's test runner.",
         required: true,
       });
     }

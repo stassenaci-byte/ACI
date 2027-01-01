@@ -243,7 +243,14 @@ const DEFAULT_ACI_CAPABILITY_MANIFEST: ReadonlyArray<{
     domain: "business",
     name: "Worker-Side Opportunity Discovery & Monitoring",
     matchPaths: ["backend/src/routes/opportunities.ts", "backend/src/ai/opportunity-monitor.ts"],
-    testPaths: ["backend/test/opportunity_intelligence.test.ts"],
+    testPaths: ["backend/test/opportunities_intelligence.test.ts"],
+  },
+  {
+    key: "composio_connector_catalog",
+    domain: "integrations",
+    name: "Composio Connector Catalogue & Controlled Authorization",
+    matchPaths: ["backend/src/routes/composio-catalog.ts", "backend/migrations/0019_composio_connector_catalog.sql"],
+    testPaths: ["backend/test/composio_integration.test.ts"],
   },
   {
     key: "image_retrieval",
@@ -450,6 +457,69 @@ export function isAutonomousMissionEligible(
   );
 }
 
+/**
+ * Multi-factor improvement priority scorer (0..100).
+ * Balances severity, architectural/security/reliability impact, effort efficiency,
+ * risk level, verification readiness, and file-count blast radius.
+ */
+export function scoreImprovementPriority(input: {
+  severity: ProposalSeverity;
+  category: ProposalCategory;
+  riskLevel: ProposalSeverity;
+  effort?: string;
+  targetFiles?: string[];
+  verificationMethod?: string;
+  dependencies?: string[];
+}): number {
+  const severityBase: Record<ProposalSeverity, number> = {
+    critical: 88,
+    high: 76,
+    medium: 58,
+    low: 42,
+  };
+  const categoryWeight: Record<ProposalCategory, number> = {
+    security: 14,
+    bug: 10,
+    reliability: 9,
+    missing_capability: 7,
+    testing: 6,
+    performance: 5,
+    integration: 5,
+    architecture: 4,
+    dependency: 3,
+    ux: 3,
+    simplification: 1,
+    documentation: -4,
+  };
+  const riskPenalty: Record<ProposalSeverity, number> = {
+    critical: -8,
+    high: -5,
+    medium: -1,
+    low: 2,
+  };
+  const effortRaw = (input.effort ?? "").toLowerCase();
+  const effortBonus =
+    effortRaw.includes("xs") ? 6
+      : effortRaw.includes("s ") || effortRaw === "s" ? 3
+      : effortRaw.includes("xl") ? -6
+      : effortRaw.includes("l ") || effortRaw === "l" ? -3
+      : 0;
+  const targetCount = input.targetFiles?.length ?? 0;
+  const scopeBonus = targetCount === 0 ? -4 : targetCount <= 2 ? 3 : targetCount >= 6 ? -4 : 0;
+  const depPenalty = Math.min(8, (input.dependencies?.length ?? 0) * 2);
+  const verBonus = input.verificationMethod && input.verificationMethod.trim().length >= 8 ? 3 : -3;
+
+  const raw =
+    severityBase[input.severity] +
+    categoryWeight[input.category] +
+    riskPenalty[input.riskLevel] +
+    effortBonus +
+    scopeBonus -
+    depPenalty +
+    verBonus;
+  return Math.max(10, Math.min(99, Math.round(raw)));
+}
+
 export function buildCapabilityInventoryFromPaths(
   filePaths: Set<string>,
   options: { githubConfigured: boolean; geminiConfigured: boolean }
@@ -640,25 +710,35 @@ export function runDeterministicDetectors(
       }
     }
 
-    // TODO / FIXME / 501 Not Implemented detector
-    if (content && /TODO|FIXME|jsonNotImplemented\(/.test(content)) {
-      findings.push({
-        title: `Resolve unfinished stub or TODO in ${file.path.split("/").pop()}`,
-        category: "missing_capability",
-        severity: "medium",
-        riskLevel: "low",
-        problem: `${file.path} contains unfinished TODO/FIXME markers or 501 stub responses.`,
-        solution: "Implement the missing behavior or document the intentional boundary explicitly.",
-        benefits: "Reduces dead-end or incomplete workflows.",
-        riskAssessment: "Low-to-medium depending on impacted endpoint.",
-        effort: "M (2-4 hours)",
-        acceptanceCriteria: "Stub replaced with tested behavior or documented out-of-scope.",
-        verificationMethod: "Unit and integration test suite.",
-        priorityScore: 58,
-        impactScore: 66,
-        targetFiles: [file.path],
-        evidence: [{ marker_detected: true }],
+    // TODO / FIXME / 501 Not Implemented detector (skip test files and detector self-definitions)
+    if (content && !isTestFile) {
+      const hasRealStubMarker = content.split("\n").some((line) => {
+        const trimmed = line.trim();
+        // Skip regex literals/patterns describing detectors themselves
+        if (/\/.*TODO.*FIXME.*\//.test(trimmed)) return false;
+        if (/^\s*(?:\/\/|\/\*|\*|#).*\b(?:TODO|FIXME)\b\s*(?:[:(-]|$)/i.test(line)) return true;
+        if (/\bjsonNotImplemented\s*\(/.test(line) && !/function\s+jsonNotImplemented/.test(line)) return true;
+        return false;
       });
+      if (hasRealStubMarker) {
+        findings.push({
+          title: `Resolve unfinished stub or TODO in ${file.path.split("/").pop()}`,
+          category: "missing_capability",
+          severity: "medium",
+          riskLevel: "low",
+          problem: `${file.path} contains unfinished TODO/FIXME markers or 501 stub responses.`,
+          solution: "Implement the missing behavior or document the intentional boundary explicitly.",
+          benefits: "Reduces dead-end or incomplete workflows.",
+          riskAssessment: "Low-to-medium depending on impacted endpoint.",
+          effort: "M (2-4 hours)",
+          acceptanceCriteria: "Stub replaced with tested behavior or documented out-of-scope.",
+          verificationMethod: "Unit and integration test suite.",
+          priorityScore: 58,
+          impactScore: 66,
+          targetFiles: [file.path],
+          evidence: [{ marker_detected: true }],
+        });
+      }
     }
 
     // Route missing owner auth check detector
@@ -814,11 +894,39 @@ export async function analyzeRepositoryAndDiscover(
   let treeTruncated = false;
   let timedOut = false;
 
+  let discoveredTreePaths: string[] = [];
+  let skippedByReason: Record<string, number> = {};
+  let analyzerVersion: string | null = null;
+
   if (!options.files?.length && ghConfig.configured) {
+    // Boost files referenced by active/open proposals and rotate deferred candidates across cycles.
+    let activePriorityPaths: string[] = [];
+    let rotationCursor = 0;
+    try {
+      const activeProposals = await listProposals(env.DB, ownerId, { limit: 15 });
+      activePriorityPaths = Array.from(
+        new Set(
+          activeProposals
+            .filter((p) => !["verified", "rejected"].includes(p.status))
+            .flatMap((p) => p.target_files)
+        )
+      ).slice(0, 12);
+      const snapRow = await env.DB
+        .prepare(`SELECT COUNT(*) AS cnt FROM improvement_repo_snapshots WHERE owner_id = ?`)
+        .bind(ownerId)
+        .first<{ cnt: number }>();
+      rotationCursor = Number(snapRow?.cnt ?? 0) * 10;
+    } catch {
+      activePriorityPaths = [];
+      rotationCursor = 0;
+    }
+
     const client = new GitHubClient(env, fetchImpl);
     const inspection = await fetchAndInspectRepositorySources(env, ownerId, client, {
       repoName: ghConfig.repo ?? repoName,
       branchName,
+      priorityPaths: activePriorityPaths,
+      rotationCursor,
       extraSecrets: extraSecretsFromEnv(env),
     });
     sourceMode = "github";
@@ -826,6 +934,9 @@ export async function analyzeRepositoryAndDiscover(
     commitSha = inspection.commitSha;
     treeTruncated = inspection.treeTruncated;
     timedOut = inspection.timedOut;
+    discoveredTreePaths = inspection.discoveredTreePaths;
+    skippedByReason = inspection.skippedByReason;
+    analyzerVersion = inspection.analyzerVersion;
     inspectedFiles = inspection.inspectedFiles.map((f) => f.path);
     cachedFiles = inspection.cachedPaths;
     uninspectedFiles = inspection.uninspectedPaths;
@@ -860,9 +971,12 @@ export async function analyzeRepositoryAndDiscover(
   } else {
     inspectedFiles = manifestFiles.filter((f) => typeof f.content === "string").map((f) => f.path);
     uninspectedFiles = manifestFiles.filter((f) => typeof f.content !== "string").map((f) => f.path);
+    discoveredTreePaths = manifestFiles.map((f) => f.path);
   }
 
-  const filePaths = Array.from(new Set([...manifestFiles.map((f) => f.path), ...cachedFiles]));
+  const filePaths = Array.from(
+    new Set([...discoveredTreePaths, ...manifestFiles.map((f) => f.path), ...cachedFiles])
+  );
   const filePathSet = new Set(filePaths);
   const configuredFreeAiProviders = listProviderDescriptors(env).filter(
     (p) => p.configured && p.zero_cost_compatible
@@ -909,6 +1023,8 @@ export async function analyzeRepositoryAndDiscover(
     corrupted_cache_count: corruptedCachePaths.length,
     deleted_cache_count: deletedCachePaths.length,
     skipped_count: skippedCount,
+    skipped_by_reason: skippedByReason,
+    analyzer_version: analyzerVersion,
     tree_truncated: treeTruncated,
     timed_out: timedOut,
     inspected_files: inspectedFiles.slice(0, 50),
@@ -1048,8 +1164,15 @@ export async function analyzeRepositoryAndDiscover(
           effortEstimate: String(item.effort ?? "S (1-2 hours)"),
           acceptanceCriteria: String(item.acceptance_criteria ?? "All existing and new tests pass."),
           verificationMethod: String(item.verification_method ?? "Automated CI verification."),
-          priorityScore: severity === "high" ? 80 : 62,
-          impactScore: 70,
+          priorityScore: scoreImprovementPriority({
+            severity,
+            category,
+            riskLevel,
+            effort: String(item.effort ?? "S (1-2 hours)"),
+            targetFiles,
+            verificationMethod: String(item.verification_method ?? "Automated CI verification."),
+          }),
+          impactScore: Math.max(45, Math.min(96, scoreImprovementPriority({ severity, category, riskLevel: "low", targetFiles }))),
           targetFiles,
           requiresOwnerApproval: requiresOwnerApproval("code_proposal", riskLevel),
           sourceRef: `ai:${routed.routing.selected_provider}:${response.model}`,
@@ -2393,6 +2516,64 @@ export async function runMissionSchedulerStep(
       } else if (repair.outcome === "stopped_retry_limit" || repair.outcome === "blocked_policy") {
         await enqueueNext("learn", proposal.target_files);
         return pauseForGate(`Repair stopped (${repair.outcome}): ${repair.diagnosis}`);
+      } else if (repair.outcome === "non_code_failure") {
+        const failureCat = repair.failureRootCause?.category ?? "external_service";
+        const isTransient = failureCat === "external_service" || failureCat === "network";
+        if (!isTransient) {
+          return pauseForGate(`Repair blocked by non-code failure (${failureCat}): ${repair.diagnosis}`);
+        }
+        const exhausted = task.attempt_count >= task.max_attempts;
+        if (exhausted) {
+          const msg = `Transient CI/service failure (${failureCat}) persisted after ${task.attempt_count} attempt(s): ${repair.diagnosis}`;
+          await env.DB
+            .prepare(
+              `UPDATE improvement_tasks
+               SET status = 'failed_exhausted', lease_owner = NULL, locked_until = NULL,
+                   last_error = ?, checkpoint_json = ?, updated_at = ?
+               WHERE id = ? AND owner_id = ?`
+            )
+            .bind(
+              msg,
+              JSON.stringify({ stage: "repair", outcome: repair.outcome, failure_category: failureCat, blocker_class: "blocked_transient_exhausted" }),
+              now,
+              task.id,
+              ownerId
+            )
+            .run();
+          await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+          await setMissionStatus(env.DB, ownerId, missionId, "paused", msg, now);
+          return {
+            status: "failed_exhausted",
+            taskId: task.id,
+            proposalId: task.proposal_id,
+            conflictFiles: [],
+            message: msg,
+          };
+        }
+        const backoffMs = Math.min(30 * 60_000, 60_000 * Math.pow(2, Math.max(0, task.attempt_count - 1)));
+        await env.DB
+          .prepare(
+            `UPDATE improvement_tasks
+             SET status = 'retry_scheduled', lease_owner = NULL, locked_until = NULL,
+                 next_retry_at = ?, checkpoint_json = ?, updated_at = ?
+             WHERE id = ? AND owner_id = ?`
+          )
+          .bind(
+            now + backoffMs,
+            JSON.stringify({ stage: "repair", outcome: repair.outcome, failure_category: failureCat, backoff_ms: backoffMs, diagnosis: repair.diagnosis }),
+            now,
+            task.id,
+            ownerId
+          )
+          .run();
+        await decrementMissionActiveCount(env.DB, ownerId, missionId, now);
+        return {
+          status: "retry_scheduled",
+          taskId: task.id,
+          proposalId: task.proposal_id,
+          conflictFiles: [],
+          message: `Transient ${failureCat} failure; retry scheduled with ${Math.round(backoffMs / 1000)}s backoff.`,
+        };
       } else {
         // CI still pending / missing / indeterminate -> schedule retry or pause honestly (never mark completed!)
         const exhausted = task.attempt_count >= task.max_attempts;
@@ -2525,6 +2706,10 @@ export async function runMissionSchedulerStep(
     const providerQuotaLimited =
       err instanceof ProviderError &&
       (err.code === "AI_RATE_LIMITED" || err.code === "AI_QUOTA_EXHAUSTED");
+    const transientNetworkOrServiceError =
+      !providerQuotaLimited &&
+      (/\b(?:429|502|503|504|ETIMEDOUT|ECONNRESET|EAI_AGAIN|fetch failed|network|timeout|rate limit)\b/i.test(safeError) ||
+        (err instanceof GitHubIntegrationError && (err.statusCode === 429 || err.statusCode >= 500)));
     // Provider quotas are temporary availability limits, not failed code attempts.
     // Preserve the task and checkpoint it for the next scheduled tick; never hot-loop.
     const retryAfterMs =
@@ -2532,10 +2717,16 @@ export async function runMissionSchedulerStep(
         ? Math.max(60_000, err.options.retryAfterSeconds * 1_000)
         : 5 * 60_000;
     const quotaCooldownMs = Math.min(6 * 60 * 60_000, retryAfterMs);
+    const expBackoffMs = Math.min(30 * 60_000, 30_000 * Math.pow(2, Math.max(0, task.attempt_count - 1)));
+    const errorClass = providerQuotaLimited
+      ? "provider_quota"
+      : transientNetworkOrServiceError
+        ? "transient_network_or_service"
+        : "execution_error";
     const exhausted = !providerQuotaLimited && task.attempt_count >= task.max_attempts;
     const nextRetryAt = providerQuotaLimited
       ? now + quotaCooldownMs
-      : exhausted ? null : now + 30_000;
+      : exhausted ? null : now + expBackoffMs;
     await env.DB
       .prepare(
         `UPDATE improvement_tasks
@@ -2551,8 +2742,10 @@ export async function runMissionSchedulerStep(
         nextRetryAt,
         JSON.stringify({
           stage: task.task_type,
+          error_class: errorClass,
           deferred_for_provider_quota: providerQuotaLimited,
           provider_error_code: providerQuotaLimited && err instanceof ProviderError ? err.code : null,
+          backoff_ms: providerQuotaLimited ? quotaCooldownMs : exhausted ? null : expBackoffMs,
           cooldown_until: nextRetryAt,
           retry_after_seconds: providerQuotaLimited && err instanceof ProviderError
             ? err.options?.retryAfterSeconds ?? null

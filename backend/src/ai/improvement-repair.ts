@@ -667,7 +667,12 @@ export async function diagnoseAndRepairProposalFromCi(
   const detail = await getProposalDetail(env.DB, ownerId, proposalId);
   const limits = getSelfImprovementLimits(env);
   const maxRetries = options?.maxRetries ?? limits.maxRetries;
-  const priorAttempts = (detail?.repair_attempts ?? []).length;
+  const allRepairAttempts = detail?.repair_attempts ?? [];
+  const codeRepairAttempts = allRepairAttempts.filter(
+    (r) => String(r.outcome ?? "") !== "blocked_policy"
+  );
+  const nonCodeAttemptCount = allRepairAttempts.length - codeRepairAttempts.length;
+  const priorAttempts = codeRepairAttempts.length;
   const attemptNumber = priorAttempts + 1;
 
   const latestChange = detail?.code_changes[0] as Record<string, unknown> | undefined;
@@ -827,7 +832,7 @@ export async function diagnoseAndRepairProposalFromCi(
       proposalId,
       taskId: options?.taskId ?? null,
       testRunId,
-      attemptNumber,
+      attemptNumber: Math.max(1, nonCodeAttemptCount + 1),
       diagnosis,
       proposedFix: `Skipped automated code patch: "${rootCause.category}" cannot be fixed by modifying source code.`,
       outcome: "blocked_policy",
@@ -844,7 +849,7 @@ export async function diagnoseAndRepairProposalFromCi(
     });
     return {
       outcome: "non_code_failure",
-      attemptNumber,
+      attemptNumber: priorAttempts,
       maxRetries,
       diagnosis,
       repairAttemptId,
@@ -860,40 +865,42 @@ export async function diagnoseAndRepairProposalFromCi(
     };
   }
 
-  // If a prior committed repair hypothesis is still awaiting verification and CI failed again,
-  // record it honestly as a FAILED strategy fingerprint so the next attempt suppresses it.
-  try {
-    const pendingRes = await env.DB
-      .prepare(
-        `SELECT id, title, evidence_json FROM improvement_learning_records
-         WHERE owner_id = ? AND proposal_id = ? AND record_type = 'lesson'
-         ORDER BY created_at DESC LIMIT 10`
-      )
-      .bind(ownerId, proposalId)
-      .all<{ id: string; title: string; evidence_json: string }>();
-    const alreadyFailedSet = new Set(await listFailedRepairStrategyFingerprints(env.DB, ownerId, proposalId));
-    for (const row of pendingRes.results) {
-      const ev = JSON.parse(row.evidence_json || "{}") as Record<string, unknown>;
-      const fp = typeof ev.strategy_fingerprint === "string" ? ev.strategy_fingerprint : "";
-      if (fp && ev.strategy_status === "pending_ci_verification" && !alreadyFailedSet.has(fp)) {
-        await insertLearningRecord(env.DB, {
-          ownerId,
-          proposalId,
-          recordType: "failure",
-          epistemicStatus: "failed_assumption",
-          title: `Failed repair strategy: ${row.title.replace(/^Repair strategy applied:\s*/i, "")}`,
-          summary: `CI still failed (${rootCause.category}) after applying this strategy; suppressing from future retries.`,
-          referencedFiles: proposal.target_files,
-          strategyFingerprint: fp,
-          strategyOutcome: "failed",
-          supersedesId: row.id,
-          confidence: 0.9,
-        });
-        alreadyFailedSet.add(fp);
+  // If a prior committed repair hypothesis is still awaiting verification and CI failed again
+  // (NOT pre-existing on base), record it honestly as a FAILED strategy fingerprint so the next attempt suppresses it.
+  if (failureOrigin?.origin !== "pre_existing_on_base") {
+    try {
+      const pendingRes = await env.DB
+        .prepare(
+          `SELECT id, title, evidence_json FROM improvement_learning_records
+           WHERE owner_id = ? AND proposal_id = ? AND record_type = 'lesson'
+           ORDER BY created_at DESC LIMIT 10`
+        )
+        .bind(ownerId, proposalId)
+        .all<{ id: string; title: string; evidence_json: string }>();
+      const alreadyFailedSet = new Set(await listFailedRepairStrategyFingerprints(env.DB, ownerId, proposalId));
+      for (const row of pendingRes.results) {
+        const ev = JSON.parse(row.evidence_json || "{}") as Record<string, unknown>;
+        const fp = typeof ev.strategy_fingerprint === "string" ? ev.strategy_fingerprint : "";
+        if (fp && ev.strategy_status === "pending_ci_verification" && !alreadyFailedSet.has(fp)) {
+          await insertLearningRecord(env.DB, {
+            ownerId,
+            proposalId,
+            recordType: "failure",
+            epistemicStatus: "failed_assumption",
+            title: `Failed repair strategy: ${row.title.replace(/^Repair strategy applied:\s*/i, "")}`,
+            summary: `CI still failed (${rootCause.category}) after applying this strategy; suppressing from future retries.`,
+            referencedFiles: proposal.target_files,
+            strategyFingerprint: fp,
+            strategyOutcome: "failed",
+            supersedesId: row.id,
+            confidence: 0.9,
+          });
+          alreadyFailedSet.add(fp);
+        }
       }
+    } catch {
+      // Non-fatal
     }
-  } catch {
-    // Non-fatal
   }
 
   // Generate competing hypotheses & suppress strategies that already failed for this failure class
@@ -1007,8 +1014,8 @@ export async function diagnoseAndRepairProposalFromCi(
       relevantPaths.length > 0
         ? await client.readFilesBounded(relevantPaths, capturedBranchHeadSha, {
             maxFiles: 6,
-            maxBytesPerFile: 32_000,
-            maxTotalBytes: 120_000,
+            maxBytesPerFile: 80_000,
+            maxTotalBytes: 200_000,
             extraSecrets: extraSecretsFromEnv(env),
           })
         : { files: [], skipped: [], totalBytes: 0 };
@@ -1079,8 +1086,8 @@ export async function diagnoseAndRepairProposalFromCi(
     if (missingOrigPaths.length > 0) {
       const extraFetched = await client.readFilesBounded(missingOrigPaths, capturedBranchHeadSha, {
         maxFiles: 6,
-        maxBytesPerFile: 32_000,
-        maxTotalBytes: 120_000,
+        maxBytesPerFile: 80_000,
+        maxTotalBytes: 200_000,
         extraSecrets: extraSecretsFromEnv(env),
       });
       for (const f of extraFetched.files) {
