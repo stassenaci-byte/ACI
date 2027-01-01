@@ -98,6 +98,22 @@ test("Presigned R2 upload, metadata head verification, streaming download, and r
   const badSizeBody = (await badSizeRes.json()) as { code: string };
   assert.equal(badSizeBody.code, "UPLOAD_SIZE_MISMATCH");
 
+  // Verify mismatched content-length / body length handling during upload
+  const headerMismatchRes = await handleWorkerRequest(
+    new Request(presign.upload_url, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "text/markdown",
+        "Content-Length": String(payloadBytes.byteLength + 100),
+      },
+      body: payloadBytes,
+    }),
+    env
+  );
+  assert.equal(headerMismatchRes.status, 400);
+  const headerMismatchBody = (await headerMismatchRes.json()) as { code: string };
+  assert.equal(headerMismatchBody.code, "UPLOAD_SIZE_MISMATCH");
+
   // Re-presign cleanly after failed attempt marked pending slot as failed
   const presignRes2 = await handleWorkerRequest(
     new Request("https://aci-test.stassenaci.workers.dev/v1/files/presign", {
