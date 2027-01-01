@@ -148,6 +148,7 @@ private fun RenderSingleVisualBlock(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RichTextBlockView(
     block: RichTextBlock,
