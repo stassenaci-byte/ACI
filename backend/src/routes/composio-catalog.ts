@@ -32,8 +32,34 @@ import {
 
 function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
   if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new Response(
+      JSON.stringify({
+        error: "INVALID_INTEGER",
+        code: "INVALID_INTEGER",
+        message: `Query parameter must be a valid positive integer between ${min} and ${max}.`,
+      }),
+      {
+        status: 400,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      }
+    );
+  }
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new Response(
+      JSON.stringify({
+        error: "INVALID_INTEGER_RANGE",
+        code: "INVALID_INTEGER_RANGE",
+        message: `Query parameter must be within the range [${min}, ${max}].`,
+      }),
+      {
+        status: 400,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      }
+    );
+  }
+  return parsed;
 }
 
 export async function handleComposioStatus(ctx: RouteContext): Promise<Response> {
@@ -132,8 +158,15 @@ export async function handleListComposioToolkits(ctx: RouteContext): Promise<Res
   const search = url.searchParams.get("search") ?? undefined;
   const category = url.searchParams.get("category") ?? undefined;
   const includeDeprecated = url.searchParams.get("include_deprecated") === "true";
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
-  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  let limit: number;
+  let offset: number;
+  try {
+    limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+    offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  } catch (res) {
+    if (res instanceof Response) return res;
+    throw res;
+  }
 
   const [page, accounts] = await Promise.all([
     searchToolkits(ctx.env.DB, { search, category, includeDeprecated, limit, offset }),
@@ -178,8 +211,15 @@ export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Respo
 
   const url = new URL(ctx.request.url);
   const search = url.searchParams.get("search") ?? undefined;
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
-  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  let limit: number;
+  let offset: number;
+  try {
+    limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
+    offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  } catch (res) {
+    if (res instanceof Response) return res;
+    throw res;
+  }
 
   const [detail, accounts] = await Promise.all([
     getToolkitWithTools(ctx.env.DB, slug, { search, limit, offset }),
@@ -490,7 +530,13 @@ export async function handleListComposioAudit(ctx: RouteContext): Promise<Respon
   if (!auth.ok) return auth.response;
 
   const url = new URL(ctx.request.url);
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+  let limit: number;
+  try {
+    limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+  } catch (res) {
+    if (res instanceof Response) return res;
+    throw res;
+  }
   const items = await listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit);
   return jsonOk({ items, total: items.length });
 }
