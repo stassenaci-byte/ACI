@@ -71,21 +71,14 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     }
   }
 
-  const rawApproved = parsed.data.approved_step_ids;
-  if (rawApproved !== undefined && (!Array.isArray(rawApproved) || rawApproved.some((id) => typeof id !== "string"))) {
-    return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array of strings.");
+  try {
+    const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
+      objective,
+      steps: rawSteps,
+      approved_step_ids: parsed.data.approved_step_ids,
+    });
+    return jsonOk(result);
+  } catch (err: any) {
+    return jsonError(500, "COGNITIVE_EXECUTION_ERROR", err?.message ?? "Unknown cognitive execution error");
   }
-
-  const result = await executeEcosystemGoal(ctx.env, {
-    ownerId: auth.owner.ownerId,
-    objective,
-    steps: rawSteps,
-    approvedStepIds: rawApproved,
-  });
-
-  if (!result.ok) {
-    return jsonError(500, "COGNITIVE_EXECUTION_FAILED", result.error);
-  }
-
-  return jsonOk(result.data);
 }
