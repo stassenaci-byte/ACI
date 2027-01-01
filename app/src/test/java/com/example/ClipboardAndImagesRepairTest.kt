@@ -190,9 +190,13 @@ class ClipboardAndImagesRepairTest {
         assertTrue(feedbackMessages.any { it.contains("Copied", ignoreCase = true) })
         composeRule.onNodeWithText("Copied").assertIsDisplayed()
 
+        // Scroll back to the response text before long-pressing it.
+        composeRule.onNodeWithTag("chat_message_list")
+            .performScrollToNode(hasTestTag("response_text"))
         // Long-pressing the assistant text itself must also copy the full response.
         manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
         composeRule.onNodeWithTag("response_text")
+            .assertIsDisplayed()
             .performTouchInput {
                 down(center)
                 advanceEventTime(1_000)
