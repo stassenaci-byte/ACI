@@ -81,8 +81,8 @@ export function evaluateResponseQuality(input: {
   }
 
   if (PLACEHOLDER_RE.test(reply)) {
-    completenessScore -= 25;
-    riskScore += 20;
+    completenessScore -= 30;
+    riskScore += 25;
     flags.push("unresolved_placeholder");
     issues.push("Response contains unresolved placeholder markers (TODO/TBD/placeholder).");
   }
