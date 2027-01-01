@@ -43,6 +43,12 @@ export async function dispatchGeneratedAndroidBuild(
     return { queued: false, workflowUrl, reason: "GitHub Actions dispatch is not configured (GITHUB_REPO and ACI_GH_TOKEN/GITHUB_TOKEN are required)." };
   }
 
+  // The workflow independently rejects decoded ZIPs above 40 KB. Enforce the same
+  // bound before dispatch so an accepted dispatch cannot predictably fail extraction.
+  if (params.archiveBytes.byteLength > 40_000) {
+    return { queued: false, workflowUrl, reason: "Generated source archive exceeds the 40 KB Android workflow input limit; source archive remains available for download." };
+  }
+
   const encoded = encodeBase64(params.archiveBytes);
   if (encoded.length > 55_000) {
     return { queued: false, workflowUrl, reason: "Generated source archive exceeds the safe GitHub workflow-dispatch input limit; source archive remains available for download." };
