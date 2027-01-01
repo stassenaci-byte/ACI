@@ -54,10 +54,10 @@ test("Android build status reports verified success without claiming an APK is d
       }), { status: 200 });
     }
     return new Response(JSON.stringify({
-      artifacts: [{
-        name: "ACI-Android-demo-creation-456",
-        expired: false,
-      }],
+      artifacts: [
+        { name: "ACI-Android-demo-other-creation", expired: false },
+        { name: "ACI-Android-demo-creation-456", expired: false },
+      ],
     }), { status: 200 });
   }) as typeof fetch;
 
