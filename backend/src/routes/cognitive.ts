@@ -35,6 +35,14 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
   if (!rate || rate.request_count > 30) {
+    console.warn(
+      JSON.stringify({
+        event: "COGNITIVE_RATE_LIMIT_EXCEEDED",
+        owner_id: auth.owner.ownerId,
+        request_count: rate?.request_count ?? null,
+        timestamp: new Date().toISOString(),
+      })
+    );
     return jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
