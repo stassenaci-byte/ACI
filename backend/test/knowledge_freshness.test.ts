@@ -10,6 +10,7 @@ import {
   retrieveLiveKnowledge,
   selectSourcesForQuery,
   shouldAllowSourceOverwrite,
+  shouldRetrieveLiveKnowledgeForChat,
 } from "../src/ai/knowledge-freshness.js";
 import {
   getRecentRetrievalFailureStats,
@@ -59,6 +60,7 @@ test("dynamic UTC clock replaces any hardcoded March 2026 cutoff in /v1/ai/confi
   assert.ok(instruction.includes("Personal memory / project knowledge"));
   assert.ok(instruction.includes("General learned model knowledge"));
   assert.ok(instruction.includes("Unverified claims"));
+  assert.ok(instruction.includes("no live source was verified"));
 
   const { env } = createTestEnv({
     GEMINI_API_KEY: "AIzaSy-test-key-freshness-config-1234567890",
@@ -104,6 +106,23 @@ test("all knowledge freshness endpoints reject unauthenticated callers with 401"
     const res = await handleWorkerRequest(req, env);
     assert.equal(res.status, 401, `${req.method} ${req.url} must require owner auth`);
   }
+});
+
+test("chat retrieval trigger includes factual, explanatory, comparison, and research prompts but skips casual conversation", () => {
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("What is photosynthesis?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Who is Ada Lovelace?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Explain binary search recursion"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("How does recursion work?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Why does the moon have phases?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Where is the Okavango Delta?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("History of Namibia"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Research on solar desalination"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Compare solar and wind power"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("What is the latest Kotlin release?"), true);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("What do you think about this idea?"), false);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Hello, how are you?"), false);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat("Write a short poem about rain"), false);
+  assert.equal(shouldRetrieveLiveKnowledgeForChat(""), false);
 });
 
 test("freshness status calculation and time-sensitive query detection classify accurately", () => {

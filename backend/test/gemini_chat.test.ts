@@ -206,6 +206,92 @@ test("AI config and Gemini fail closed without exposing GEMINI_API_KEY, enforce 
   assert.equal(historyJson.turns.length, 4);
 });
 
+test("factual chat questions trigger bounded live retrieval and disclose when sources are unavailable", async () => {
+  const { env } = createTestEnv({
+    GEMINI_API_KEY: "test-gemini-key",
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+  });
+  const token = await bootstrapOwner(env);
+  const requestedUrls: string[] = [];
+  const res = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/chat/turns", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Explain binary search recursion" }),
+    }),
+    env,
+    async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Binary search halves a sorted search interval at each step." }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 12, totalTokenCount: 32 },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("mock upstream unavailable", { status: 503 });
+    }
+  );
+
+  assert.equal(res.status, 200);
+  const body = await res.json() as {
+    knowledge_attribution?: {
+      live_retrieval_attempted?: boolean;
+      live_retrieval_trigger?: string;
+      live_source_count?: number;
+      live_retrieval_disclosure?: string | null;
+    };
+    warnings?: string[];
+  };
+  assert.ok(requestedUrls.some((url) => url.includes("en.wikipedia.org")));
+  assert.ok(requestedUrls.some((url) => url.includes("www.wikidata.org")));
+  assert.equal(body.knowledge_attribution?.live_retrieval_attempted, true);
+  assert.equal(body.knowledge_attribution?.live_retrieval_trigger, "explicit_factual_or_research");
+  assert.equal(body.knowledge_attribution?.live_source_count, 0);
+  assert.ok(body.warnings?.some((warning) => warning.includes("Live retrieval unavailable/empty")));
+});
+
+test("explicit factual retrieval opt-out is accurately attributed and makes no source requests", async () => {
+  const { env } = createTestEnv({
+    GEMINI_API_KEY: "test-gemini-key",
+    GEMINI_MODEL: "gemini-3.5-flash-lite",
+  });
+  const token = await bootstrapOwner(env);
+  const requestedUrls: string[] = [];
+  const res = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/chat/turns", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "What is binary search?", auto_live_retrieval: false }),
+    }),
+    env,
+    async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+      if (!url.includes("generativelanguage.googleapis.com")) {
+        throw new Error(`Unexpected live retrieval request: ${url}`);
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "Binary search finds an item in sorted data by repeatedly halving the search interval." }] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 16, candidatesTokenCount: 16, totalTokenCount: 32 },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+  );
+
+  assert.equal(res.status, 200);
+  const body = await res.json() as {
+    knowledge_attribution?: {
+      live_retrieval_attempted?: boolean;
+      live_retrieval_trigger?: string;
+      live_source_count?: number;
+    };
+  };
+  assert.equal(requestedUrls.length, 1);
+  assert.equal(body.knowledge_attribution?.live_retrieval_attempted, false);
+  assert.equal(body.knowledge_attribution?.live_retrieval_trigger, "disabled_by_request");
+  assert.equal(body.knowledge_attribution?.live_source_count, 0);
+});
+
 test("Gemini supports structured JSON output, SSE streaming, Drive grounding citations, creations, and saving back to Drive", async () => {
   const { env } = createTestEnv({
     GEMINI_API_KEY: "test-gemini-key",

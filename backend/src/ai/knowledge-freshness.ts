@@ -228,6 +228,20 @@ export function detectTimeSensitiveQuery(query: string): boolean {
   return TIME_SENSITIVE_RE.test(query.trim());
 }
 
+/**
+ * Live retrieval is useful for explicit factual/research requests even when
+ * they are not time-sensitive. Keep casual conversation and open-ended
+ * preference/opinion prompts on the low-latency model-knowledge path.
+ */
+const EXPLICIT_EVIDENCE_QUERY_RE =
+  /\b(?:who\s+is|who\s+was|what\s+is|what\s+are|what\s+was|what\s+were|explain|define|definition\s+of|meaning\s+of|history\s+of|background\s+of|overview\s+of|tell\s+me\s+about|how\s+does\s+.{2,80}\s+work|how\s+do\s+.{2,80}\s+work|why\s+does|why\s+did|when\s+was|where\s+is|research\s+(?:on|about)|compare\s+.{2,80}\s+(?:with|and|versus|vs\.?)|difference\s+between|facts\s+about)\b/i;
+
+export function shouldRetrieveLiveKnowledgeForChat(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+  return detectTimeSensitiveQuery(trimmed) || EXPLICIT_EVIDENCE_QUERY_RE.test(trimmed);
+}
+
 export function computeFreshnessStatus(params: {
   verificationStatus?: string | null;
   lastVerifiedAt?: number | null;
@@ -308,6 +322,7 @@ export function buildKnowledgeAwareSystemInstruction(params: {
     "2. Personal memory / project knowledge stored in ACI's knowledge base (note verification state).",
     "3. General learned model knowledge (which may predate today's date when not live-retrieved).",
     "4. Unverified claims or unavailable live checks (disclose honestly when no live source was reached).",
+    "For an explicit factual, explanatory, or research question, use attached retrieved records when available. If retrieval was not attempted, failed, or returned no usable items, answer only from general model knowledge where appropriate and clearly say that no live source was verified; do not invent citations or imply the answer was independently checked.",
     "CRITICAL PROVENANCE RULE: Never invent, infer, substitute, or add a source name, URL, title, publication, reliability score, retrieval, or failure that is not explicitly present in the supplied live retrieval records. Cite a publisher only when that exact source appears as a retrieved item in this turn.",
     "Report three separate counts: retrieved item records, distinct source IDs represented among those items, and retrieval attempts. Never conflate them. Do not count sources mentioned in the user's question or known only from model training. Do not claim a source was attempted or failed unless a matching attempt record is supplied.",
     "A successful HTTP retrieval proves only that content was fetched. It does NOT independently verify factual accuracy. Treat encyclopedia summaries and public discussions as unverified unless independent source records support the same specific claim.",
