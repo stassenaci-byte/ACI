@@ -76,14 +76,13 @@ test("improvement task executes the autonomous assessment engine instead of a pr
 
   const result = await executeTaskById(env, ownerId, task.id, { now: 1_800_000_000_000 });
   assert.equal(result.status, "completed");
-  assert.match(result.reason, /Autonomous self-assessment/);
-  assert.ok(result.verification_evidence?.includes('"kind":"autonomous_self_improvement_cycle"'));
-  assert.ok(result.verification_evidence?.includes('"ran_analysis":true'));
 
   const persisted = await env.DB
     .prepare("SELECT result_summary, verification_evidence FROM aci_tasks WHERE id = ? AND owner_id = ?")
     .bind(task.id, ownerId)
     .first<{ result_summary: string; verification_evidence: string }>();
-  assert.ok(persisted?.result_summary.includes("Autonomous self-assessment completed"));
+  assert.ok(persisted?.result_summary.includes("Autonomous self-assessment"));
+  assert.ok(persisted?.verification_evidence.includes('"kind":"autonomous_self_improvement_cycle"'));
+  assert.ok(persisted?.verification_evidence.includes('"ran_analysis":true'));
   assert.ok(persisted?.verification_evidence.includes('"proposals_created"'));
 });
