@@ -50,11 +50,47 @@ object VisualBlockParser {
         var blockSeq = 0
         fun nextId(prefix: String): String = "${prefix}_${blockSeq++}"
 
+        fun appendRetrievedImages() {
+            if (retrievedImages.isEmpty()) return
+            val seenUrls = blocks.filterIsInstance<ImageGalleryBlock>()
+                .flatMap { it.images }
+                .mapNotNull { it.originalUrl }
+                .toMutableSet()
+            val items = retrievedImages.mapNotNull { image ->
+                val original = ImageUrlSafety.normalizeSafeHttpsUrl(image.originalUrl)
+                    ?: return@mapNotNull null
+                if (!seenUrls.add(original)) return@mapNotNull null
+                val thumbnail = ImageUrlSafety.normalizeSafeHttpsUrl(image.thumbnailUrl) ?: original
+                VisualImageItem(
+                    id = image.id.ifBlank { nextId("retrieved_img") },
+                    thumbnailUrl = thumbnail,
+                    originalUrl = original,
+                    sourcePageUrl = ImageUrlSafety.normalizeSafeHttpsUrl(image.sourcePageUrl),
+                    title = image.title.ifBlank { "Retrieved image" },
+                    caption = null,
+                    provider = image.provider,
+                    license = image.license,
+                    attribution = image.attribution
+                )
+            }
+            if (items.isNotEmpty()) {
+                blocks.add(
+                    ImageGalleryBlock(
+                        id = nextId("retrieved_gallery"),
+                        images = items,
+                        title = "Retrieved images",
+                        layout = if (items.size > 1) ImageLayoutMode.GALLERY else ImageLayoutMode.SINGLE
+                    )
+                )
+            }
+        }
+
         // Attempt full structured JSON envelope first (e.g., provider structured output or movie report).
         if (raw.startsWith("{") && raw.endsWith("}")) {
             val structured = tryParseRootJson(raw, ::nextId)
             if (structured != null && structured.isNotEmpty()) {
                 blocks.addAll(structured)
+                appendRetrievedImages()
                 return VisualParseResult(
                     blocks = blocks,
                     hasVisualElements = blocks.any { it !is RichTextBlock },
@@ -304,7 +340,8 @@ object VisualBlockParser {
             )
         }
 
-        val hasVisual = blocks.any { it !is RichTextBlock } || retrievedImages.isNotEmpty()
+        appendRetrievedImages()
+        val hasVisual = blocks.any { it !is RichTextBlock }
         return VisualParseResult(
             blocks = blocks,
             hasVisualElements = hasVisual,

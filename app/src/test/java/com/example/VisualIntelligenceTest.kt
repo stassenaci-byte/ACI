@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.example.core.model.ChatRetrievedImage
 import com.example.core.model.ChatSourceCitation
 import com.example.ui.theme.AciTheme
 import com.example.ui.visual.AudioBlock
@@ -207,7 +208,35 @@ class VisualIntelligenceTest {
     }
 
     @Test
-    fun `8 mermaid-compatible diagrams parse flowchart, sequence, ER, UML, and mindmap`() {
+    fun `8 retrieved images from the chat API become visible gallery blocks with source metadata`() {
+        val image = ChatRetrievedImage(
+            id = "nasa-earth-1",
+            title = "Earth from Space",
+            thumbnailUrl = "https://images.example.org/earth-thumb.jpg",
+            originalUrl = "https://images.example.org/earth.jpg",
+            sourcePageUrl = "https://images.example.org/earth",
+            provider = "nasa",
+            license = "Public domain",
+            attribution = "NASA"
+        )
+
+        val result = VisualBlockParser.parseResponse(
+            content = "Here is the requested image.",
+            retrievedImages = listOf(image, image.copy(id = "duplicate-earth"))
+        )
+        val gallery = result.blocks.filterIsInstance<ImageGalleryBlock>().single()
+        assertEquals("Retrieved images", gallery.title)
+        assertEquals(1, gallery.images.size)
+        assertEquals("https://images.example.org/earth.jpg", gallery.images.single().originalUrl)
+        assertEquals("https://images.example.org/earth-thumb.jpg", gallery.images.single().thumbnailUrl)
+        assertEquals("https://images.example.org/earth", gallery.images.single().sourcePageUrl)
+        assertEquals("NASA", gallery.images.single().attribution)
+        assertEquals("Public domain", gallery.images.single().license)
+        assertTrue(result.hasVisualElements)
+    }
+
+    @Test
+    fun `9 mermaid-compatible diagrams parse flowchart, sequence, ER, UML, and mindmap`() {
         val seq = VisualBlockParser.parseMermaidDiagram(
             id = "d1",
             source = """

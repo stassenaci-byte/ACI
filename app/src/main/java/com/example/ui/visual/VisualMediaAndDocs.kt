@@ -54,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -183,6 +185,7 @@ private fun VisualImageTile(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val uriHandler = LocalUriHandler.current
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -245,6 +248,14 @@ private fun VisualImageTile(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    item.sourcePageUrl?.let { sourceUrl ->
+                        TextButton(
+                            onClick = { runCatching { uriHandler.openUri(sourceUrl) } },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("View original source")
+                        }
                     }
                 }
             }

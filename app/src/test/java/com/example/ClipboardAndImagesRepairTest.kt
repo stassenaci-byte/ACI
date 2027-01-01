@@ -7,13 +7,16 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -178,6 +181,7 @@ class ClipboardAndImagesRepairTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_list")
             .performScrollToNode(hasTestTag("copy_response_button"))
+            .performTouchInput { swipeUp() }
         composeRule.onNodeWithTag("copy_response_button")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
@@ -188,14 +192,14 @@ class ClipboardAndImagesRepairTest {
         assertTrue(feedbackMessages.any { it.contains("Copied", ignoreCase = true) })
         composeRule.onNodeWithText("Copied").assertIsDisplayed()
 
+        // Scroll back to the response text before long-pressing it.
+        // Scroll the exact prose Text node into view before long-pressing it.
         // Long-pressing the assistant text itself must also copy the full response.
         manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
-        composeRule.onNodeWithTag("response_text")
-            .performTouchInput {
-                down(center)
-                advanceEventTime(1_000)
-                up()
-            }
+        composeRule.onNodeWithTag("response_text_content", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals(replyText, manager.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString())
         assertTrue(feedbackMessages.any { it.contains("Response copied", ignoreCase = true) })
@@ -204,7 +208,7 @@ class ClipboardAndImagesRepairTest {
         composeRule.onNodeWithTag("chat_message_list")
             .performScrollToNode(hasTestTag("chat_retrieved_images_row"))
         composeRule.onNodeWithTag("chat_retrieved_images_row")
-            .performScrollToIndex(1)
+            .performScrollToIndex(0)
         composeRule.onNodeWithTag("chat_image_unsafe_1_blocked", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("Blocked HTTP Image").assertExists()
     }
