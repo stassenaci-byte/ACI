@@ -1118,17 +1118,30 @@ export async function recordExecutionAudit(
 export async function listExecutionAudits(
   db: D1Database,
   ownerId: string,
-  limit = 30
+  limit = 30,
+  offset = 0
 ): Promise<ComposioExecutionAuditRecord[]> {
-  const safeLimit = Math.min(100, Math.max(1, limit));
+  const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
+  const safeOffset = Math.min(100_000, Math.max(0, Math.trunc(offset)));
   const result = await db
     .prepare(
       `SELECT * FROM composio_execution_audit
        WHERE owner_id = ?
-       ORDER BY created_at DESC
-       LIMIT ?`
+       ORDER BY created_at DESC, id DESC
+       LIMIT ? OFFSET ?`
     )
-    .bind(ownerId, safeLimit)
+    .bind(ownerId, safeLimit, safeOffset)
     .all<Record<string, unknown>>();
   return (result.results ?? []).map(mapAuditRow);
+}
+
+export async function countExecutionAudits(
+  db: D1Database,
+  ownerId: string
+): Promise<number> {
+  const result = await db
+    .prepare("SELECT COUNT(*) AS total FROM composio_execution_audit WHERE owner_id = ?")
+    .bind(ownerId)
+    .first<{ total: number }>();
+  return Number(result?.total ?? 0);
 }

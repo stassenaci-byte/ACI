@@ -9,6 +9,7 @@ import {
 import { listEcosystemEngineDescriptors } from "../src/ai/cognitive-ecosystem.js";
 import {
   classifyComposioToolRisk,
+  countExecutionAudits,
   listExecutionAudits,
   upsertConnectedAccountRecord,
 } from "../src/db/composio.js";
@@ -399,6 +400,21 @@ test("discovery, schema validation, ownership check, approval gate, and secret-f
   assert.equal(okExec.code, "OK");
 
   const audits = await listExecutionAudits(env.DB, ownerId, 20);
+  const totalAudits = await countExecutionAudits(env.DB, ownerId);
+  const firstPage = await listExecutionAudits(env.DB, ownerId, 2, 0);
+  const secondPage = await listExecutionAudits(env.DB, ownerId, 2, 2);
+  assert.equal(totalAudits, audits.length);
+  assert.equal(firstPage.length, 2);
+  assert.equal(secondPage.length, Math.min(2, Math.max(0, totalAudits - 2)));
+  assert.deepEqual(
+    firstPage.map((audit) => audit.id),
+    audits.slice(0, 2).map((audit) => audit.id)
+  );
+  assert.deepEqual(
+    secondPage.map((audit) => audit.id),
+    audits.slice(2, 4).map((audit) => audit.id)
+  );
+  assert.ok(firstPage.every((audit) => !secondPage.some((next) => next.id === audit.id)));
   const serialized = JSON.stringify(audits);
   assert.ok(!serialized.includes(FAKE_SECRET));
   assert.ok(!serialized.includes("should_be_redacted_in_audit"));
