@@ -24,7 +24,10 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   if (!auth.ok) return auth.response;
 
   // D1 provides a shared atomic window across all Worker isolates and regions.
-  const now = Date.now();
+  const now = Number(Date.now());
+  if (!Number.isFinite(now)) {
+    return jsonError(400, "INVALID_TIMESTAMP", "Invalid server timestamp.");
+  }
   const windowStart = now - 60_000;
   const rate = await ctx.env.DB.prepare(
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
@@ -34,7 +37,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
+  if (!rate || typeof rate.request_count !== "number" || !Number.isFinite(rate.request_count) || rate.request_count > 30) {
     return jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
