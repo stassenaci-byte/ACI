@@ -41,11 +41,15 @@ export async function handleComposioStatus(ctx: RouteContext): Promise<Response>
   if (!auth.ok) return auth.response;
 
   const config = inspectComposioConfig(ctx.env);
-  const [counts, latestSyncRun, recentSyncRuns] = await Promise.all([
+  const [countsRes, latestSyncRunRes, recentSyncRunsRes] = await Promise.allSettled([
     getCatalogCounts(ctx.env.DB, auth.owner.ownerId),
     getLatestSyncRun(ctx.env.DB, auth.owner.ownerId),
     listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5),
   ]);
+
+  const counts = countsRes.status === "fulfilled" ? countsRes.value : { total_toolkits: 0, total_tools: 0 };
+  const latestSyncRun = latestSyncRunRes.status === "fulfilled" ? latestSyncRunRes.value : null;
+  const recentSyncRuns = recentSyncRunsRes.status === "fulfilled" ? recentSyncRunsRes.value : [];
 
   return jsonOk({
     configured: config.configured,
