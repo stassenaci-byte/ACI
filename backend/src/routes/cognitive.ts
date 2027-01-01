@@ -63,20 +63,21 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
   if (!rate || rate.request_count > 30) {
-    return jsonError(
+    const res = jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
-      "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
+      "Too many cognitive requests. Please try again shortly."
     );
+    res.headers.set("Retry-After", "60");
+    return res;
   }
 
-  const result = await executeEcosystemGoal(ctx.env, {
-    ownerId: auth.owner.ownerId,
+  const result = await executeEcosystemGoal(
+    ctx.env,
+    auth.owner.ownerId,
     objective,
-    steps: rawSteps,
-    approvedStepIds: parsed.data.approved_step_ids,
-  });
-
+    rawSteps,
+    parsed.data.approved_step_ids
+  );
   return jsonOk(result);
 }
