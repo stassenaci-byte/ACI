@@ -64,6 +64,8 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       )
     : undefined;
 
+  const ownerId = auth.owner.id;
+
   // D1 provides a shared atomic window across all Worker isolates and regions.
   const now = Date.now();
   const windowStart = now - 60_000;
@@ -72,15 +74,15 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
      VALUES (?, ?, 1)
      ON CONFLICT(owner_id) DO UPDATE SET
        request_count = CASE WHEN window_started_at < ? THEN 1 ELSE request_count + 1 END,
-       window_started_at = CASE WHEN window_started_at < ? ? ELSE window_started_at END`
-  ).bind(auth.owner.id, windowStart, windowStart, windowStart, windowStart).run();
+       window_started_at = CASE WHEN window_started_at < ? THEN ? ELSE window_started_at END`
+  ).bind(ownerId, windowStart, windowStart, windowStart, windowStart).run();
 
-  const executionResult = await executeEcosystemGoal(ctx.env, {
-    ownerId: auth.owner.id,
+  const result = await executeEcosystemGoal(ctx.env, {
+    ownerId,
     objective,
     steps: rawSteps,
     approvedStepIds,
   });
 
-  return jsonOk(executionResult);
+  return jsonOk(result);
 }
