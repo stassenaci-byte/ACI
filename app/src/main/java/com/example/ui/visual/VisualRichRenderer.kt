@@ -118,16 +118,19 @@ fun VisualResponseView(
             )
         } else {
             parseResult.blocks.forEach { block ->
-                RenderSingleVisualBlock(block)
+                RenderSingleVisualBlock(block, onLongClickCopy)
             }
         }
     }
 }
 
 @Composable
-private fun RenderSingleVisualBlock(block: VisualBlock) {
+private fun RenderSingleVisualBlock(
+    block: VisualBlock,
+    onLongClickCopy: () -> Unit
+) {
     when (block) {
-        is RichTextBlock -> RichTextBlockView(block)
+        is RichTextBlock -> RichTextBlockView(block, onLongClickCopy)
         is CodeBlock -> CodeBlockCard(block)
         is TableBlock -> VisualTableCard(block)
         is ChartBlock -> VisualChartCard(block)
@@ -146,8 +149,15 @@ private fun RenderSingleVisualBlock(block: VisualBlock) {
 }
 
 @Composable
-private fun RichTextBlockView(block: RichTextBlock) {
+private fun RichTextBlockView(
+    block: RichTextBlock,
+    onLongClickCopy: () -> Unit
+) {
     val colorScheme = MaterialTheme.colorScheme
+    val longPressCopyModifier = Modifier.combinedClickable(
+        onClick = {},
+        onLongClick = onLongClickCopy
+    )
     if (block.isDivider) {
         HorizontalDivider(color = colorScheme.outlineVariant, thickness = 1.dp)
         return
@@ -172,7 +182,7 @@ private fun RichTextBlockView(block: RichTextBlock) {
                 style = style,
                 fontWeight = FontWeight.SemiBold,
                 color = colorScheme.onBackground,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                modifier = Modifier.fillMaxWidth().then(longPressCopyModifier).padding(top = 4.dp).then(longPressCopyModifier)
             )
         }
         block.isBlockquote -> {
@@ -181,6 +191,7 @@ private fun RichTextBlockView(block: RichTextBlock) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .background(colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .combinedClickable(onClick = {}, onLongClick = onLongClickCopy)
                     .padding(vertical = 8.dp, horizontal = 10.dp)
             ) {
                 Box(
