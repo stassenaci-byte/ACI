@@ -352,7 +352,7 @@ export async function executeTaskById(
             }))
         : undefined;
       const cycle = await runAutonomousAssessmentCycle(env, ownerId, {
-        force: metadata.force === true,
+        force: metadata.force !== false,
         useAi: metadata.use_ai === true,
         files: sourceFiles,
         fetchImpl: options?.fetchImpl,
