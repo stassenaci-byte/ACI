@@ -70,3 +70,12 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       }
     }
   }
+
+  const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
+    objective,
+    steps: rawSteps,
+    approved_step_ids: parsed.data.approved_step_ids,
+  });
+
+  return jsonOk(result);
+}
