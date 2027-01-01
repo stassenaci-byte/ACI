@@ -346,7 +346,7 @@ export async function executeTaskById(
             .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
             .filter((item) => typeof item.path === "string" && typeof item.content === "string")
             .map((item) => ({
-              path: String(item.path).replace(/\\\\/g, "/").slice(0, 240),
+              path: String(item.path).replace(/\\/g, "/").slice(0, 240),
               content: String(item.content).slice(0, 50_000),
               sizeBytes: new TextEncoder().encode(String(item.content).slice(0, 50_000)).byteLength,
             }))
