@@ -23,26 +23,6 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
-  // D1 provides a shared atomic window across all Worker isolates and regions.
-  const now = Date.now();
-  const windowStart = now - 60_000;
-  const rate = await ctx.env.DB.prepare(
-    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
-     VALUES (?, ?, 1)
-     ON CONFLICT(owner_id) DO UPDATE SET
-       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
-       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
-     RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
-    return jsonError(
-      429,
-      "RATE_LIMIT_EXCEEDED",
-      "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
-    );
-  }
-
   const parsed = await readJsonBody<{
     objective?: string;
     steps?: CognitivePlanStep[];
@@ -69,6 +49,26 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
         return jsonError(400, "INVALID_STEP_FIELDS", "Each step must contain string id and action fields.");
       }
     }
+  }
+
+  // D1 provides a shared atomic window across all Worker isolates and regions.
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const rate = await ctx.env.DB.prepare(
+    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(owner_id) DO UPDATE SET
+       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
+       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
+     RETURNING request_count`
+  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
+  if (!rate || rate.request_count > 30) {
+    return jsonError(
+      429,
+      "RATE_LIMIT_EXCEEDED",
+      "Too many cognitive requests. Please try again shortly.",
+      { "Retry-After": "60" }
+    );
   }
 
   const rawApproved = parsed.data.approved_step_ids;
