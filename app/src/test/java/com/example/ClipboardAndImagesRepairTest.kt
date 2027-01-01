@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -197,11 +198,7 @@ class ClipboardAndImagesRepairTest {
         manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
         composeRule.onNodeWithText(replyText)
             .assertIsDisplayed()
-            .performTouchInput {
-                down(center)
-                advanceEventTime(1_000)
-                up()
-            }
+            .performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals(replyText, manager.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString())
         assertTrue(feedbackMessages.any { it.contains("Response copied", ignoreCase = true) })
