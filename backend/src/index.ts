@@ -150,7 +150,7 @@ import {
   handleSubmitProposalPr,
   handleVerifyProposal,
 } from "./routes/improvements.js";
-import { appendAuditEvent, pickNextFairActiveMission } from "./db/improvements.js";
+import { appendAuditEvent, pickFairActiveMissions } from "./db/improvements.js";
 import { runAutonomousAssessmentCycle, runMissionSchedulerStep } from "./ai/improvement-engine.js";
 import { sanitizeSecretText } from "./ai/improvement-safety.js";
 import { compactOwnerMemory } from "./ai/memory-compaction.js";
@@ -655,27 +655,41 @@ export async function runScheduledTick(
   };
 
   await runPhase("mission", async () => {
-    // Advance a bounded number of consecutive stages in one invocation. Each
-    // stage is durably checkpointed by the mission engine; approval, conflict,
-    // quota and failure states stop this loop immediately.
-    const maxMissionStepsPerTick = workLimits.maxMissionSteps;
-    const steps: Array<{ status: string; taskId: string | null; proposalId: string | null }> = [];
-    const active = await pickNextFairActiveMission(env.DB, ownerId);
-    if (!active) {
+    // Give each due mission one durable stage per tick instead of spending the
+    // entire mission budget on the first mission. The selector orders by
+    // least-recently-run, so independent missions make progress fairly while
+    // the existing task phase still executes independent background tasks in parallel.
+    const activeMissions = await pickFairActiveMissions(
+      env.DB,
+      ownerId,
+      workLimits.maxMissionSteps
+    );
+    const steps: Array<{
+      missionId: string;
+      status: string;
+      taskId: string | null;
+      proposalId: string | null;
+    }> = [];
+    if (activeMissions.length === 0) {
       outcomes.mission = "idle";
-      return { status: "idle", reason: "no_due_active_mission", steps: 0 };
+      return { status: "idle", reason: "no_due_active_mission", steps };
     }
-    for (let step = 0; step < maxMissionStepsPerTick; step += 1) {
+    for (const active of activeMissions) {
       if (!canStartMoreWork()) {
-        if (steps.length === 0) outcomes.mission = "idle";
         deferredPhases.push("mission");
         break;
       }
       const result = await runMissionSchedulerStep(env, ownerId, active.id, {
         leaseOwner: "cloudflare-cron",
       });
-      steps.push({ status: result.status, taskId: result.taskId, proposalId: result.proposalId });
-      if (result.status !== "completed") break;
+      steps.push({
+        missionId: active.id,
+        status: result.status,
+        taskId: result.taskId,
+        proposalId: result.proposalId,
+      });
+      // A blocked, conflicting, or retrying mission must not prevent other
+      // independent missions from using this tick's remaining budget.
     }
     return { status: steps[steps.length - 1]?.status ?? "idle", steps };
   });
