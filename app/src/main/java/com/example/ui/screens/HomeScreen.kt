@@ -253,7 +253,10 @@ fun HomeScreen(
             // Four stable items precede the conversation turns: network warning,
             // model bar, quick-access row, and session header. Scroll to the real
             // final LazyColumn item, not turns.lastIndex (which stops too early).
-            listState.animateScrollToItem(turns.size + 3)
+            // Streaming can update content faster than an animated scroll can finish;
+            // each new token would cancel/restart the animation and leave the reply
+            // above the bottom. Jump to the latest item on every content update.
+            listState.scrollToItem(turns.size + 3)
         }
     }
 
