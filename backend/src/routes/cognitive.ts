@@ -43,21 +43,27 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     );
   }
 
+  console.warn("[COGNITIVE_EXECUTION] Parsing and validating request payload for goal execution");
   const parsed = await readJsonBody<{
     objective?: string;
     steps?: CognitivePlanStep[];
     approved_step_ids?: string[];
   }>(ctx.request);
-  if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+  if (!parsed.ok) {
+    console.warn("[COGNITIVE_EXECUTION_ERROR] Invalid request payload:", parsed.error);
+    return jsonError(400, "INVALID_REQUEST", parsed.error);
+  }
 
   const rawObjective = String(parsed.data.objective ?? "");
   const objective = rawObjective.replace(/[\x00-\x1F\x7F]/g, "").normalize("NFC").trim();
   if (objective.length < 2 || objective.length > 1000) {
+    console.warn("[COGNITIVE_EXECUTION_ERROR] Invalid objective length:", objective.length);
     return jsonError(400, "INVALID_OBJECTIVE", "objective must be between 2 and 1000 characters.");
   }
 
   const rawSteps = parsed.data.steps;
   if (rawSteps !== undefined && (!Array.isArray(rawSteps) || rawSteps.length > 50)) {
+    console.warn("[COGNITIVE_EXECUTION_ERROR] Invalid steps format or count");
     return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
   }
   if (rawSteps !== undefined) {
@@ -73,6 +79,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
 
   const rawApproved = parsed.data.approved_step_ids;
   if (rawApproved !== undefined && (!Array.isArray(rawApproved) || rawApproved.length > 50)) {
+    console.warn("[COGNITIVE_EXECUTION_ERROR] Invalid approved_step_ids format or count");
     return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array with at most 50 items.");
   }
   const approvedStepIds = Array.isArray(rawApproved)
