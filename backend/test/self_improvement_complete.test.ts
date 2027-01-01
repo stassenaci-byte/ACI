@@ -10,6 +10,7 @@ import {
   insertLearningRecord,
   listTasksForMission,
   pickNextFairActiveMission,
+  pickFairActiveMissions,
   claimNextRunnableTask,
   upsertProposalDeduplicated,
 } from "../src/db/improvements.js";
@@ -295,6 +296,46 @@ test("fair mission picker rotates across active missions without starving lower-
 
   const second = await pickNextFairActiveMission(env.DB, ownerId);
   assert.equal(second?.id, low.id, "Least-recently-run mission must be picked next so it is never starved");
+});
+
+test("fair mission batch selector returns several due missions in least-recently-run order", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+  const p = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Parallel mission proposal",
+    category: "reliability",
+    severity: "low",
+    problemDescription: "d",
+    proposedSolution: "s",
+    expectedBenefits: "b",
+    riskLevel: "low",
+    riskAssessment: "r",
+    effortEstimate: "S",
+    acceptanceCriteria: "c",
+    verificationMethod: "v",
+    priorityScore: 50,
+    impactScore: 50,
+    targetFiles: ["backend/src/a.ts"],
+  });
+  const first = await createMission(env.DB, { ownerId, title: "First", objective: "O", priority: 90 });
+  const second = await createMission(env.DB, { ownerId, title: "Second", objective: "O", priority: 60 });
+  const third = await createMission(env.DB, { ownerId, title: "Third", objective: "O", priority: 30 });
+  for (const [mission, file] of [[first, "backend/src/a.ts"], [second, "backend/src/b.ts"], [third, "backend/src/c.ts"]] as const) {
+    await enqueueImprovementTask(env.DB, {
+      ownerId,
+      missionId: mission.id,
+      proposalId: p.proposal.id,
+      taskType: "plan",
+      priority: mission.priority,
+      targetFiles: [file],
+    });
+  }
+  const selected = await pickFairActiveMissions(env.DB, ownerId, 2);
+  assert.deepEqual(selected.map((mission) => mission.id), [first.id, second.id]);
+  await env.DB.prepare("UPDATE improvement_missions SET last_run_at = ? WHERE id = ?").bind(Date.now(), first.id).run();
+  const next = await pickFairActiveMissions(env.DB, ownerId, 2);
+  assert.deepEqual(next.map((mission) => mission.id), [second.id, third.id]);
 });
 
 test("mission auto-completes when last task finishes and supports cancelled status", async () => {
