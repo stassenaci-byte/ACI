@@ -123,3 +123,19 @@ test("repair planner refuses code changes for external permission and infrastruc
   assert.equal(result.selected, null);
   assert.equal(result.allExhausted, false);
 });
+
+test("autonomous failure diagnosis classifies custom timeout errors and out-of-memory signals correctly", () => {
+  const timeoutReport = classifyFailureRootCause({
+    suiteName: "integration tests",
+    failureLogText: "ETIMEDOUT: operation timed out after 30000ms",
+  });
+  const oomReport = classifyFailureRootCause({
+    suiteName: "build step",
+    failureLogText: "FATAL ERROR: JavaScript heap out of memory allocation failed",
+  });
+
+  assert.equal(timeoutReport.category, "network");
+  assert.equal(timeoutReport.codeFixable, false);
+  assert.equal(oomReport.category, "app_code");
+  assert.equal(oomReport.codeFixable, true);
+});
