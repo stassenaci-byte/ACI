@@ -23,26 +23,6 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
-  // D1 provides a shared atomic window across all Worker isolates and regions.
-  const now = Date.now();
-  const windowStart = now - 60_000;
-  const rate = await ctx.env.DB.prepare(
-    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
-     VALUES (?, ?, 1)
-     ON CONFLICT(owner_id) DO UPDATE SET
-       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
-       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
-     RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
-    return jsonError(
-      429,
-      "RATE_LIMIT_EXCEEDED",
-      "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
-    );
-  }
-
   const parsed = await readJsonBody<{
     objective?: string;
     steps?: CognitivePlanStep[];
@@ -84,25 +64,25 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       )
     : undefined;
 
-  try {
-    const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
-      objective,
-      explicitSteps: Array.isArray(parsed.data.steps) ? parsed.data.steps : undefined,
-      approvedStepIds,
-      fetchImpl: ctx.fetchImpl,
-    });
+  const ownerId = auth.owner.id;
 
-    return jsonOk({
-      goal_id: result.plan.goal.id,
-      plan: result.plan,
-      report: result.report,
-      checkpoints_persisted: result.checkpointsPersisted,
-    });
-  } catch (err) {
-    return jsonError(
-      400,
-      "COGNITIVE_EXECUTION_ERROR",
-      err instanceof Error ? err.message : "Cognitive goal execution failed."
-    );
-  }
+  // D1 provides a shared atomic window across all Worker isolates and regions.
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const rate = await ctx.env.DB.prepare(
+    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(owner_id) DO UPDATE SET
+       request_count = CASE WHEN window_started_at < ? THEN 1 ELSE request_count + 1 END,
+       window_started_at = CASE WHEN window_started_at < ? THEN ? ELSE window_started_at END`
+  ).bind(ownerId, windowStart, windowStart, windowStart, windowStart).run();
+
+  const result = await executeEcosystemGoal(ctx.env, {
+    ownerId,
+    objective,
+    steps: rawSteps,
+    approvedStepIds,
+  });
+
+  return jsonOk(result);
 }
