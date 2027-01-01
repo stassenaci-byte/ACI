@@ -196,7 +196,7 @@ class ClipboardAndImagesRepairTest {
             .performScrollToNode(hasTestTag("response_text"))
         // Long-pressing the assistant text itself must also copy the full response.
         manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
-        composeRule.onNodeWithText(replyText)
+        composeRule.onNodeWithTag("response_text_content", useUnmergedTree = true)
             .assertIsDisplayed()
             .performTouchInput { longClick() }
         composeRule.waitForIdle()
