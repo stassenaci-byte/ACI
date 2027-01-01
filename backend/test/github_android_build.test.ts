@@ -119,19 +119,19 @@ test("Android dispatch rejects archives above the workflow's decoded 40 KB limit
 });
 
 test("Android dispatch accepts an archive at the workflow's exact 40 KB boundary", async () => {
-  let requestBody: Record<string, unknown> | null = null;
+  const requestBodies: Record<string, unknown>[] = [];
   const result = await dispatchGeneratedAndroidBuild(buildEnv(), {
     projectName: "Boundary project",
     projectSlug: "boundaryproject",
     creationId: "creation-boundary",
     archiveBytes: new Uint8Array(40_000),
   }, (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    requestBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(null, { status: 204 });
   }) as typeof fetch);
 
   assert.equal(result.queued, true);
-  const inputs = (requestBody?.inputs ?? {}) as Record<string, unknown>;
+  const inputs = (requestBodies[0]?.inputs ?? {}) as Record<string, unknown>;
   assert.equal(inputs.creation_id, "creation-boundary");
   assert.equal(typeof inputs.source_archive_base64, "string");
   assert.equal((inputs.source_archive_base64 as string).length, 53_336);
