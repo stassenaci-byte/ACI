@@ -203,7 +203,7 @@ class ClipboardAndImagesRepairTest {
         composeRule.onNodeWithTag("chat_message_list")
             .performScrollToNode(hasTestTag("chat_retrieved_images_row"))
         composeRule.onNodeWithTag("chat_retrieved_images_row")
-            .performScrollToIndex(1)
+            .performScrollToIndex(0)
         composeRule.onNodeWithTag("chat_image_unsafe_1_blocked", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("Blocked HTTP Image").assertExists()
     }
