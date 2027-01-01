@@ -67,8 +67,8 @@ fun ComposioCapabilitiesSection(
     lastSyncedLabel: String? = null,
     errorMessage: String? = null,
     onRefreshCatalogue: () -> Unit = {},
-    onConnect: (String) -> Unit = {},
-    onOpenAction: (String, String) -> Unit = {},
+    onConnect: (String) -> Unit = { _ -> },
+    onOpenAction: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
