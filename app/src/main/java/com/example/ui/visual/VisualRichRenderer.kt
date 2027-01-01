@@ -183,7 +183,7 @@ private fun RichTextBlockView(
                 style = style,
                 fontWeight = FontWeight.SemiBold,
                 color = colorScheme.onBackground,
-                modifier = Modifier.fillMaxWidth().then(longPressCopyModifier).padding(top = 4.dp).then(longPressCopyModifier)
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).then(longPressCopyModifier)
             )
         }
         block.isBlockquote -> {
@@ -216,7 +216,10 @@ private fun RichTextBlockView(
                 text = styled,
                 style = MaterialTheme.typography.bodyLarge,
                 color = colorScheme.onBackground,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(longPressCopyModifier)
+                    .testTag("response_text_content")
             )
         }
     }
