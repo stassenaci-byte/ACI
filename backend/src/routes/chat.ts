@@ -42,6 +42,8 @@ import {
   LEGACY_DEFAULT_SYSTEM_INSTRUCTION,
 } from "../ai/capability-registry.js";
 import { routeAndExecuteChatTools } from "../ai/chat-tool-router.js";
+import { executeTaskById } from "../ai/task-executor.js";
+import { createTask } from "../db/tasks.js";
 import {
   listEvaluationsForConversation,
   recordAndLinkResponseEvaluation,
@@ -92,6 +94,43 @@ import {
   R2StorageError,
   R2ValidationError,
 } from "../storage/r2.js";
+
+
+
+// Chat-native work-order detection. Questions remain conversational; explicit directives
+// become owner-scoped tasks and are handed to the existing execution pipeline.
+function detectChatWorkOrder(prompt: string): {
+  title: string;
+  taskType: "general" | "research" | "creation";
+  template?: "android_compose" | "web_ts" | "cloudflare_worker_api" | "cli_library";
+} | null {
+  const value = prompt.trim();
+  if (value.length < 8 || value.length > 4000) return null;
+  const lower = value.toLowerCase();
+  if (/^(what|why|when|where|who|which|how|is|are|can|could|would|will|do|does|did|should)\\b/.test(lower)) return null;
+  if (/\\b(explain|tell me|what is|what are|how does|how do i|can you help me understand)\\b/.test(lower)) return null;
+  const directive = /^(please\\s+)?(just\\s+)?(build|implement|develop|create|make|write|generate|design|research|investigate|analy[sz]e|find|prepare|produce|fix|repair|update|improve|add|integrate|connect|test|verify|inspect|finish|complete|do|handle)\\b/.test(lower)
+    || /\\b(please|just)\\s+(build|implement|develop|create|make|write|generate|research|investigate|analy[sz]e|fix|repair|update|improve|integrate|connect|test|verify|finish|complete|handle)\\b/.test(lower)
+    || /\\b(i want you to|i need you to|your job is to|go ahead and)\\s+(build|implement|develop|create|make|write|generate|research|investigate|analy[sz]e|fix|repair|update|improve|integrate|connect|test|verify|finish|complete|handle)\\b/.test(lower);
+  if (!directive) return null;
+
+  const research = /\\b(research|investigate|find|compare|study|analy[sz]e)\\b/.test(lower)
+    && !/\\b(build|implement|develop|create|make|write|generate|fix|repair|update|integrate)\\b/.test(lower);
+  const software = /\\b(app|apk|android|website|web app|api|worker|software|code|feature|capability|integration|tool|module|repository|repo|backend|frontend|function|system)\\b/.test(lower)
+    && /\\b(build|implement|develop|create|make|write|generate|fix|repair|update|improve|add|integrate|connect)\\b/.test(lower);
+  let template: "android_compose" | "web_ts" | "cloudflare_worker_api" | "cli_library" | undefined;
+  if (software) {
+    if (/\\b(website|web app|frontend)\\b/.test(lower)) template = "web_ts";
+    else if (/\\b(worker|cloudflare|api|backend)\\b/.test(lower)) template = "cloudflare_worker_api";
+    else if (/\\b(cli|command[- ]line|library|package)\\b/.test(lower)) template = "cli_library";
+    else if (/\\b(android|apk|mobile app)\\b/.test(lower)) template = "android_compose";
+  }
+  return {
+    title: value.replace(/\\s+/g, " ").slice(0, 180),
+    taskType: research ? "research" : software ? "creation" : "general",
+    ...(template ? { template } : {}),
+  };
+}
 
 // Dynamic identity is built per turn via buildDynamicAciSystemInstruction(capabilitySnapshot).
 
@@ -728,6 +767,42 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       grounding.warnings.push(w);
     }
 
+    // 3d. Convert clear user directives into executable work orders. Ordinary questions
+    // stay in chat. The existing executor owns leases, retries, and approval enforcement.
+    const workOrder = detectChatWorkOrder(prompt);
+    let workOrderContext = "";
+    if (workOrder) {
+      try {
+        const task = await createTask(ctx.env.DB, {
+          ownerId: auth.owner.ownerId,
+          title: workOrder.title,
+          description: prompt,
+          taskType: workOrder.taskType,
+          priority: 85,
+          maxRetries: 3,
+          metadata: workOrder.template ? { template: workOrder.template } : {},
+        });
+        const execution = await executeTaskById(ctx.env, auth.owner.ownerId, task.id, {
+          leaseOwner: "chat-work-order",
+          fetchImpl: ctx.fetchImpl,
+          now: clock.epochMs,
+        });
+        workOrderContext = [
+          "ACI CHAT WORK ORDER — real execution record:",
+          `Task ID: ${task.id}`,
+          `Task type: ${task.task_type}`,
+          `Execution status: ${execution.status}`,
+          `Execution result: ${execution.reason}`,
+          execution.verification_evidence ? `Evidence: ${execution.verification_evidence.slice(0, 1200)}` : "Evidence: not available yet.",
+          "Report only the recorded status. Do not claim the requested outcome is complete unless execution status is completed and its evidence supports that claim. If execution is pending, retry_scheduled, skipped, or failed, explain the actual next state and continue through the task system where possible.",
+        ].join("\\n");
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown work-order execution error";
+        workOrderContext = `ACI CHAT WORK ORDER — task handoff failed: ${message.slice(0, 500)}. Do not claim the instruction was executed.`;
+        grounding.warnings.push("Chat work-order handoff failed; the instruction was not confirmed as executed.");
+      }
+    }
+
     const knowledgeAwareInstruction = buildKnowledgeAwareSystemInstruction({
       baseInstruction: effectiveSystemInstruction,
       nowMs: clock.epochMs,
@@ -737,6 +812,7 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     });
 
     const userParts: InferencePart[] = [...grounding.contextParts];
+    if (workOrderContext) userParts.push({ type: "text", text: workOrderContext });
     if (toolRouting.verifiedContextBlock) {
       userParts.push({ type: "text", text: toolRouting.verifiedContextBlock });
     }
