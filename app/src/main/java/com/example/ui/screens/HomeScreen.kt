@@ -1704,7 +1704,13 @@ private fun ConversationTurnCard(
                     )
                 }
 
-                if (turn.retrievedImages.isNotEmpty()) {
+                // Safe retrieved images are rendered by VisualResponseView's gallery.
+                // Keep this legacy row only for unsafe URLs so the user sees an explicit
+                // blocked-image explanation without duplicating valid gallery images.
+                val blockedRetrievedImages = turn.retrievedImages.filter {
+                    ImageUrlSafety.normalizeSafeHttpsUrl(it.originalUrl) == null
+                }
+                if (blockedRetrievedImages.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1712,7 +1718,7 @@ private fun ConversationTurnCard(
                             .fillMaxWidth()
                             .testTag("chat_retrieved_images_row")
                     ) {
-                        items(turn.retrievedImages, key = { it.id }) { img ->
+                        items(blockedRetrievedImages, key = { it.id }) { img ->
                             val safeSourceUrl = ImageUrlSafety.normalizeSafeHttpsUrl(img.sourcePageUrl)
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
