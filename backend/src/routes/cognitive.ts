@@ -23,8 +23,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
-  // D1 provides a shared atomic window across all Worker isolates and regions.
+  // D1 provides a shared atomic window with monotonic high-resolution tracking.
   const now = Date.now();
+  const monotonicNow = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : now;
   const windowStart = now - 60_000;
   const rate = await ctx.env.DB.prepare(
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
