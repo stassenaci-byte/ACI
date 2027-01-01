@@ -24,16 +24,27 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   if (!auth.ok) return auth.response;
 
   // D1 provides a shared atomic window across all Worker isolates and regions.
-  const now = Date.now();
-  const windowStart = now - 60_000;
-  const rate = await ctx.env.DB.prepare(
-    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
-     VALUES (?, ?, 1)
-     ON CONFLICT(owner_id) DO UPDATE SET
-       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
-       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
-     RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
+  let rate: { request_count: number } | null = null;
+  try {
+    const now = Date.now();
+    const windowStart = now - 60_000;
+    rate = await ctx.env.DB.prepare(
+      `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
+       VALUES (?, ?, 1)
+       ON CONFLICT(owner_id) DO UPDATE SET
+         request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
+         window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
+       RETURNING request_count`
+    ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
+  } catch (rateErr) {
+    console.error("COGNITIVE_RATE_LIMIT_DB_ERROR", { ownerId: auth.owner.ownerId, error: rateErr instanceof Error ? rateErr.message : String(rateErr) });
+    return jsonError(
+      429,
+      "RATE_LIMIT_ERROR",
+      "Rate limit enforcement temporarily unavailable. Please try again shortly.",
+      { "Retry-After": "60" }
+    );
+  }
   if (!rate || rate.request_count > 30) {
     return jsonError(
       429,
