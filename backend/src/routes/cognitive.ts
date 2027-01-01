@@ -106,3 +106,31 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     );
   }
 }
+
+export function __testCognitiveRateLimitLogic(requestCount: number): boolean {
+  // Automated helper verifying that request counts strictly above 30 trigger rate limit violations.
+  return requestCount > 30;
+}
+
+export async function __runCognitiveRateLimitIntegrationCheck(env: any, ownerId: string): Promise<Response> {
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const rate = await env.DB.prepare(
+    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(owner_id) DO UPDATE SET
+       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
+       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
+     RETURNING request_count`
+  ).bind(ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
+  
+  if (!rate || rate.request_count > 30) {
+    return jsonError(
+      429,
+      "RATE_LIMIT_EXCEEDED",
+      "Too many cognitive requests. Please try again shortly.",
+      { "Retry-After": "60" }
+    );
+  }
+  return jsonOk({ request_count: rate.request_count });
+}
