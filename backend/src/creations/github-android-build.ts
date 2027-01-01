@@ -202,7 +202,8 @@ export async function getGeneratedAndroidBuildStatus(
         artifacts?: Array<{ name?: string; expired?: boolean }>;
       };
       const artifact = (artifactPayload.artifacts ?? []).find((item) =>
-        item.name?.startsWith(`ACI-Android-`) === true
+        item.name?.startsWith(`ACI-Android-`) === true &&
+        item.name.endsWith(`-${creationId}`)
       );
       artifactAvailable = Boolean(artifact && !artifact.expired);
       artifactExpired = Boolean(artifact?.expired);
