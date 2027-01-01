@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -192,11 +193,11 @@ class ClipboardAndImagesRepairTest {
         composeRule.onNodeWithText("Copied").assertIsDisplayed()
 
         // Scroll back to the response text before long-pressing it.
-        composeRule.onNodeWithTag("chat_message_list")
-            .performScrollToNode(hasTestTag("response_text"))
+        // Scroll the exact prose Text node into view before long-pressing it.
         // Long-pressing the assistant text itself must also copy the full response.
         manager.setPrimaryClip(ClipData.newPlainText("seed", "old again"))
         composeRule.onNodeWithTag("response_text_content", useUnmergedTree = true)
+            .performScrollTo()
             .assertIsDisplayed()
             .performTouchInput { longClick() }
         composeRule.waitForIdle()
