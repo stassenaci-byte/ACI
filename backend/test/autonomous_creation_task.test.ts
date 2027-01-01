@@ -52,3 +52,38 @@ test("creation task generates and persists an owner-scoped Android source ZIP", 
   assert.equal(artifact.bytes[2], 0x03);
   assert.equal(artifact.bytes[3], 0x04);
 });
+
+test("improvement task executes the autonomous assessment engine instead of a provider-readiness placeholder", async () => {
+  const { env } = createTestEnv();
+  const ownerId = await bootstrapOwner(env);
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Run autonomous self-assessment",
+    description: "Inspect the supplied repository source and schedule safe improvements.",
+    taskType: "improvement",
+    metadata: {
+      force: true,
+      use_ai: false,
+      source_files: [
+        {
+          path: "backend/src/demo.ts",
+          content: "export function demo(): boolean { return true; }",
+        },
+      ],
+    },
+    maxRetries: 0,
+  });
+
+  const result = await executeTaskById(env, ownerId, task.id, { now: 1_800_000_000_000 });
+  assert.equal(result.status, "completed");
+  assert.match(result.reason, /Autonomous self-assessment/);
+  assert.ok(result.verification_evidence?.includes('"kind":"autonomous_self_improvement_cycle"'));
+  assert.ok(result.verification_evidence?.includes('"ran_analysis":true'));
+
+  const persisted = await env.DB
+    .prepare("SELECT result_summary, verification_evidence FROM aci_tasks WHERE id = ? AND owner_id = ?")
+    .bind(task.id, ownerId)
+    .first<{ result_summary: string; verification_evidence: string }>();
+  assert.ok(persisted?.result_summary.includes("Autonomous self-assessment completed"));
+  assert.ok(persisted?.verification_evidence.includes('"proposals_created"'));
+});
