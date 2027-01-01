@@ -628,14 +628,34 @@ fun AciAppShell(viewModel: AciViewModel) {
                         }
 
                         composable(AciRoutes.ROUTE_STORAGE) {
+                            val lifecycleOwner = LocalLifecycleOwner.current
                             LaunchedEffect(ownerAuthState, settings.workerBaseUrl) {
                                 if (ownerAuthState is OwnerAuthState.Authenticated &&
-                                    settings.workerBaseUrl.isNotBlank() &&
-                                    !githubKnowledgeState.hasLoadedOnce &&
-                                    !githubKnowledgeState.isLoading
+                                    settings.workerBaseUrl.isNotBlank()
                                 ) {
-                                    viewModel.refreshGitHubKnowledge()
+                                    // Load slot status when Drive Hub opens.
+                                    viewModel.refreshDriveSlots()
+                                    if (!githubKnowledgeState.hasLoadedOnce &&
+                                        !githubKnowledgeState.isLoading
+                                    ) {
+                                        viewModel.refreshGitHubKnowledge()
+                                    }
                                 }
+                            }
+                            // Google OAuth completes in the external browser. Refresh slots
+                            // when ACI returns to the foreground so the newly linked account
+                            // appears immediately instead of looking like the link failed.
+                            DisposableEffect(lifecycleOwner, ownerAuthState, settings.workerBaseUrl) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    if (event == Lifecycle.Event.ON_RESUME &&
+                                        ownerAuthState is OwnerAuthState.Authenticated &&
+                                        settings.workerBaseUrl.isNotBlank()
+                                    ) {
+                                        viewModel.refreshDriveSlots()
+                                    }
+                                }
+                                lifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                             }
                             StorageScreen(
                                 driveSlots = driveSlots,
