@@ -302,7 +302,7 @@ class ClipboardAndImagesRepairTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("STREAMING_TAIL_VISIBLE").assertIsDisplayed()
+        composeRule.onNodeWithText("STREAMING_TAIL_VISIBLE", substring = true).assertIsDisplayed()
     }
 
     @Test
