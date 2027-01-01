@@ -30,10 +30,10 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
      VALUES (?, ?, 1)
      ON CONFLICT(owner_id) DO UPDATE SET
-       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
-       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
+       request_count = CASE WHEN window_started_at <= ? OR window_started_at > ? THEN 1 ELSE request_count + 1 END,
+       window_started_at = CASE WHEN window_started_at <= ? OR window_started_at > ? THEN excluded.window_started_at ELSE window_started_at END
      RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
+  ).bind(auth.owner.ownerId, now, windowStart, now, windowStart, now).first<{ request_count: number }>();
   if (!rate || rate.request_count > 30) {
     return jsonError(
       429,
