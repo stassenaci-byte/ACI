@@ -476,6 +476,52 @@ fun SelfImprovementScreen(
                 }
 
                 ImprovementTab.Capabilities -> {
+                    item(key = "si_capability_forge") {
+                        var capabilityObjective by remember { mutableStateOf("") }
+                        AciCard(elevated = true) {
+                            Text(
+                                text = "Build a New Capability",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Describe what ACI should learn to do. ACI will create a code-generation mission so the feature can be implemented, tested, and delivered through the verified development pipeline.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = capabilityObjective,
+                                onValueChange = { capabilityObjective = it },
+                                label = { Text("What should ACI be able to do?") },
+                                placeholder = { Text("Example: create and edit interactive websites from chat requests") },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("si_capability_forge_objective"),
+                                minLines = 3
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    val objective = capabilityObjective.trim()
+                                    onCreateMission(
+                                        "Build capability: " + objective.take(88),
+                                        objective,
+                                        "generate_code"
+                                    )
+                                    capabilityObjective = ""
+                                },
+                                enabled = capabilityObjective.isNotBlank() && !state.isWorkingProposal,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("si_capability_forge_start")
+                            ) {
+                                Text("Start Building Capability")
+                            }
+                        }
+                    }
                     if (state.capabilities.isEmpty()) {
                         item(key = "si_caps_empty") {
                             AciCard {

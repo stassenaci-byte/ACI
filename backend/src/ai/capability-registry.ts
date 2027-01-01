@@ -41,15 +41,7 @@ export type CapabilityStatus =
   | "planned"
   | "unavailable";
 
-export type CapabilityCategory =
-  | "ai_provider"
-  | "visual_media"
-  | "microworker"
-  | "workspace_memory"
-  | "creation"
-  | "engineering"
-  | "automation"
-  | "android_native";
+export type CapabilityCategory = string;
 
 export interface CapabilityEntry {
   id: string;

@@ -1,10 +1,4 @@
-export type ResourceCategory =
-  | "ai_inference"
-  | "storage"
-  | "media_creation"
-  | "document_tools"
-  | "code_hosting"
-  | "income_research";
+export type ResourceCategory = string;
 
 export interface DiscoverableResource {
   id: string;
