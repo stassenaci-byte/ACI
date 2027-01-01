@@ -50,7 +50,11 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }>(ctx.request);
   if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
 
-  const rawObjective = String(parsed.data.objective ?? "");
+  const objectiveInput = parsed.data.objective;
+  if (typeof objectiveInput !== "string") {
+    return jsonError(400, "INVALID_OBJECTIVE", "objective must be a valid string.");
+  }
+  const rawObjective = objectiveInput;
   const objective = rawObjective.replace(/[\x00-\x1F\x7F]/g, "").normalize("NFC").trim();
   if (objective.length < 2 || objective.length > 1000) {
     return jsonError(400, "INVALID_OBJECTIVE", "objective must be between 2 and 1000 characters.");
