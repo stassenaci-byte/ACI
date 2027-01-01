@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
@@ -178,8 +179,9 @@ class ClipboardAndImagesRepairTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_list")
             .performScrollToNode(hasTestTag("copy_response_button"))
+            .performTouchInput { swipeUp() }
         composeRule.onNodeWithTag("copy_response_button")
-            .assertExists()
+            .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
