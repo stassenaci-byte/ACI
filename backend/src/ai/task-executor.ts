@@ -340,9 +340,21 @@ export async function executeTaskById(
     } else if (task.task_type === "improvement") {
       // Improvement tasks must invoke the actual autonomous assessment engine,
       // not report provider readiness as if self-improvement had run.
+      const sourceFiles = Array.isArray(metadata.source_files)
+        ? metadata.source_files
+            .slice(0, 80)
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+            .filter((item) => typeof item.path === "string" && typeof item.content === "string")
+            .map((item) => ({
+              path: String(item.path).replace(/\\\\/g, "/").slice(0, 240),
+              content: String(item.content).slice(0, 50_000),
+              sizeBytes: new TextEncoder().encode(String(item.content).slice(0, 50_000)).byteLength,
+            }))
+        : undefined;
       const cycle = await runAutonomousAssessmentCycle(env, ownerId, {
         force: metadata.force === true,
         useAi: metadata.use_ai === true,
+        files: sourceFiles,
         fetchImpl: options?.fetchImpl,
         nowMs: now,
       });
