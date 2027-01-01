@@ -491,6 +491,7 @@ export async function handleListComposioAudit(ctx: RouteContext): Promise<Respon
 
   const url = new URL(ctx.request.url);
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
   const items = await listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit);
-  return jsonOk({ items, total: items.length });
+  return jsonOk({ items, total: items.length, limit, offset });
 }
