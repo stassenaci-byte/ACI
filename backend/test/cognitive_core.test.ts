@@ -205,3 +205,21 @@ test("Cognitive Core rejects malformed caller-provided idempotency keys", async 
   ]), [engine("e", async () => "should not run")]),
   (error: unknown) => error instanceof CognitiveCoreError && error.code === "INVALID_PLAN");
 });
+
+test("Cognitive Core enforces AI spending limits and disabled paid OpenAI states", async () => {
+  const spendingExceededPlan = plan([
+    { id: "expensive", engineId: "openai", input: { prompt: "hello" } },
+  ]);
+  const reportExceeded = await executeCognitivePlan(spendingExceededPlan, [engine("openai", async () => "response")], {
+    spendingSettings: { dailyCostLimitUsd: 0, monthlyCostLimitUsd: 10, openaiPaidEnabled: true },
+  } as any);
+  assert.equal(reportExceeded.status, "blocked");
+
+  const paidDisabledPlan = plan([
+    { id: "paid-openai", engineId: "openai", input: { prompt: "hello" } },
+  ]);
+  const reportDisabled = await executeCognitivePlan(paidDisabledPlan, [engine("openai", async () => "response")], {
+    spendingSettings: { dailyCostLimitUsd: 50, monthlyCostLimitUsd: 100, openaiPaidEnabled: false },
+  } as any);
+  assert.equal(reportDisabled.status, "blocked");
+});
