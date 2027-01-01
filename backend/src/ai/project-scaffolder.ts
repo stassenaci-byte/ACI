@@ -129,7 +129,7 @@ export function scaffoldSoftwareProject(params: {
       runtime: "Cloudflare Workers (TypeScript, ESM)",
       zero_cost_compatible: true,
     };
-    verificationSteps = ["npm run typecheck", "npm test", "npx wrangler deploy --dry-run"];
+    verificationSteps = ["npm install", "npm run typecheck", "npm test", "npx wrangler deploy --dry-run"];
     files.push(
       makeFile(
         "package.json",
@@ -141,8 +141,14 @@ export function scaffoldSoftwareProject(params: {
             private: true,
             type: "module",
             scripts: {
+              build: "tsc",
               typecheck: "tsc --noEmit",
-              test: "node --test dist/test/*.test.js",
+              test: "npm run build && node --test dist/test/*.test.js",
+            },
+            devDependencies: {
+              "@types/node": "^22.13.10",
+              typescript: "^5.8.2",
+              wrangler: "^4.5.0",
             },
           },
           null,
@@ -163,7 +169,24 @@ export function scaffoldSoftwareProject(params: {
         "test/service.test.ts",
         "test",
         `import assert from "node:assert/strict";\nimport test from "node:test";\nimport { buildHealthPayload, validateInputMessage } from "../src/service.js";\n\ntest("health payload reports service and version", () => {\n  const payload = buildHealthPayload();\n  assert.equal(payload.ok, true);\n  assert.equal(payload.service, "${slug}");\n  assert.equal(payload.version, "${version}");\n});\n\ntest("validateInputMessage rejects empty and accepts clean strings", () => {\n  assert.equal(validateInputMessage("").ok, false);\n  assert.equal(validateInputMessage(42).ok, false);\n  const ok = validateInputMessage("  hello world  ");\n  assert.equal(ok.ok, true);\n  if (ok.ok) assert.equal(ok.value, "hello world");\n});\n`
-      )
+      ),
+      makeFile("tsconfig.json", "config", JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          lib: ["ES2022", "DOM"],
+          types: ["node"],
+          rootDir: ".",
+          outDir: "dist",
+          strict: true,
+          esModuleInterop: true,
+          forceConsistentCasingInFileNames: true,
+          skipLibCheck: true
+        },
+        include: ["src/**/*.ts", "test/**/*.ts"]
+      }, null, 2) + "\n"),
+      makeFile("wrangler.toml", "config", "name = \"" + slug + "\"\nmain = \"src/index.ts\"\ncompatibility_date = \"2025-03-01\"\n")
     );
   } else if (params.template === "android_compose") {
     const packagePath = pkgId.replace(/\./g, "/");
@@ -317,7 +340,7 @@ class ${pascal}StateTest {
       makeFile(
         "index.html",
         "source",
-        `<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width,initial-scale=1">\n  <title>${projectName.replace(/[<>&"]/g, "")}</title>\n</head>\n<body>\n  <main id="app"><h1>${projectName.replace(/[<>&"]/g, "")}</h1><p>${goal.replace(/[<>&"]/g, "")}</p></main>\n  <script type="module" src="./src/app.js"></script>\n</body>\n</html>\n`
+        `<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width,initial-scale=1">\n  <title>${projectName.replace(/[<>&"]/g, "")}</title>\n</head>\n<body>\n  <main id="app"><h1>${projectName.replace(/[<>&"]/g, "")}</h1><p>${goal.replace(/[<>&"]/g, "")}</p></main>\n  <script type="module" src="./dist/src/app.js"></script>\n</body>\n</html>\n`
       ),
       makeFile(
         "src/app.ts",
@@ -328,7 +351,38 @@ class ${pascal}StateTest {
         "test/app.test.ts",
         "test",
         `import assert from "node:assert/strict";\nimport test from "node:test";\nimport { formatGreeting } from "../src/app.js";\n\ntest("formatGreeting trims input and handles blank values", () => {\n  assert.equal(formatGreeting("  ACI "), "Hello, ACI!");\n  assert.equal(formatGreeting("   "), "Hello!");\n});\n`
-      )
+      ),
+      makeFile("package.json", "config", JSON.stringify({
+        name: slug,
+        version,
+        private: true,
+        type: "module",
+        scripts: {
+          build: "tsc",
+          typecheck: "tsc --noEmit",
+          test: "npm run build && node --test dist/test/*.test.js"
+        },
+        devDependencies: {
+          "@types/node": "^22.13.10",
+          typescript: "^5.8.2"
+        }
+      }, null, 2) + "\n"),
+      makeFile("tsconfig.json", "config", JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          lib: ["ES2022", "DOM"],
+          types: ["node"],
+          rootDir: ".",
+          outDir: "dist",
+          strict: true,
+          esModuleInterop: true,
+          forceConsistentCasingInFileNames: true,
+          skipLibCheck: true
+        },
+        include: ["src/**/*.ts", "test/**/*.ts"]
+      }, null, 2) + "\n")
     );
   } else {
     architecture = {
@@ -349,7 +403,15 @@ class ${pascal}StateTest {
             private: true,
             type: "module",
             main: "./dist/src/index.js",
-            scripts: { typecheck: "tsc --noEmit", test: "node --test dist/test/*.test.js" },
+            scripts: {
+              build: "tsc",
+              typecheck: "tsc --noEmit",
+              test: "npm run build && node --test dist/test/*.test.js",
+            },
+            devDependencies: {
+              "@types/node": "^22.13.10",
+              typescript: "^5.8.2",
+            },
           },
           null,
           2
@@ -364,7 +426,23 @@ class ${pascal}StateTest {
         "test/index.test.ts",
         "test",
         `import assert from "node:assert/strict";\nimport test from "node:test";\nimport { run${pascal} } from "../src/index.js";\n\ntest("run${pascal} normalizes whitespace", () => {\n  const out = run${pascal}("  alpha   beta ");\n  assert.equal(out.ok, true);\n  assert.equal(out.normalized, "alpha beta");\n  assert.equal(out.length, 10);\n});\n`
-      )
+      ),
+      makeFile("tsconfig.json", "config", JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          lib: ["ES2022", "DOM"],
+          types: ["node"],
+          rootDir: ".",
+          outDir: "dist",
+          strict: true,
+          esModuleInterop: true,
+          forceConsistentCasingInFileNames: true,
+          skipLibCheck: true
+        },
+        include: ["src/**/*.ts", "test/**/*.ts"]
+      }, null, 2) + "\n")
     );
   }
 
