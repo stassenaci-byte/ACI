@@ -335,7 +335,7 @@ class ${pascal}StateTest {
       runtime: "Zero-dependency Web (HTML5 + ES Modules)",
       zero_cost_compatible: true,
     };
-    verificationSteps = ["tsc --noEmit", "node --test test/app.test.js"];
+    verificationSteps = ["npm install", "npm run typecheck", "npm test"];
     files.push(
       makeFile(
         "index.html",
@@ -391,7 +391,7 @@ class ${pascal}StateTest {
       runtime: "Node.js TypeScript ESM Library / CLI",
       zero_cost_compatible: true,
     };
-    verificationSteps = ["npm run typecheck", "npm test"];
+    verificationSteps = ["npm install", "npm run typecheck", "npm test"];
     files.push(
       makeFile(
         "package.json",
