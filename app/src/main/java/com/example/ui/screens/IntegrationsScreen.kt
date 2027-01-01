@@ -282,8 +282,7 @@ fun IntegrationsScreen(
                     state.lastRouteDecision?.let { d ->
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Task: ${d.taskType} → ${d.selectedProvider ?: "QUEUE"} (${d.selectedModel ?: "none"})
-${d.reason}",
+                            text = "Task: ${d.taskType} → ${d.selectedProvider ?: "QUEUE"} (${d.selectedModel ?: "none"})\n${d.reason}",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (d.shouldQueue) StatusWarning else StatusVerified
                         )
