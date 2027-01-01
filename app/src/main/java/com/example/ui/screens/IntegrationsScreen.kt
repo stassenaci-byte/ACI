@@ -128,6 +128,10 @@ fun IntegrationsScreen(
                 }
             }
 
+            item(key = "composio_capabilities") {
+                ComposioCapabilitiesSection()
+            }
+
             item(key = "connected_hubs_card") {
                 AciCard(modifier = Modifier.testTag("integrations_connected_hubs_card")) {
                     Text(
