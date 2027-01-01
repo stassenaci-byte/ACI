@@ -31,9 +31,13 @@ import {
 } from "../integrations/composio-client.js";
 
 function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+  if (raw === null || raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  if (trimmed === "") return fallback;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isInteger(parsed) || !Number.isFinite(parsed)) return fallback;
+  if (parsed < min || parsed > max) return Math.min(max, Math.max(min, parsed));
+  return parsed;
 }
 
 export async function handleComposioStatus(ctx: RouteContext): Promise<Response> {
