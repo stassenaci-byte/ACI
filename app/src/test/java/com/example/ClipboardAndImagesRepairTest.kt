@@ -261,7 +261,7 @@ class ClipboardAndImagesRepairTest {
             role = TurnRole.Assistant,
             content = "Starting response",
             timestampMillis = 1_700_000_000_000L,
-            status = TurnStatus.Pending,
+            status = TurnStatus.Sending,
             model = "test-model"
         )
         var turns by mutableStateOf(listOf(initialTurn))
@@ -291,6 +291,9 @@ class ClipboardAndImagesRepairTest {
         // could finish. The newest response tail must remain visible each time.
         composeRule.runOnIdle {
             turns = listOf(initialTurn.copy(content = "Starting response with more streamed text"))
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
             turns = listOf(
                 initialTurn.copy(
                     content = "Starting response with more streamed text and a final marker: STREAMING_TAIL_VISIBLE",
