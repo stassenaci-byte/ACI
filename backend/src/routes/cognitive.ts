@@ -67,43 +67,19 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
-    return jsonError(
-      429,
-      "RATE_LIMIT_EXCEEDED",
-      "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
-    );
+
+  if (rate && rate.request_count > 30) {
+    return jsonError(429, "RATE_LIMIT_EXCEEDED", "Too many cognitive requests. Please wait a minute before retrying.");
   }
 
-  const approvedStepIds = Array.isArray(rawApproved)
-    ? new Set(
-        rawApproved
-          .filter((s): s is string => typeof s === "string")
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0)
-      )
-    : undefined;
-
   try {
-    const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
+    const result = await executeEcosystemGoal(ctx.env, {
       objective,
-      explicitSteps: Array.isArray(parsed.data.steps) ? parsed.data.steps : undefined,
-      approvedStepIds,
-      fetchImpl: ctx.fetchImpl,
+      steps: rawSteps,
+      approvedStepIds: rawApproved,
     });
-
-    return jsonOk({
-      goal_id: result.plan.goal.id,
-      plan: result.plan,
-      report: result.report,
-      checkpoints_persisted: result.checkpointsPersisted,
-    });
-  } catch (err) {
-    return jsonError(
-      400,
-      "COGNITIVE_EXECUTION_ERROR",
-      err instanceof Error ? err.message : "Cognitive goal execution failed."
-    );
+    return jsonOk(result);
+  } catch (err: any) {
+    return jsonError(500, "COGNITIVE_EXECUTION_ERROR", err?.message ?? "Unknown cognitive execution error");
   }
 }
