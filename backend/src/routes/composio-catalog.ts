@@ -8,6 +8,7 @@ import {
   executeComposioAction,
 } from "../ai/composio-intelligence.js";
 import {
+  countExecutionAudits,
   disconnectConnectedAccountForOwner,
   getCatalogCounts,
   getLatestSyncRun,
@@ -492,7 +493,9 @@ export async function handleListComposioAudit(ctx: RouteContext): Promise<Respon
   const url = new URL(ctx.request.url);
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
-  const items = await listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit);
-  const pagedItems = items.slice(offset, offset + limit);
-  return jsonOk({ items: pagedItems, total: items.length, limit, offset, has_more: offset + pagedItems.length < items.length });
+  const [items, total] = await Promise.all([
+    listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit, offset),
+    countExecutionAudits(ctx.env.DB, auth.owner.ownerId),
+  ]);
+  return jsonOk({ items, total, limit, offset, has_more: offset + items.length < total });
 }
