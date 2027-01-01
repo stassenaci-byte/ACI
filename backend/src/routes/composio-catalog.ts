@@ -89,13 +89,26 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
         : "full";
 
   const includeTools = body.ok && typeof body.data.include_tools === "boolean" ? body.data.include_tools : true;
-  const maxPages =
+  const rawMaxPages =
     body.ok && typeof body.data.max_pages === "number" && Number.isFinite(body.data.max_pages)
-      ? Math.min(200, Math.max(1, Math.floor(body.data.max_pages)))
+      ? body.data.max_pages
+      : body.ok && typeof body.data.max_pages === "string" && body.data.max_pages.trim()
+        ? Number.parseInt(body.data.max_pages, 10)
+        : undefined;
+  const maxPages =
+    typeof rawMaxPages === "number" && Number.isFinite(rawMaxPages)
+      ? Math.min(200, Math.max(1, Math.floor(rawMaxPages)))
       : undefined;
-  const pageLimit =
+
+  const rawPageLimit =
     body.ok && typeof body.data.page_limit === "number" && Number.isFinite(body.data.page_limit)
-      ? Math.min(100, Math.max(1, Math.floor(body.data.page_limit)))
+      ? body.data.page_limit
+      : body.ok && typeof body.data.page_limit === "string" && body.data.page_limit.trim()
+        ? Number.parseInt(body.data.page_limit, 10)
+        : undefined;
+  const pageLimit =
+    typeof rawPageLimit === "number" && Number.isFinite(rawPageLimit)
+      ? Math.min(100, Math.max(1, Math.floor(rawPageLimit)))
       : undefined;
   const startCursor =
     body.ok && typeof body.data.start_cursor === "string" && body.data.start_cursor.trim()
