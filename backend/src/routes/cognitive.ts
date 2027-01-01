@@ -26,6 +26,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   // D1 provides a shared atomic window across all Worker isolates and regions.
   const now = Date.now();
   const windowStart = now - 60_000;
+  await ctx.env.DB.prepare(`DELETE FROM aci_cognitive_rate_limits WHERE window_started_at < ?`).bind(windowStart).run();
   const rate = await ctx.env.DB.prepare(
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
      VALUES (?, ?, 1)
