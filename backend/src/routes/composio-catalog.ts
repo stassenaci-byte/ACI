@@ -90,7 +90,7 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
   const includeTools = body.ok && typeof body.data.include_tools === "boolean" ? body.data.include_tools : true;
   const maxPages =
     body.ok && typeof body.data.max_pages === "number" && Number.isFinite(body.data.max_pages)
-      ? Math.min(200, Math.max(1, Math.floor(body.data.max_pages)))
+      ? Math.min(100, Math.max(1, Math.floor(body.data.max_pages)))
       : undefined;
   const pageLimit =
     body.ok && typeof body.data.page_limit === "number" && Number.isFinite(body.data.page_limit)
