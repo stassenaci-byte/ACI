@@ -66,6 +66,31 @@ test("Android build dispatch sends bounded source archive to the configured priv
   assert.equal(inputs.source_archive_base64, "UEsDBAECAw==");
 });
 
+test("Android build dispatch rejects archives above the workflow's decoded 40 KB limit before contacting GitHub", async () => {
+  const env = {
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    ACI_GH_TOKEN: "test-token",
+    GITHUB_BASE_BRANCH: "main",
+  } as Env;
+  let contactedGitHub = false;
+  const result = await dispatchGeneratedAndroidBuild(
+    env,
+    {
+      projectName: "Oversized Project",
+      projectSlug: "oversized-project",
+      creationId: "creation-oversized",
+      archiveBytes: new Uint8Array(40_001),
+    },
+    async () => {
+      contactedGitHub = true;
+      return new Response(null, { status: 204 });
+    }
+  );
+  assert.equal(result.queued, false);
+  assert.equal(contactedGitHub, false);
+  assert.match(result.reason, /40 KB Android workflow input limit/);
+});
+
 test("Android build dispatch fails closed when GitHub Actions credentials are missing", async () => {
   const result = await dispatchGeneratedAndroidBuild(
     {} as Env,
