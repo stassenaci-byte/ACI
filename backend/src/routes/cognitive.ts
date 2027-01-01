@@ -57,4 +57,21 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }
 
   const rawSteps = parsed.data.steps;
-  if (rawSteps !== undefined && (!
+  if (rawSteps !== undefined && !Array.isArray(rawSteps)) {
+    return jsonError(400, "INVALID_STEPS", "steps must be an array if provided.");
+  }
+
+  const rawApproved = parsed.data.approved_step_ids;
+  if (rawApproved !== undefined && !Array.isArray(rawApproved)) {
+    return jsonError(400, "INVALID_APPROVED_STEP_IDS", "approved_step_ids must be an array if provided.");
+  }
+
+  const result = await executeEcosystemGoal(ctx.env, {
+    ownerId: auth.owner.ownerId,
+    objective,
+    steps: rawSteps,
+    approvedStepIds: rawApproved,
+  });
+
+  return jsonOk(result);
+}
