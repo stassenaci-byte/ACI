@@ -49,6 +49,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     approved_step_ids?: string[];
   }>(ctx.request);
   if (!parsed.ok) return jsonError(400, "INVALID_REQUEST", parsed.error);
+  if (parsed.data === null || typeof parsed.data !== "object") {
+    return jsonError(400, "INVALID_REQUEST", "Request body must be a valid JSON object.");
+  }
 
   const rawObjective = String(parsed.data.objective ?? "");
   const objective = rawObjective.replace(/[\x00-\x1F\x7F]/g, "").normalize("NFC").trim();

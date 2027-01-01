@@ -73,8 +73,11 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
     page_limit?: number;
     start_cursor?: string;
   }>(ctx.request);
+  if (!body.ok) {
+    return jsonError(400, "INVALID_JSON", "Valid JSON request body is required.");
+  }
 
-  const rawScope = body.ok && typeof body.data.scope === "string" ? body.data.scope.trim().toLowerCase() : "";
+  const rawScope = typeof body.data.scope === "string" ? body.data.scope.trim().toLowerCase() : "";
   const toolkitSlug =
     body.ok && typeof body.data.toolkit_slug === "string" && body.data.toolkit_slug.trim()
       ? body.data.toolkit_slug.trim().toLowerCase()
