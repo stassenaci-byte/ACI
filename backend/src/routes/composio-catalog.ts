@@ -41,24 +41,28 @@ export async function handleComposioStatus(ctx: RouteContext): Promise<Response>
   if (!auth.ok) return auth.response;
 
   const config = inspectComposioConfig(ctx.env);
-  const [counts, latestSyncRun, recentSyncRuns] = await Promise.all([
-    getCatalogCounts(ctx.env.DB, auth.owner.ownerId),
-    getLatestSyncRun(ctx.env.DB, auth.owner.ownerId),
-    listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5),
-  ]);
+  try {
+    const [counts, latestSyncRun, recentSyncRuns] = await Promise.all([
+      getCatalogCounts(ctx.env.DB, auth.owner.ownerId),
+      getLatestSyncRun(ctx.env.DB, auth.owner.ownerId),
+      listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5),
+    ]);
 
-  return jsonOk({
-    configured: config.configured,
-    api_version: config.apiVersion,
-    base_url: config.baseUrl,
-    default_sync_max_pages: config.defaultSyncMaxPages,
-    note: config.note,
-    auto_connect_enabled: false,
-    google_drive_affected: false,
-    counts,
-    latest_sync_run: latestSyncRun,
-    recent_sync_runs: recentSyncRuns,
-  });
+    return jsonOk({
+      configured: config.configured,
+      api_version: config.apiVersion,
+      base_url: config.baseUrl,
+      default_sync_max_pages: config.defaultSyncMaxPages,
+      note: config.note,
+      auto_connect_enabled: false,
+      google_drive_affected: false,
+      counts,
+      latest_sync_run: latestSyncRun,
+      recent_sync_runs: recentSyncRuns,
+    });
+  } catch (err) {
+    return jsonError(502, "COMPOSIO_STATUS_FAILED", err instanceof Error ? err.message : String(err));
+  }
 }
 
 export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
