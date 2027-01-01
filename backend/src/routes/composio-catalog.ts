@@ -36,6 +36,24 @@ function parsePositiveInt(raw: string | null, fallback: number, min: number, max
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 }
 
+function validatePaginationParam(raw: string | null, name: string, fallback: number, min: number, max: number): { value: number; error?: Response } {
+  if (!raw) return { value: fallback };
+  if (!/^\d+$/.test(raw.trim())) {
+    return {
+      value: fallback,
+      error: jsonError(400, "INVALID_PAGINATION_PARAMETER", `Query parameter '${name}' must be a valid non-negative integer.`)
+    };
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    return {
+      value: fallback,
+      error: jsonError(400, "PAGINATION_BOUNDS_EXCEEDED", `Query parameter '${name}' must be between ${min} and ${max}.`)
+    };
+  }
+  return { value: parsed };
+}
+
 export async function handleComposioStatus(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
@@ -132,8 +150,12 @@ export async function handleListComposioToolkits(ctx: RouteContext): Promise<Res
   const search = url.searchParams.get("search") ?? undefined;
   const category = url.searchParams.get("category") ?? undefined;
   const includeDeprecated = url.searchParams.get("include_deprecated") === "true";
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
-  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  const limitCheck = validatePaginationParam(url.searchParams.get("limit"), "limit", 30, 1, 100);
+  if (limitCheck.error) return limitCheck.error;
+  const offsetCheck = validatePaginationParam(url.searchParams.get("offset"), "offset", 0, 0, 100_000);
+  if (offsetCheck.error) return offsetCheck.error;
+  const limit = limitCheck.value;
+  const offset = offsetCheck.value;
 
   const [page, accounts] = await Promise.all([
     searchToolkits(ctx.env.DB, { search, category, includeDeprecated, limit, offset }),
@@ -178,8 +200,12 @@ export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Respo
 
   const url = new URL(ctx.request.url);
   const search = url.searchParams.get("search") ?? undefined;
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
-  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  const limitCheck = validatePaginationParam(url.searchParams.get("limit"), "limit", 40, 1, 100);
+  if (limitCheck.error) return limitCheck.error;
+  const offsetCheck = validatePaginationParam(url.searchParams.get("offset"), "offset", 0, 0, 100_000);
+  if (offsetCheck.error) return offsetCheck.error;
+  const limit = limitCheck.value;
+  const offset = offsetCheck.value;
 
   const [detail, accounts] = await Promise.all([
     getToolkitWithTools(ctx.env.DB, slug, { search, limit, offset }),
@@ -490,7 +516,9 @@ export async function handleListComposioAudit(ctx: RouteContext): Promise<Respon
   if (!auth.ok) return auth.response;
 
   const url = new URL(ctx.request.url);
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+  const limitCheck = validatePaginationParam(url.searchParams.get("limit"), "limit", 30, 1, 100);
+  if (limitCheck.error) return limitCheck.error;
+  const limit = limitCheck.value;
   const items = await listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit);
   return jsonOk({ items, total: items.length });
 }
