@@ -59,7 +59,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   // D1 provides a shared atomic window across all Worker isolates and regions.
   const now = Date.now();
   const windowStart = now - 60_000;
-  const rate = await ctx.env.DB.prepare(
+  const rateResult = await ctx.env.DB.prepare(
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
      VALUES (?, ?, 1)
      ON CONFLICT(owner_id) DO UPDATE SET
@@ -68,18 +68,20 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
 
-  if (rate && rate.request_count > 30) {
-    return jsonError(429, "RATE_LIMIT_EXCEEDED", "Too many cognitive requests. Please wait a minute before retrying.");
+  if (rateResult && rateResult.request_count > 30) {
+    return jsonError(429, "RATE_LIMIT_EXCEEDED", "Too many cognitive goal requests. Please try again later.");
   }
 
-  try {
-    const result = await executeEcosystemGoal(ctx.env, {
-      objective,
-      steps: rawSteps,
-      approvedStepIds: rawApproved,
-    });
-    return jsonOk(result);
-  } catch (err: any) {
-    return jsonError(500, "COGNITIVE_EXECUTION_ERROR", err?.message ?? "Unknown cognitive execution error");
+  const goalResult = await executeEcosystemGoal(ctx.env, {
+    ownerId: auth.owner.ownerId,
+    objective,
+    steps: rawSteps,
+    approvedStepIds: rawApproved,
+  });
+
+  if (!goalResult.ok) {
+    return jsonError(500, "COGNITIVE_EXECUTION_FAILED", goalResult.error);
   }
+
+  return jsonOk(goalResult.data);
 }
