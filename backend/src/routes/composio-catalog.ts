@@ -129,8 +129,16 @@ export async function handleListComposioToolkits(ctx: RouteContext): Promise<Res
   if (!auth.ok) return auth.response;
 
   const url = new URL(ctx.request.url);
-  const search = url.searchParams.get("search") ?? undefined;
-  const category = url.searchParams.get("category") ?? undefined;
+  const rawSearch = url.searchParams.get("search");
+  if (rawSearch && rawSearch.length > 256) {
+    return jsonError(400, "INVALID_QUERY", "Search query parameter exceeds maximum length of 256 characters.");
+  }
+  const rawCategory = url.searchParams.get("category");
+  if (rawCategory && rawCategory.length > 256) {
+    return jsonError(400, "INVALID_CATEGORY", "Category query parameter exceeds maximum length of 256 characters.");
+  }
+  const search = rawSearch ?? undefined;
+  const category = rawCategory ?? undefined;
   const includeDeprecated = url.searchParams.get("include_deprecated") === "true";
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
@@ -177,7 +185,11 @@ export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Respo
   }
 
   const url = new URL(ctx.request.url);
-  const search = url.searchParams.get("search") ?? undefined;
+  const rawSearch = url.searchParams.get("search");
+  if (rawSearch && rawSearch.length > 256) {
+    return jsonError(400, "INVALID_QUERY", "Search query parameter exceeds maximum length of 256 characters.");
+  }
+  const search = rawSearch ?? undefined;
   const limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
 
