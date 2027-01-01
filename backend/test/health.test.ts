@@ -38,6 +38,10 @@ test("GET /v1/health passes with real D1 query and R2 checks without leaking sec
   assert.equal(body.checks.secrets.google_oauth_configured, true);
   assert.equal(body.checks.secrets.bootstrap_secret_configured, true);
   assert.equal(body.checks.secrets.gemini_configured, true);
+  assert.equal(typeof body.checks.secrets.token_encryption_configured, "boolean");
+  assert.equal(typeof body.checks.secrets.google_oauth_configured, "boolean");
+  assert.equal(typeof body.checks.secrets.bootstrap_secret_configured, "boolean");
+  assert.equal(typeof body.checks.secrets.gemini_configured, "boolean");
 
   const rawText = JSON.stringify(body);
   assert.ok(!rawText.includes(env.TOKEN_ENCRYPTION_KEY!));
