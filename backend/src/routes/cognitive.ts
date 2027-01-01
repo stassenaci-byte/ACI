@@ -57,16 +57,17 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }
 
   const rawSteps = parsed.data.steps;
-  if (rawSteps !== undefined && (!Array.isArray(rawSteps) || rawSteps.length > 50)) {
-    return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
-  }
   if (rawSteps !== undefined) {
+    if (!Array.isArray(rawSteps) || rawSteps.length > 50) {
+      return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
+    }
     for (const step of rawSteps) {
       if (!step || typeof step !== "object") {
         return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
       }
-      if (typeof (step as any).id !== "string" || typeof (step as any).action !== "string") {
-        return jsonError(400, "INVALID_STEP_FIELDS", "Each step must contain string id and action fields.");
+      const s = step as Record<string, unknown>;
+      if (typeof s.id !== "string" || s.id.trim() === "" || typeof s.action !== "string" || s.action.trim() === "") {
+        return jsonError(400, "INVALID_STEP_FIELDS", "Each step must contain non-empty string id and action fields.");
       }
     }
   }
