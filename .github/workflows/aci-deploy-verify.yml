@@ -130,9 +130,65 @@ jobs:
           test -s .aci-generated-build-check/app/build/outputs/apk/debug/app-debug.apk
           sha256sum .aci-generated-build-check/app/build/outputs/apk/debug/app-debug.apk
 
+  generated-typescript-template-build:
+    name: Build and test generated ${{ matrix.template }} project
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [web_ts, cli_library, cloudflare_worker_api]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Compile ACI's production project generator
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+      - name: Generate the selected project template
+        working-directory: backend
+        env:
+          PROJECT_TEMPLATE: ${{ matrix.template }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs/promises";
+          import { scaffoldSoftwareProject } from "./dist-test/src/ai/project-scaffolder.js";
+          const template = process.env.PROJECT_TEMPLATE;
+          const project = scaffoldSoftwareProject({
+            name: "ACI Generated " + template,
+            goal: "Compile and execute the generated project's own tests in CI.",
+            template
+          });
+          const root = new URL("../.aci-generated-ts-project/", import.meta.url);
+          for (const file of project.files) {
+            const target = new URL(file.path, root);
+            await fs.mkdir(new URL(".", target), { recursive: true });
+            await fs.writeFile(target, file.content, "utf8");
+          }
+          console.log(`Generated ${project.files.length} files for ${template} (${project.totalBytes} bytes).`);
+          NODE
+      - name: Install generated project dependencies
+        working-directory: .aci-generated-ts-project
+        run: npm install --no-audit --no-fund
+      - name: Typecheck generated project
+        working-directory: .aci-generated-ts-project
+        run: npm run typecheck
+      - name: Build and run generated project tests
+        working-directory: .aci-generated-ts-project
+        run: npm test
+      - name: Verify generated Cloudflare Worker dry-run
+        if: ${{ matrix.template == 'cloudflare_worker_api' }}
+        working-directory: .aci-generated-ts-project
+        run: npx wrangler deploy --dry-run
+
   deploy-and-verify-cloudflare:
     name: CI-Gated Main Push Deploy & Post-Deploy Verification (with Safe Rollback)
-    needs: [backend-ci-checks, generated-android-scaffold-build]
+    needs: [backend-ci-checks, generated-android-scaffold-build, generated-typescript-template-build]
     # Routine main-branch pushes deploy only after the full backend CI job passes.
     # Push-triggered runs use the safe defaults: no D1 migrations, no R2, strict health verification.
     if: ${{ github.event_name == 'workflow_dispatch' }}
