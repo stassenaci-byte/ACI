@@ -37,3 +37,28 @@ test("project source archive rejects unsafe paths and oversized file sets", asyn
   project.files[0]!.path = "../outside.txt";
   await assert.rejects(() => buildProjectSourceArchive(project), /Unsafe generated project path/);
 });
+
+test("TypeScript project templates include executable build and test configuration", () => {
+  for (const template of ["web_ts", "cli_library", "cloudflare_worker_api"] as const) {
+    const project = scaffoldSoftwareProject({
+      name: "Buildable Project",
+      goal: "Verify the generated TypeScript project can be compiled and tested.",
+      template,
+    });
+    const byPath = new Map(project.files.map((file) => [file.path, file.content]));
+    assert.ok(byPath.has("package.json"), `${template} must include package.json`);
+    assert.ok(byPath.has("tsconfig.json"), `${template} must include tsconfig.json`);
+    const packageJson = JSON.parse(byPath.get("package.json")!);
+    assert.equal(packageJson.scripts.build, "tsc");
+    assert.equal(packageJson.scripts.typecheck, "tsc --noEmit");
+    assert.match(packageJson.scripts.test, /npm run build/);
+    assert.equal(packageJson.devDependencies.typescript, "^5.8.2");
+    if (template === "cloudflare_worker_api") {
+      assert.ok(byPath.has("wrangler.toml"));
+      assert.equal(packageJson.devDependencies.wrangler, "^4.5.0");
+    }
+    if (template === "web_ts") {
+      assert.match(byPath.get("index.html")!, /\.\/dist\/src\/app\.js/);
+    }
+  }
+});
