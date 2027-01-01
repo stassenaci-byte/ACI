@@ -875,12 +875,16 @@ export async function setMissionStatus(
  * Fair scheduler selector across active missions:
  * prioritizes missions that have never run, then orders by least-recently-run
  * (with priority tie-breaking so high-priority work wins ties without starving others).
+ * Returns several independent missions so a scheduler checkpoint can advance
+ * more than one workstream without letting one long mission monopolize the tick.
  */
-export async function pickNextFairActiveMission(
+export async function pickFairActiveMissions(
   db: D1Database,
   ownerId: string,
+  limit = 3,
   now = Date.now()
-): Promise<MissionDto | null> {
+): Promise<MissionDto[]> {
+  const boundedLimit = Math.max(1, Math.min(10, Math.floor(limit)));
   const res = await db
     .prepare(
       `SELECT * FROM improvement_missions
@@ -891,20 +895,32 @@ export async function pickNextFairActiveMission(
     )
     .bind(ownerId, now)
     .all<Record<string, unknown>>();
+  const selected: MissionDto[] = [];
   for (const row of res.results) {
     const mission = mapMission(row);
     const taskCountRow = await db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM improvement_tasks
-         WHERE owner_id = ? AND mission_id = ? AND status IN ('queued', 'retry_scheduled', 'running')`
+         WHERE owner_id = ? AND mission_id = ?
+           AND (status = 'queued' OR status = 'running'
+             OR (status = 'retry_scheduled' AND (next_retry_at IS NULL OR next_retry_at <= ?)))`
       )
-      .bind(ownerId, mission.id)
+      .bind(ownerId, mission.id, now)
       .first<{ cnt: number }>();
     if (Number(taskCountRow?.cnt ?? 0) > 0) {
-      return mission;
+      selected.push(mission);
+      if (selected.length >= boundedLimit) break;
     }
   }
-  return res.results.length > 0 ? mapMission(res.results[0]!) : null;
+  return selected;
+}
+
+export async function pickNextFairActiveMission(
+  db: D1Database,
+  ownerId: string,
+  now = Date.now()
+): Promise<MissionDto | null> {
+  return (await pickFairActiveMissions(db, ownerId, 1, now))[0] ?? null;
 }
 
 /**
