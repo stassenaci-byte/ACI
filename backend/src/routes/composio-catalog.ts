@@ -37,6 +37,17 @@ function parsePositiveInt(raw: string | null, fallback: number, min: number, max
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 }
 
+function sanitizeSearchQuery(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const sanitized = trimmed.replace(/[\x00-\x1F\x7F]/g, "");
+  if (sanitized.length > 120) {
+    return sanitized.slice(0, 120);
+  }
+  return sanitized;
+}
+
 export async function handleComposioStatus(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
@@ -130,8 +141,9 @@ export async function handleListComposioToolkits(ctx: RouteContext): Promise<Res
   if (!auth.ok) return auth.response;
 
   const url = new URL(ctx.request.url);
-  const search = url.searchParams.get("search") ?? undefined;
-  const category = url.searchParams.get("category") ?? undefined;
+  const search = sanitizeSearchQuery(url.searchParams.get("search"));
+  const categoryRaw = url.searchParams.get("category");
+  const category = categoryRaw ? sanitizeSearchQuery(categoryRaw) : undefined;
   const includeDeprecated = url.searchParams.get("include_deprecated") === "true";
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
@@ -178,7 +190,7 @@ export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Respo
   }
 
   const url = new URL(ctx.request.url);
-  const search = url.searchParams.get("search") ?? undefined;
+  const search = sanitizeSearchQuery(url.searchParams.get("search"));
   const limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
 
