@@ -1,4 +1,4 @@
-import { Composio } from "@composio/core";
+import { Composio, OpenAIProvider } from "@composio/core";
 import {
   getComposioSessionIdForOwner,
   upsertComposioSessionForOwner,
@@ -30,6 +30,7 @@ export type ComposioSdkFactory = (apiKey: string) => ComposioSdkClient;
 const defaultComposioSdkFactory: ComposioSdkFactory = (apiKey) =>
   new Composio({
     apiKey,
+    provider: new OpenAIProvider(),
     allowTracking: false,
   }) as unknown as ComposioSdkClient;
 
