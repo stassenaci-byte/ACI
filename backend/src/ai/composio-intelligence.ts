@@ -18,6 +18,7 @@ import {
   type FetchLike,
   redactComposioSecret,
 } from "../integrations/composio-client.js";
+import { getOwnerComposioSession, type ComposioSdkFactory } from "../integrations/composio-sdk.js";
 import type { CognitiveEngine } from "./cognitive-core.js";
 
 const DOMAIN_SYNONYMS: ReadonlyArray<{ pattern: RegExp; expand: string[] }> = [
