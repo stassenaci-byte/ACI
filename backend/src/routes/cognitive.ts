@@ -57,52 +57,42 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }
 
   const rawSteps = parsed.data.steps;
-  if (rawSteps !== undefined && (!Array.isArray(rawSteps) || rawSteps.length > 50)) {
+  if (rawSteps === undefined || !Array.isArray(rawSteps)) {
+    return jsonError(400, "INVALID_STEPS", "steps must be a provided array.");
+  }
+  if (rawSteps.length > 50) {
     return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
   }
-  if (rawSteps !== undefined) {
-    for (const step of rawSteps) {
-      if (!step || typeof step !== "object") {
-        return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
-      }
-      if (typeof (step as any).id !== "string" || typeof (step as any).action !== "string") {
-        return jsonError(400, "INVALID_STEP_FIELDS", "Each step must contain string id and action fields.");
-      }
+  for (const step of rawSteps) {
+    if (!step || typeof step !== "object") {
+      return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
+    }
+    if (typeof (step as any).id !== "string" || typeof (step as any).action !== "string") {
+      return jsonError(400, "INVALID_STEP_FIELDS", "Each step must have string 'id' and 'action'.");
     }
   }
 
   const rawApproved = parsed.data.approved_step_ids;
-  if (rawApproved !== undefined && (!Array.isArray(rawApproved) || rawApproved.length > 50)) {
-    return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array with at most 50 items.");
+  if (rawApproved !== undefined) {
+    if (!Array.isArray(rawApproved) || !rawApproved.every((id) => typeof id === "string")) {
+      return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array of strings.");
+    }
   }
-  const approvedStepIds = Array.isArray(rawApproved)
-    ? new Set(
-        rawApproved
-          .filter((s): s is string => typeof s === "string")
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0)
-      )
-    : undefined;
 
-  try {
-    const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
-      objective,
-      explicitSteps: Array.isArray(parsed.data.steps) ? parsed.data.steps : undefined,
-      approvedStepIds,
-      fetchImpl: ctx.fetchImpl,
-    });
+  const result = await executeEcosystemGoal(ctx.env, {
+    ownerId: auth.owner.ownerId,
+    objective,
+    steps: rawSteps,
+    approvedStepIds: rawApproved,
+  });
 
-    return jsonOk({
-      goal_id: result.plan.goal.id,
-      plan: result.plan,
-      report: result.report,
-      checkpoints_persisted: result.checkpointsPersisted,
-    });
-  } catch (err) {
-    return jsonError(
-      400,
-      "COGNITIVE_EXECUTION_ERROR",
-      err instanceof Error ? err.message : "Cognitive goal execution failed."
-    );
+  if (!result.success) {
+    return jsonError(400, "COGNITIVE_EXECUTION_FAILED", result.error ?? "Cognitive execution failed");
   }
+
+  return jsonOk({
+    success: true,
+    output: result.output,
+    steps: result.steps,
+  });
 }
