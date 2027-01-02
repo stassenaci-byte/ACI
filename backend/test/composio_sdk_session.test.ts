@@ -52,7 +52,7 @@ function fakeFactory() {
         }];
       },
       config: { connected_accounts: {} },
-      async update(config) {
+      async update(config: { connectedAccounts: Record<string, string | string[]> }) {
         this.config = { connected_accounts: config.connectedAccounts };
         return this.config;
       },
