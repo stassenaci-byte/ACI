@@ -30,12 +30,28 @@ test("Android scaffold is packaged as a real source ZIP with build status explic
 
 test("project source archive rejects unsafe paths and oversized file sets", async () => {
   const project = scaffoldSoftwareProject({
-    name: "Safe Project",
+    name: "Safe Project!@#$",
     goal: "Create a safe sample app.",
     template: "android_compose",
   });
   project.files[0]!.path = "../outside.txt";
   await assert.rejects(() => buildProjectSourceArchive(project), /Unsafe generated project path/);
+
+  const traversalProject = scaffoldSoftwareProject({
+    name: "Traversal Check",
+    goal: "Test absolute paths.",
+    template: "cli_library",
+  });
+  traversalProject.files[0]!.path = "/absolute/path/file.txt";
+  await assert.rejects(() => buildProjectSourceArchive(traversalProject), /Unsafe generated project path/);
+
+  const nestedProject = scaffoldSoftwareProject({
+    name: "Nested Edge Case",
+    goal: "Test deeply nested path traversal vectors.",
+    template: "web_ts",
+  });
+  nestedProject.files.push({ path: "src/../../secret.txt", content: "malicious" });
+  await assert.rejects(() => buildProjectSourceArchive(nestedProject), /Unsafe generated project path/);
 });
 
 test("TypeScript project templates include executable build and test configuration", () => {
