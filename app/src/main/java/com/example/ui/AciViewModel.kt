@@ -1875,6 +1875,8 @@ class AciViewModel(
                 }
                 val bytes = withContext(Dispatchers.IO) {
                     val client = OkHttpClient.Builder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
                         .callTimeout(90, TimeUnit.SECONDS)
                         .build()
                     val request = Request.Builder().url(file.url).get().build()
