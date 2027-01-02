@@ -30,9 +30,29 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
      VALUES (?, ?, 1)
      ON CONFLICT(owner_id) DO UPDATE SET
        request_count = CASE WHEN ? - window_started_at >= 60000 THEN 1 ELSE request_count + 1 END,
-       window_started_at = CASE WHEN ? - window_started_at >= 60000 ? ELSE window_started_at END
+       window_started_at = CASE WHEN ? - window_started_at >= 60000 THEN ? ELSE window_started_at END
      RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, now, now).first<{ request_count: number }>();
+  ).bind(auth.owner.ownerId, now, now, now, now).first<{ request_count: number }>();
 
-  // Wait, let's fix the syntax for window_started_at update properly:
-  // window_started_at = CASE WHEN ? - window_started_at >= 60000 THEN ? ELSE window_started_at END
+  if (rate && rate.request_count > 60) {
+    return jsonError(ctx, "Rate limit exceeded for cognitive routes", 429);
+  }
+
+  const body = await readJsonBody<{ goal?: string; context?: Record<string, unknown>; max_steps?: number }>(ctx.request);
+  if (!body.ok) return body.response;
+
+  const goal = body.data.goal;
+  if (!goal || typeof goal !== "string") {
+    return jsonError(ctx, "Missing or invalid 'goal' parameter", 400);
+  }
+
+  const result = await executeEcosystemGoal({
+    env: ctx.env,
+    ownerId: auth.owner.ownerId,
+    goal,
+    context: body.data.context,
+    maxSteps: body.data.max_steps,
+  });
+
+  return jsonOk(result);
+}
