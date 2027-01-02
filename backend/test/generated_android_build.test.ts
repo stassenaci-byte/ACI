@@ -7,7 +7,7 @@ import { getCreationArtifactD1 } from "../src/db/creation-artifacts.js";
 import { createCreationWithVersion } from "../src/db/creations.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import { handleWorkerRequest } from "../src/index.js";
-import { dispatchGeneratedAndroidBuild, fetchGeneratedAndroidBuildArtifact } from "../src/creations/github-android-build.js";
+import { dispatchGeneratedAndroidBuild, fetchGeneratedAndroidBuildArtifact, fetchLatestVerifiedAciReleaseArtifact } from "../src/creations/github-android-build.js";
 import type { Env } from "../src/env.js";
 
 test("Android scaffold includes a complete Gradle Compose project and executable unit test", () => {
@@ -269,4 +269,65 @@ test("creation task saves owner-scoped Android source and dispatches the build w
   assert.ok(artifact);
   assert.equal(artifact?.meta.mime_type, "application/zip");
   assert.equal(artifact?.meta.filename, "field-notes-source.zip");
+});
+
+
+test("latest ACI release download selects only a successful main run and the exact verified artifact", async () => {
+  const env = {
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    ACI_GH_TOKEN: "test-token",
+  } as Env;
+  const calls: string[] = [];
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("/actions/workflows/aci-android-release-verify.yml/runs?")) {
+      return new Response(JSON.stringify({
+        workflow_runs: [
+          { id: 91, status: "completed", conclusion: "failure", head_branch: "main" },
+          { id: 92, status: "completed", conclusion: "success", head_branch: "feature/untrusted" },
+          { id: 93, status: "completed", conclusion: "success", head_branch: "main", html_url: "https://github.com/stassenaci-byte/ACI/actions/runs/93" },
+        ],
+      }), { status: 200 });
+    }
+    if (url.endsWith("/actions/runs/93/artifacts?per_page=100")) {
+      return new Response(JSON.stringify({
+        artifacts: [
+          { id: 700, name: "other-artifact", expired: false },
+          { id: 701, name: "ACI-Android-Release-Verified", expired: true },
+          { id: 702, name: "ACI-Android-Release-Verified", expired: false },
+        ],
+      }), { status: 200 });
+    }
+    if (url.endsWith("/actions/artifacts/702/zip")) {
+      return new Response(new Uint8Array([80, 75, 3, 4]), { status: 200 });
+    }
+    return new Response("unexpected request", { status: 404 });
+  };
+
+  const result = await fetchLatestVerifiedAciReleaseArtifact(env, mockFetch);
+  assert.equal(result.artifactId, 702);
+  assert.equal(result.runId, 93);
+  assert.equal(result.runUrl, "https://github.com/stassenaci-byte/ACI/actions/runs/93");
+  assert.deepEqual([...new Uint8Array(await result.response.arrayBuffer())], [80, 75, 3, 4]);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0]?.includes("branch=main"));
+  assert.ok(calls[2]?.endsWith("/actions/artifacts/702/zip"));
+});
+
+test("latest ACI release download fails closed when no successful main release exists", async () => {
+  const env = {
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    ACI_GH_TOKEN: "test-token",
+  } as Env;
+  const mockFetch: typeof fetch = async () => new Response(JSON.stringify({
+    workflow_runs: [
+      { id: 44, status: "completed", conclusion: "success", head_branch: "other" },
+      { id: 45, status: "completed", conclusion: "failure", head_branch: "main" },
+    ],
+  }), { status: 200 });
+  await assert.rejects(
+    () => fetchLatestVerifiedAciReleaseArtifact(env, mockFetch),
+    /No successful signed ACI release build was found on main/
+  );
 });

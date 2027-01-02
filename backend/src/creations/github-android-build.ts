@@ -281,3 +281,72 @@ export async function fetchGeneratedAndroidBuildArtifact(
   }
   return { response, artifactId: status.artifactId };
 }
+
+
+/**
+ * Download the latest successful signed ACI app release artifact from the
+ * protected main-branch release workflow. This is a GitHub Actions artifact
+ * (owner-authenticated through the Worker), not a public GitHub Release.
+ */
+export async function fetchLatestVerifiedAciReleaseArtifact(
+  env: Env,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ response: Response; artifactId: number; runId: number; runUrl: string | null }> {
+  const repo = env.GITHUB_REPO?.trim() ?? "";
+  const token = getGitHubToken(env);
+  if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo) || !token) {
+    throw new Error("GitHub Actions release artifact download is not configured.");
+  }
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const runsResponse = await fetchImpl(
+    `https://api.github.com/repos/${repo}/actions/workflows/aci-android-release-verify.yml/runs?branch=main&status=success&per_page=20`,
+    { headers }
+  );
+  if (!runsResponse.ok) throw new Error(`Unable to inspect verified ACI release runs (HTTP ${runsResponse.status}).`);
+  const runsBody = await runsResponse.json() as {
+    workflow_runs?: Array<{
+      id?: number;
+      name?: string;
+      status?: string;
+      conclusion?: string | null;
+      head_branch?: string;
+      html_url?: string;
+    }>;
+  };
+  const run = (runsBody.workflow_runs ?? []).find((item) =>
+    Number.isSafeInteger(item.id) &&
+    item.status === "completed" &&
+    item.conclusion === "success" &&
+    item.head_branch === "main"
+  );
+  if (!run?.id) throw new Error("No successful signed ACI release build was found on main.");
+  const artifactsResponse = await fetchImpl(
+    `https://api.github.com/repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`,
+    { headers }
+  );
+  if (!artifactsResponse.ok) throw new Error(`Unable to inspect ACI release artifacts (HTTP ${artifactsResponse.status}).`);
+  const artifactsBody = await artifactsResponse.json() as {
+    artifacts?: Array<{ id?: number; name?: string; expired?: boolean }>;
+  };
+  const artifact = (artifactsBody.artifacts ?? []).find((item) =>
+    item.name === "ACI-Android-Release-Verified" &&
+    Number.isSafeInteger(item.id) &&
+    item.expired !== true
+  );
+  if (!artifact?.id) throw new Error("The latest successful ACI release has no retained verified APK artifact.");
+  const downloadResponse = await fetchImpl(
+    `https://api.github.com/repos/${repo}/actions/artifacts/${artifact.id}/zip`,
+    { headers }
+  );
+  if (!downloadResponse.ok) throw new Error(`Verified ACI release artifact download failed (HTTP ${downloadResponse.status}).`);
+  return {
+    response: downloadResponse,
+    artifactId: artifact.id,
+    runId: run.id,
+    runUrl: run.html_url ?? null,
+  };
+}
