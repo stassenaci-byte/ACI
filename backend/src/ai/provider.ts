@@ -7,7 +7,9 @@ export type InferencePart =
       mimeType: string;
       dataBase64: string;
       imageDetail?: "low" | "high" | "auto";
-    };
+    }
+  | { type: "function_call"; name: string; args: Record<string, unknown>; thoughtSignature?: string }
+  | { type: "function_response"; name: string; response: Record<string, unknown> };
 
 export interface InferenceMessage {
   role: InferenceRole;
@@ -28,6 +30,7 @@ export interface InferenceRequest {
   maxOutputTokens?: number;
   responseMimeType?: "text/plain" | "application/json";
   responseSchema?: Record<string, unknown>;
+  tools?: Array<{ functionDeclarations: Array<Record<string, unknown>> }>;
   timeoutMs?: number;
 }
 
@@ -37,6 +40,7 @@ export interface InferenceResponse {
   text: string;
   parsedJson?: unknown;
   finishReason: string | null;
+  toolCalls?: Array<{ name: string; args: Record<string, unknown>; thoughtSignature?: string }>;
   usage: InferenceUsage;
   latencyMs: number;
 }

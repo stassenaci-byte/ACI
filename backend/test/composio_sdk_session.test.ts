@@ -42,7 +42,17 @@ function fakeFactory() {
     return {
       sessionId,
       async tools() {
-        return [{ type: "function", function: { name: "COMPOSIO_SEARCH_TOOLS" } }];
+        return [{
+          type: "function",
+          function: {
+            name: "COMPOSIO_SEARCH_TOOLS",
+            description: "Search available app tools.",
+            parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+          },
+        }];
+      },
+      async execute(toolSlug, arguments_) {
+        return { resultType: "completed", data: { toolSlug, arguments_ }, logId: "log-1" };
       },
       async authorize(toolkit, options) {
         authorized.push({ toolkit, callbackUrl: options?.callbackUrl });
@@ -92,6 +102,9 @@ test("Composio SDK tools and hosted authorization use the owner's persistent ses
   const tools = await getOwnerComposioTools(env, "owner-a", fake.factory);
   assert.equal(tools.sessionId, "session-1");
   assert.equal(tools.tools.length, 1);
+  assert.equal(tools.tools[0]?.name, "COMPOSIO_SEARCH_TOOLS");
+  assert.equal(tools.tools[0]?.parametersJsonSchema.type, "object");
+  assert.equal(tools.session.sessionId, "session-1");
 
   const authorization = await authorizeOwnerComposioToolkit(
     env,

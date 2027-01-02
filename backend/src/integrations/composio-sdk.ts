@@ -1,4 +1,4 @@
-import { Composio } from "@composio/core";
+import { Composio, OpenAIProvider } from "@composio/core";
 import {
   getComposioSessionIdForOwner,
   upsertComposioSessionForOwner,
@@ -12,6 +12,10 @@ export interface ComposioSdkSession {
     toolkitSlug: string,
     options?: { callbackUrl?: string }
   ): Promise<{ id: string; redirectUrl: string }>;
+  execute(
+    toolSlug: string,
+    arguments_?: Record<string, unknown>
+  ): Promise<{ resultType: "completed" | "failed" | "blocked"; data?: unknown; error?: string | null; logId?: string }>;
 }
 
 export interface ComposioSdkClient {
@@ -26,6 +30,7 @@ export type ComposioSdkFactory = (apiKey: string) => ComposioSdkClient;
 const defaultComposioSdkFactory: ComposioSdkFactory = (apiKey) =>
   new Composio({
     apiKey,
+    provider: new OpenAIProvider(),
     allowTracking: false,
   }) as unknown as ComposioSdkClient;
 
@@ -66,10 +71,36 @@ export async function getOwnerComposioTools(
   env: Env,
   ownerId: string,
   factory?: ComposioSdkFactory
-): Promise<{ sessionId: string; tools: unknown[] }> {
+): Promise<{ sessionId: string; session: ComposioSdkSession; tools: Array<{ name: string; description: string; parametersJsonSchema: Record<string, unknown> }> }> {
   const { session } = await getOwnerComposioSession(env, ownerId, factory);
-  const tools = await session.tools();
-  return { sessionId: session.sessionId, tools };
+  const rawTools = await session.tools();
+  const tools = rawTools.flatMap((raw) => {
+    if (typeof raw !== "object" || raw === null) return [];
+    const item = raw as {
+      type?: unknown;
+      function?: { name?: unknown; description?: unknown; parameters?: unknown };
+    };
+    if (item.type !== "function" || typeof item.function?.name !== "string") return [];
+    const schema =
+      typeof item.function.parameters === "object" &&
+      item.function.parameters !== null &&
+      !Array.isArray(item.function.parameters)
+        ? (item.function.parameters as Record<string, unknown>)
+        : { type: "object", properties: {}, required: [] };
+    return [{
+      name: item.function.name,
+      description: typeof item.function.description === "string" ? item.function.description : "",
+      // Gemini's parametersJsonSchema accepts JSON Schema; this avoids lossy conversion
+      // of Composio's nested/open-object input schemas into the narrower OpenAPI Schema type.
+      parametersJsonSchema: {
+        type: "object",
+        properties: {},
+        required: [],
+        ...schema,
+      },
+    }];
+  });
+  return { sessionId: session.sessionId, session, tools };
 }
 
 export async function authorizeOwnerComposioToolkit(

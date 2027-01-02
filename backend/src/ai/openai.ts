@@ -64,7 +64,7 @@ function toOpenAiMessages(request: InferenceRequest): OpenAiChatMessage[] {
     const hasBinary = msg.parts.some((p) => p.type === "inline_binary");
     if (!hasBinary) {
       const combined = msg.parts
-        .map((p) => (p.type === "text" ? p.text : ""))
+        .map((p) => p.type === "text" ? p.text : p.type === "function_call" ? "[Function call: " + p.name + " " + JSON.stringify(p.args) + "]" : p.type === "function_response" ? "[Function result: " + p.name + " " + JSON.stringify(p.response) + "]" : "")
         .filter((t) => t.length > 0)
         .join("\n\n");
       out.push({
@@ -80,7 +80,7 @@ function toOpenAiMessages(request: InferenceRequest): OpenAiChatMessage[] {
         if (part.text.trim().length > 0) {
           parts.push({ type: "text", text: part.text });
         }
-      } else {
+      } else if (part.type === "inline_binary") {
         const mime = part.mimeType.trim().toLowerCase();
         if (!ALLOWED_VISION_MIMES.has(mime)) {
           throw new ProviderError(
@@ -97,6 +97,10 @@ function toOpenAiMessages(request: InferenceRequest): OpenAiChatMessage[] {
             detail,
           },
         });
+      } else if (part.type === "function_call") {
+        parts.push({ type: "text", text: "[Function call: " + part.name + " " + JSON.stringify(part.args) + "]" });
+      } else if (part.type === "function_response") {
+        parts.push({ type: "text", text: "[Function result: " + part.name + " " + JSON.stringify(part.response) + "]" });
       }
     }
     out.push({ role: msg.role === "model" ? "assistant" : "user", content: parts });

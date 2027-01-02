@@ -165,12 +165,16 @@ export class OpenAiCompatibleProvider implements InferenceProvider {
       for (const part of msg.parts) {
         if (part.type === "text") {
           textParts.push(part.text);
-        } else {
+        } else if (part.type === "inline_binary") {
           throw new ProviderError(
             400,
             "AI_BAD_REQUEST",
             "Inline binary multimodal parts are not supported by the OpenAI-compatible text adapter."
           );
+        } else if (part.type === "function_call") {
+          textParts.push("[Function call: " + part.name + " " + JSON.stringify(part.args) + "]");
+        } else {
+          textParts.push("[Function result: " + part.name + " " + JSON.stringify(part.response) + "]");
         }
       }
       messages.push({

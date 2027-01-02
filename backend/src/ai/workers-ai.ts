@@ -42,8 +42,12 @@ function buildWorkersAiMessages(request: InferenceRequest): Array<{ role: string
           "Cloudflare Workers AI text adapter does not support inline binary multimodal attachments."
         );
       }
-      if (part.text.trim().length > 0) {
+      if (part.type === "text" && part.text.trim().length > 0) {
         textParts.push(part.text);
+      } else if (part.type === "function_call") {
+        textParts.push("[Function call: " + part.name + " " + JSON.stringify(part.args) + "]");
+      } else if (part.type === "function_response") {
+        textParts.push("[Function result: " + part.name + " " + JSON.stringify(part.response) + "]");
       }
     }
     if (textParts.length > 0) {
