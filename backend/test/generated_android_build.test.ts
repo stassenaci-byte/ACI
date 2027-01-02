@@ -141,3 +141,54 @@ test("creation task saves owner-scoped Android source and dispatches the build w
   assert.equal(artifact?.meta.mime_type, "application/zip");
   assert.equal(artifact?.meta.filename, "field-notes-source.zip");
 });
+
+test("successful Android build without a downloadable APK does not complete the creation task", async () => {
+  const { env } = createTestEnv({
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    ACI_GH_TOKEN: "test-token",
+  });
+  const ownerId = "android-artifact-owner";
+  const creationId = "creation-withheld-apk";
+  const task = await createTask(env.DB, {
+    ownerId,
+    title: "Create an app with verified delivery",
+    description: "Build and deliver an Android app.",
+    taskType: "creation",
+    maxRetries: 2,
+    metadata: {
+      template: "android_compose",
+      android_build_creation_id: creationId,
+      android_build_poll_attempts: 1,
+    },
+    linkedCreationId: creationId,
+  });
+
+  const result = await executeTaskById(env, ownerId, task.id, {
+    fetchImpl: async (url) => {
+      const target = String(url);
+      if (target.includes("/actions/workflows/aci-build-generated-android.yml/runs")) {
+        return Response.json({
+          workflow_runs: [{
+            id: 987654321,
+            name: "ACI Android build — Field Notes (" + creationId + ")",
+            display_title: "ACI Android build — Field Notes (" + creationId + ")",
+            status: "completed",
+            conclusion: "success",
+            html_url: "https://github.com/stassenaci-byte/ACI/actions/runs/987654321",
+          }],
+        });
+      }
+      if (target.includes("/actions/runs/987654321/artifacts")) {
+        return Response.json({ artifacts: [] });
+      }
+      throw new Error("Unexpected GitHub endpoint: " + target);
+    },
+  });
+
+  assert.equal(result.status, "retry_scheduled");
+  assert.match(result.reason, /no downloadable APK artifact is available/);
+  const stored = await getTaskById(env.DB, ownerId, task.id);
+  assert.equal(stored?.status, "pending");
+  assert.equal(stored?.completed_at, null);
+  assert.match(stored?.last_error ?? "", /downloadable APK/);
+});
