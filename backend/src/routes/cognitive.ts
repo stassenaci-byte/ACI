@@ -99,10 +99,12 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       checkpoints_persisted: result.checkpointsPersisted,
     });
   } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : "Cognitive goal execution failed.";
+    console.error("[CognitiveExecutionError]", { owner_id: auth.owner.ownerId, error: errorMessage });
     return jsonError(
       400,
       "COGNITIVE_EXECUTION_ERROR",
-      err instanceof Error ? err.message : "Cognitive goal execution failed."
+      errorMessage
     );
   }
 }
