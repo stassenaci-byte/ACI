@@ -23,8 +23,9 @@ interface GeminiPartPayload {
     mime_type: string;
     data: string;
   };
-  functionCall?: { name: string; args: Record<string, unknown>; thoughtSignature?: string };
+  functionCall?: { name: string; args: Record<string, unknown> };
   functionResponse?: { name: string; response: Record<string, unknown> };
+  thoughtSignature?: string;
 }
 
 interface GeminiGenerateContentPayload {
@@ -47,7 +48,7 @@ interface GeminiGenerateContentPayload {
 interface GeminiCandidateResponse {
   candidates?: Array<{
     content?: {
-      parts?: Array<{ text?: string; thought?: boolean; functionCall?: { name?: string; args?: Record<string, unknown>; thoughtSignature?: string } }>;
+      parts?: Array<{ text?: string; thought?: boolean; functionCall?: { name?: string; args?: Record<string, unknown> }; thoughtSignature?: string }>;
     };
     finishReason?: string;
   }>;
@@ -72,7 +73,7 @@ function toGeminiParts(parts: InferencePart[]): GeminiPartPayload[] {
       return { inline_data: { mime_type: p.mimeType, data: p.dataBase64 } };
     }
     if (p.type === "function_call") {
-      return { functionCall: { name: p.name, args: p.args, thoughtSignature: p.thoughtSignature } };
+      return { functionCall: { name: p.name, args: p.args }, thoughtSignature: p.thoughtSignature };
     }
     return { functionResponse: { name: p.name, response: p.response } };
   });
@@ -138,7 +139,7 @@ function extractCandidateText(data: GeminiCandidateResponse): {
     blockReason: data.promptFeedback?.blockReason ?? null,
     toolCalls: parts.flatMap((part) =>
       part.functionCall && typeof part.functionCall.name === "string"
-        ? [{ name: part.functionCall.name, args: part.functionCall.args ?? {}, thoughtSignature: part.functionCall.thoughtSignature }]
+        ? [{ name: part.functionCall.name, args: part.functionCall.args ?? {}, thoughtSignature: part.thoughtSignature }]
         : []
     ),
     usage,
