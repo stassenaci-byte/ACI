@@ -10,7 +10,7 @@ import { assessIncomeOpportunityRisk } from "../db/income.js";
 import { createMemoryItem } from "../db/memory.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "./project-scaffolder.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
-import { dispatchGeneratedAndroidBuild } from "../creations/github-android-build.js";
+import { dispatchGeneratedAndroidBuild, getGeneratedAndroidBuildStatus } from "../creations/github-android-build.js";
 import {
   getTaskById,
   recordTaskEvent,
@@ -296,6 +296,94 @@ export async function executeTaskById(
     let usedProvider: string | null = null;
     let usedModel: string | null = null;
     let completionReason = "Executed and verified.";
+    let awaitingAndroidBuild = false;
+    let androidBuildNextRunAt: number | null = null;
+
+    // A queued GitHub build is not task completion. Resume this task later and
+    // reconcile the exact creation ID against the workflow's terminal result.
+    const pendingAndroidCreationId = typeof metadata.android_build_creation_id === "string"
+      ? metadata.android_build_creation_id
+      : null;
+    if (task.task_type === "creation" && pendingAndroidCreationId) {
+      const pollAttempts = Number.isInteger(metadata.android_build_poll_attempts)
+        ? Number(metadata.android_build_poll_attempts)
+        : 0;
+      if (pollAttempts >= 60) {
+        throw new Error("Android build status did not reach a terminal result after 60 checks; inspect the linked GitHub Actions run.");
+      }
+      const buildStatus = await getGeneratedAndroidBuildStatus(
+        env,
+        pendingAndroidCreationId,
+        options?.fetchImpl
+      );
+      if (buildStatus.found && buildStatus.status === "completed") {
+        evidence = JSON.stringify({
+          kind: "android_build_verification",
+          creation_id: pendingAndroidCreationId,
+          run_id: buildStatus.runId,
+          conclusion: buildStatus.conclusion,
+          artifact_available: buildStatus.artifactAvailable,
+          artifact_expired: buildStatus.artifactExpired,
+          run_url: buildStatus.runUrl,
+        });
+        if (buildStatus.conclusion !== "success") {
+          throw new Error(buildStatus.message);
+        }
+        summary = buildStatus.message;
+        completionReason = "Android source creation and GitHub Actions build verification completed successfully.";
+        linkedCreationId = pendingAndroidCreationId;
+      } else {
+        const nextPollAt = Math.max(Date.now(), now) + 60_000;
+        const nextMetadata = {
+          ...metadata,
+          android_build_poll_attempts: pollAttempts + 1,
+        };
+        const pendingEvidence = JSON.stringify({
+          kind: "android_build_verification",
+          creation_id: pendingAndroidCreationId,
+          status: buildStatus.status,
+          found: buildStatus.found,
+          poll_attempt: pollAttempts + 1,
+          run_id: buildStatus.runId,
+          run_url: buildStatus.runUrl,
+        });
+        await env.DB.prepare(
+          `UPDATE aci_tasks
+           SET status = 'pending', metadata_json = ?, next_run_at = ?,
+               result_summary = ?, verification_evidence = ?, updated_at = ?
+           WHERE id = ? AND owner_id = ?`
+        ).bind(
+          JSON.stringify(nextMetadata),
+          nextPollAt,
+          buildStatus.message.slice(0, 1500),
+          pendingEvidence,
+          nextPollAt,
+          task.id,
+          ownerId
+        ).run();
+        await recordTaskEvent(env.DB, {
+          ownerId,
+          taskId: task.id,
+          eventType: "updated",
+          actor: leaseOwner,
+          fromStatus: "running",
+          toStatus: "pending",
+          detail: `Android build remains ${buildStatus.status}; next check scheduled.`,
+          now: nextPollAt,
+        });
+        await releaseTaskLease(env.DB, ownerId, task.id);
+        return {
+          task_id: task.id,
+          status: "retry_scheduled",
+          reason: "Android build is not verified yet; ACI will check its GitHub Actions result again.",
+          linked_creation_id: pendingAndroidCreationId,
+          provider: null,
+          model: null,
+          verification_evidence: pendingEvidence,
+          next_run_at: nextPollAt,
+        };
+      }
+    }
 
     if (task.task_type === "income_research") {
       const assessment = assessIncomeOpportunityRisk({
@@ -429,6 +517,22 @@ export async function executeTaskById(
             options?.fetchImpl
           )
         : null;
+      if (project.template === "android_compose" && androidBuild?.queued) {
+        awaitingAndroidBuild = true;
+        androidBuildNextRunAt = Math.max(Date.now(), now) + 60_000;
+        await env.DB.prepare(
+          "UPDATE aci_tasks SET metadata_json = ? WHERE id = ? AND owner_id = ?"
+        ).bind(
+          JSON.stringify({
+            ...metadata,
+            android_build_creation_id: creationId,
+            android_build_poll_attempts: 0,
+            android_build_dispatched_at: now,
+          }),
+          task.id,
+          ownerId
+        ).run();
+      }
       completionReason = androidBuild?.queued
         ? "Source project saved; Android build queued for CI verification."
         : "Source project saved; target build has not run or could not be queued.";
@@ -523,6 +627,45 @@ export async function executeTaskById(
     }
 
     const doneAt = Math.max(Date.now(), now + 1);
+    if (awaitingAndroidBuild && androidBuildNextRunAt !== null) {
+      await env.DB.prepare(
+        `UPDATE aci_tasks
+         SET status = 'pending', result_summary = ?, verification_evidence = ?,
+             linked_creation_id = ?, last_error = NULL, completed_at = NULL,
+             next_run_at = ?, updated_at = ?
+         WHERE id = ? AND owner_id = ?`
+      ).bind(
+        summary.slice(0, 1500),
+        evidence,
+        linkedCreationId,
+        androidBuildNextRunAt,
+        doneAt,
+        task.id,
+        ownerId
+      ).run();
+      await recordTaskEvent(env.DB, {
+        ownerId,
+        taskId: task.id,
+        eventType: "updated",
+        actor: leaseOwner,
+        fromStatus: "running",
+        toStatus: "pending",
+        detail: "Android source is saved; GitHub Actions build is pending verification.",
+        now: doneAt,
+      });
+      await releaseTaskLease(env.DB, ownerId, task.id);
+      return {
+        task_id: task.id,
+        status: "retry_scheduled",
+        reason: completionReason,
+        linked_creation_id: linkedCreationId,
+        provider: usedProvider,
+        model: usedModel,
+        verification_evidence: evidence,
+        next_run_at: androidBuildNextRunAt,
+      };
+    }
+
     await env.DB
       .prepare(
         `UPDATE aci_tasks
