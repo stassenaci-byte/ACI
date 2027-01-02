@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +61,7 @@ import com.example.core.network.ComposioConnectedAccountDto
 import com.example.core.network.ComposioDiscoveredActionDto
 import com.example.core.network.ComposioToolDto
 import com.example.core.network.ComposioToolkitDto
+import com.example.ui.ComposioReturnedFile
 import com.example.ui.ComposioTab
 import com.example.ui.ComposioUiState
 import com.example.ui.components.AciCard
@@ -99,8 +104,13 @@ fun ComposioScreen(
     onDisconnectAccount: (String) -> Unit,
     onRefreshAudit: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onStageFile: (Uri) -> Unit = {},
+    onDownloadReturnedFile: (ComposioReturnedFile) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onStageFile(uri) }
     var pendingConnectSlug by remember { mutableStateOf<String?>(null) }
     var pendingDisconnectAccount by remember { mutableStateOf<ComposioConnectedAccountDto?>(null) }
 
@@ -290,7 +300,9 @@ fun ComposioScreen(
                     onBack = onCloseTool,
                     onArgsChange = onActionArgumentsChange,
                     onApprovedChange = onOwnerApprovedChange,
-                    onExecute = onExecuteSelectedTool
+                    onExecute = onExecuteSelectedTool,
+                    onPickFile = { filePicker.launch(arrayOf("*/*")) },
+                    onDownloadReturnedFile = onDownloadReturnedFile
                 )
             } else {
                 when (state.selectedTab) {
@@ -875,7 +887,9 @@ private fun ToolInspectorAndExecuteView(
     onBack: () -> Unit,
     onArgsChange: (String) -> Unit,
     onApprovedChange: (Boolean) -> Unit,
-    onExecute: () -> Unit
+    onExecute: () -> Unit,
+    onPickFile: () -> Unit,
+    onDownloadReturnedFile: (ComposioReturnedFile) -> Unit
 ) {
     val requiresApproval = tool.riskLevel != "read_only"
     LazyColumn(
@@ -924,6 +938,21 @@ private fun ToolInspectorAndExecuteView(
         item(key = "tool_execute_form") {
             AciCard {
                 Text("Action Arguments (JSON)", style = MaterialTheme.typography.titleSmall)
+                if (state.selectedToolSchemaJson?.contains("file_uploadable") == true) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onPickFile,
+                        enabled = !state.isStagingFile && !state.isExecutingAction,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (state.isStagingFile) "Staging file..." else "Attach file for this action")
+                    }
+                    state.stagedFileLabel?.let { label ->
+                        Text("Staged: $label", style = MaterialTheme.typography.bodySmall, color = StatusVerified)
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = state.actionArgumentsJson,
@@ -980,6 +1009,17 @@ private fun ToolInspectorAndExecuteView(
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace
                     )
+                    state.lastReturnedFile?.let { file ->
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { onDownloadReturnedFile(file) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download ${file.name}")
+                        }
+                    }
                 }
             }
         }

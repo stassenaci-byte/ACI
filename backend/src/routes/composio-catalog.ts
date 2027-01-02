@@ -12,6 +12,8 @@ import {
   disconnectConnectedAccountForOwner,
   getCatalogCounts,
   getLatestSyncRun,
+  getActiveAccountForToolkit,
+  getConnectedAccountForOwner,
   getToolDetail,
   getToolkitWithTools,
   listConnectedAccountsForOwner,
@@ -23,6 +25,7 @@ import {
 } from "../db/composio.js";
 import { inspectComposioConfig } from "../env.js";
 import { authorizeOwnerComposioToolkit } from "../integrations/composio-sdk.js";
+import { stageComposioFile } from "../integrations/composio-files.js";
 import { jsonError, jsonOk, jsonResponse } from "../http/response.js";
 import { readJsonBody } from "../http/validation.js";
 import type { RouteContext } from "../http/router.js";
@@ -406,6 +409,108 @@ export async function handleDisconnectComposioAccount(ctx: RouteContext): Promis
     account: updated,
     note: "Disconnected locally inside ACI. You can also revoke provider access inside your Composio dashboard.",
   });
+}
+
+
+function findFileUploadableField(schema: Record<string, unknown>, prefix = ""): string | null {
+  const properties = schema.properties;
+  if (typeof properties === "object" && properties !== null && !Array.isArray(properties)) {
+    for (const [name, raw] of Object.entries(properties as Record<string, unknown>)) {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+      const property = raw as Record<string, unknown>;
+      const path = prefix ? `${prefix}.${name}` : name;
+      if (property.file_uploadable === true) return path;
+      const nested = findFileUploadableField(property, path);
+      if (nested) return nested;
+    }
+  }
+  for (const key of ["anyOf", "oneOf", "allOf"]) {
+    const variants = schema[key];
+    if (Array.isArray(variants)) {
+      for (const variant of variants) {
+        if (typeof variant === "object" && variant !== null && !Array.isArray(variant)) {
+          const nested = findFileUploadableField(variant as Record<string, unknown>, prefix);
+          if (nested) return nested;
+        }
+      }
+    }
+  }
+  if (typeof schema.items === "object" && schema.items !== null && !Array.isArray(schema.items)) {
+    return findFileUploadableField(schema.items as Record<string, unknown>, prefix);
+  }
+  return null;
+}
+
+export async function handleUploadComposioFile(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  let form: FormData;
+  try {
+    form = await ctx.request.formData();
+  } catch {
+    return jsonError(400, "INVALID_MULTIPART_BODY", "Expected a multipart file upload request.");
+  }
+
+  const toolkitSlug = String(form.get("toolkit_slug") ?? "").trim().toLowerCase();
+  const toolSlug = String(form.get("tool_slug") ?? "").trim().toUpperCase();
+  const connectedAccountId = String(form.get("connected_account_id") ?? "").trim();
+  const md5 = String(form.get("md5") ?? "").trim().toLowerCase();
+  const rawFile = form.get("file");
+  if (!/^[a-z0-9_-]{1,80}$/.test(toolkitSlug) || !/^[A-Z0-9_]{1,120}$/.test(toolSlug)) {
+    return jsonError(400, "INVALID_COMPOSIO_TOOL", "A valid Composio toolkit and tool slug are required.");
+  }
+  if (!(rawFile instanceof File)) {
+    return jsonError(400, "COMPOSIO_FILE_REQUIRED", "Select a file to stage for the Composio tool.");
+  }
+  if (rawFile.size <= 0 || rawFile.size > 20 * 1024 * 1024) {
+    return jsonError(413, "COMPOSIO_FILE_SIZE_INVALID", "Composio uploads must be between 1 byte and 20 MiB.");
+  }
+  if (!/^[a-f0-9]{32}$/.test(md5)) {
+    return jsonError(400, "COMPOSIO_FILE_MD5_INVALID", "A valid MD5 checksum is required for file integrity.");
+  }
+
+  const tool = await getToolDetail(ctx.env.DB, toolSlug);
+  if (!tool || tool.toolkit_slug !== toolkitSlug || tool.is_deprecated) {
+    return jsonError(404, "COMPOSIO_TOOL_NOT_FOUND", "The selected Composio tool is not in the synced catalogue.");
+  }
+  const fileField = findFileUploadableField(tool.input_schema);
+  if (!fileField) {
+    return jsonError(400, "COMPOSIO_TOOL_FILE_INPUT_UNSUPPORTED", "The selected tool schema has no file_uploadable input.");
+  }
+
+  const account = connectedAccountId
+    ? await getConnectedAccountForOwner(ctx.env.DB, auth.owner.ownerId, connectedAccountId)
+    : await getActiveAccountForToolkit(ctx.env.DB, auth.owner.ownerId, toolkitSlug);
+  if (!account || account.owner_id !== auth.owner.ownerId || account.toolkit_slug !== toolkitSlug || account.status !== "connected") {
+    return jsonError(409, "COMPOSIO_ACCOUNT_NOT_CONNECTED", "Connect the selected toolkit account before staging a file.");
+  }
+
+  const filename = rawFile.name.split(/[\\/]/).pop()?.trim().slice(0, 255) || "upload.bin";
+  const mimetype = rawFile.type.trim().slice(0, 160) || "application/octet-stream";
+  const bytes = new Uint8Array(await rawFile.arrayBuffer());
+  try {
+    const staged = await stageComposioFile({
+      env: ctx.env,
+      toolkitSlug,
+      toolSlug,
+      filename,
+      mimetype,
+      md5,
+      bytes,
+      fetchImpl: ctx.fetchImpl,
+    });
+    return jsonOk({
+      ok: true,
+      file_field: fileField,
+      file_ref: { name: staged.name, mimetype: staged.mimetype, s3key: staged.s3key },
+      file_id: staged.id,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Composio file staging failed.";
+    const safeMessage = redactComposioSecret(message, ctx.env.COMPOSIO_API_KEY);
+    return jsonError(502, "COMPOSIO_FILE_STAGING_FAILED", safeMessage);
+  }
 }
 
 export async function handleExecuteComposio(ctx: RouteContext): Promise<Response> {

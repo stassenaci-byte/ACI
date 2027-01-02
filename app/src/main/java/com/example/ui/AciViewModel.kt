@@ -2,6 +2,13 @@ package com.example.ui
 
 import android.content.Context
 import android.net.Uri
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import android.os.Build
 import androidx.lifecycle.ViewModel
@@ -1842,6 +1849,82 @@ class AciViewModel(
     fun triggerComposioSync(resumeFromCursor: Boolean = false) = composioController.triggerCatalogSync(resumeFromCursor)
     fun openComposioToolkit(slug: String) = composioController.openToolkitDetail(slug)
     fun openComposioDriveTools() = composioController.syncAndOpenToolkit("googledrive")
+    fun stageComposioFile(uri: Uri) {
+        viewModelScope.launch {
+            val payload = container.readUploadPayload(uri).getOrElse { error ->
+                _uiNotice.value = error.localizedMessage ?: "Unable to read the selected file."
+                return@launch
+            }
+            composioController.stageFileForSelectedTool(
+                fileName = payload.displayName,
+                mimeType = payload.mimeType,
+                bytes = payload.bytes
+            )
+        }
+    }
+
+    fun downloadComposioFile(file: ComposioReturnedFile) {
+        viewModelScope.launch {
+            val taskId = taskTracker.startTask("Downloading Composio file", file.name)
+            try {
+                val parsed = Uri.parse(file.url)
+                val host = parsed.host.orEmpty().lowercase()
+                val allowedHost = host.endsWith(".amazonaws.com") || host.endsWith(".composio.dev")
+                if (parsed.scheme != "https" || !allowedHost || parsed.encodedAuthority?.contains("@") == true) {
+                    throw SecurityException("The returned file URL is not an approved Composio download host.")
+                }
+                val bytes = withContext(Dispatchers.IO) {
+                    val client = OkHttpClient.Builder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .callTimeout(90, TimeUnit.SECONDS)
+                        .build()
+                    val request = Request.Builder().url(file.url).get().build()
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code}).")
+                        val body = response.body ?: throw IOException("The download returned no file body.")
+                        val declaredLength = body.contentLength()
+                        if (declaredLength > 20L * 1024L * 1024L) {
+                            throw IOException("Composio downloads are limited to 20 MiB in this app flow.")
+                        }
+                        val output = ByteArrayOutputStream()
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                if (total > 20 * 1024 * 1024) {
+                                    throw IOException("Composio downloads are limited to 20 MiB in this app flow.")
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                        output.toByteArray()
+                    }
+                }
+                val staged = container.stageDownloadedFile(
+                    displayName = file.name,
+                    mimeType = file.mimeType,
+                    bytes = bytes
+                )
+                staged.onSuccess {
+                    taskTracker.completeTask(taskId, "Downloaded and staged ${file.name} in ACI Files.")
+                    _uiNotice.value = "Downloaded ${file.name} to ACI Files."
+                }.onFailure { error ->
+                    val message = error.localizedMessage ?: "Unable to stage the downloaded file."
+                    taskTracker.failTask(taskId, message)
+                    _uiNotice.value = message
+                }
+            } catch (error: Exception) {
+                val message = error.localizedMessage ?: "Composio file download failed."
+                taskTracker.failTask(taskId, message)
+                _uiNotice.value = message
+            }
+        }
+    }
+
     fun closeComposioToolkit() = composioController.clearSelectedToolkit()
     fun inspectComposioTool(tool: com.example.core.network.ComposioToolDto) = composioController.inspectTool(tool)
     fun inspectComposioDiscovered(action: com.example.core.network.ComposioDiscoveredActionDto) =

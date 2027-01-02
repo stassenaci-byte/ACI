@@ -24,12 +24,17 @@ import com.example.core.network.fetchComposioToolkits
 import com.example.core.network.initiateComposioAccount
 import com.example.core.network.refreshComposioAccounts
 import com.example.core.network.syncComposioCatalog
+import com.example.core.network.uploadComposioFile
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class ComposioReturnedFile(val url: String, val name: String, val mimeType: String)
 
 enum class ComposioTab(val label: String) {
     CATALOG("Catalogue"),
@@ -57,6 +62,9 @@ data class ComposioUiState(
     val ownerApprovedExecution: Boolean = false,
     val isExecutingAction: Boolean = false,
     val lastExecutionResultJson: String? = null,
+    val isStagingFile: Boolean = false,
+    val stagedFileLabel: String? = null,
+    val lastReturnedFile: ComposioReturnedFile? = null,
     val discoverQuery: String = "",
     val isDiscovering: Boolean = false,
     val discoverResult: ComposioDiscoverResponseDto? = null,
@@ -108,6 +116,9 @@ class ComposioController(
                 selectedTool = null,
                 selectedToolSchemaJson = null,
                 lastExecutionResultJson = null,
+                lastReturnedFile = null,
+                stagedFileLabel = null,
+                isStagingFile = false,
                 ownerApprovedExecution = false
             )
         }
@@ -119,6 +130,9 @@ class ComposioController(
                 selectedTool = null,
                 selectedToolSchemaJson = null,
                 lastExecutionResultJson = null,
+                lastReturnedFile = null,
+                stagedFileLabel = null,
+                isStagingFile = false,
                 ownerApprovedExecution = false
             )
         }
@@ -279,6 +293,9 @@ class ComposioController(
                     actionArgumentsJson = defaultArgs,
                     ownerApprovedExecution = false,
                     lastExecutionResultJson = null,
+                    lastReturnedFile = null,
+                    stagedFileLabel = null,
+                    isStagingFile = false,
                     errorMessage = null
                 )
             }
@@ -308,20 +325,72 @@ class ComposioController(
         )
     }
 
+    fun stageFileForSelectedTool(fileName: String, mimeType: String, bytes: ByteArray) {
+        val tool = _state.value.selectedTool ?: return
+        scope.launch {
+            val workerUrl = effectiveSettings().workerBaseUrl
+            _state.update { it.copy(isStagingFile = true, errorMessage = null) }
+            gateway.uploadComposioFile(
+                rawUrl = workerUrl,
+                toolkitSlug = tool.toolkitSlug,
+                toolSlug = tool.slug,
+                connectedAccountId = null,
+                fileName = fileName,
+                mimeType = mimeType,
+                bytes = bytes
+            ).onSuccess { staged ->
+                try {
+                    val args = JSONObject(_state.value.actionArgumentsJson.ifBlank { "{}" })
+                    val fileReference = JSONObject().apply {
+                        staged.fileRef.forEach { (key, value) -> put(key, value) }
+                    }
+                    putJsonPath(args, staged.fileField, fileReference)
+                    _state.update {
+                        it.copy(
+                            isStagingFile = false,
+                            actionArgumentsJson = args.toString(2),
+                            stagedFileLabel = fileName
+                        )
+                    }
+                    onNotice("Staged ${fileName} for ${tool.slug}.")
+                } catch (error: Exception) {
+                    _state.update { it.copy(isStagingFile = false) }
+                    handleFailure(error)
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isStagingFile = false) }
+                handleFailure(err)
+            }
+        }
+    }
+
     fun executeSelectedTool() {
         val tool = _state.value.selectedTool ?: return
         val argsJson = _state.value.actionArgumentsJson
         val approved = _state.value.ownerApprovedExecution
         scope.launch {
             val workerUrl = effectiveSettings().workerBaseUrl
-            _state.update { it.copy(isExecutingAction = true, errorMessage = null, lastExecutionResultJson = null) }
+            _state.update {
+                it.copy(
+                    isExecutingAction = true,
+                    errorMessage = null,
+                    lastExecutionResultJson = null,
+                    lastReturnedFile = null
+                )
+            }
             gateway.executeComposioActionRaw(
                 rawUrl = workerUrl,
                 toolSlug = tool.slug,
                 argumentsJson = argsJson,
                 ownerApproved = approved
             ).onSuccess { resultJson ->
-                _state.update { it.copy(isExecutingAction = false, lastExecutionResultJson = resultJson) }
+                _state.update {
+                    it.copy(
+                        isExecutingAction = false,
+                        lastExecutionResultJson = resultJson,
+                        lastReturnedFile = extractComposioReturnedFile(resultJson)
+                    )
+                }
                 onNotice("Executed ${tool.slug}.")
                 refreshAudit()
             }.onFailure { err ->
@@ -329,6 +398,57 @@ class ComposioController(
                 handleFailure(err)
             }
         }
+    }
+
+    private fun putJsonPath(root: JSONObject, path: String, value: JSONObject) {
+        val segments = path.split('.').filter { it.isNotBlank() }
+        if (segments.isEmpty()) throw IllegalArgumentException("Composio file field path is empty.")
+        var cursor = root
+        for (segment in segments.dropLast(1)) {
+            val child = cursor.optJSONObject(segment) ?: JSONObject().also { cursor.put(segment, it) }
+            cursor = child
+        }
+        cursor.put(segments.last(), value)
+    }
+
+    private fun extractComposioReturnedFile(raw: String): ComposioReturnedFile? {
+        fun visit(value: Any?, depth: Int): ComposioReturnedFile? {
+            if (depth > 8) return null
+            if (value is JSONObject) {
+                val binary = value.optJSONObject("binary_data")
+                if (binary != null) {
+                    val url = binary.optString("url").takeIf { it.startsWith("https://") }
+                    if (url != null) {
+                        return ComposioReturnedFile(
+                            url = url,
+                            name = value.optString("filename", value.optString("name", "composio-download.bin")),
+                            mimeType = binary.optString("content_type", value.optString("mimetype", "application/octet-stream"))
+                        )
+                    }
+                }
+                val directUrl = listOf("s3url", "download_url", "file_download_url")
+                    .firstNotNullOfOrNull { key -> value.optString(key).takeIf { it.startsWith("https://") } }
+                if (directUrl != null) {
+                    return ComposioReturnedFile(
+                        url = directUrl,
+                        name = value.optString("filename", value.optString("name", "composio-download.bin")),
+                        mimeType = value.optString("mimetype", value.optString("mime_type", "application/octet-stream"))
+                    )
+                }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val found = visit(value.opt(keys.next()), depth + 1)
+                    if (found != null) return found
+                }
+            } else if (value is JSONArray) {
+                for (index in 0 until value.length()) {
+                    val found = visit(value.opt(index), depth + 1)
+                    if (found != null) return found
+                }
+            }
+            return null
+        }
+        return try { visit(JSONObject(raw), 0) } catch (_: Exception) { null }
     }
 
     fun runDiscover() {
