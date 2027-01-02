@@ -13,6 +13,9 @@ import {
 } from "./routed-inference.js";
 import { evaluateResponseQuality } from "./self-evaluator.js";
 import { appendAuditEvent } from "../db/improvements.js";
+import { getToolDetail, recordExecutionAudit, sanitizeForAudit } from "../db/composio.js";
+import { assessComposioSessionToolCall } from "./composio-session-policy.js";
+import type { ComposioSdkSession } from "../integrations/composio-sdk.js";
 
 
 /** Allowlisted checkpoint fields; response text and raw engine payloads never enter audit metadata. */
@@ -34,6 +37,7 @@ export function toCognitiveCheckpointAuditMetadata(checkpoint: CognitiveExecutio
 export interface CognitiveChatOptions extends RoutedInferenceOptions {
   sourceCount?: number;
   retrievedMemoryCount?: number;
+  composioSession?: ComposioSdkSession;
 }
 
 export type CognitiveChatResult = RoutedInferenceResult & {
@@ -56,6 +60,155 @@ export function evaluateCognitiveChatOutput(input: {
  * engines. The persisted evaluator in the route still records the final turn and any
  * owner-review proposal; this preflight runs before the response can be delivered.
  */
+async function executeComposioSessionCall(
+  env: Env,
+  ownerId: string,
+  session: ComposioSdkSession,
+  call: { name: string; args: Record<string, unknown> }
+): Promise<Record<string, unknown>> {
+  const startedAt = Date.now();
+  const policy = await assessComposioSessionToolCall(
+    call.name,
+    call.args,
+    (slug) => getToolDetail(env.DB, slug)
+  );
+  const toolSlug = call.name.trim().toUpperCase();
+  const riskLevel = policy.riskLevel;
+  const toolkitSlug = policy.toolkitSlug;
+  const requestSummary = { arguments: sanitizeForAudit(call.args, env.COMPOSIO_API_KEY) };
+
+  if (!policy.allowed) {
+    await recordExecutionAudit(env.DB, {
+      ownerId,
+      toolSlug,
+      toolkitSlug,
+      riskLevel,
+      approvalRequired: true,
+      approvalGranted: false,
+      status: call.name === "COMPOSIO_MANAGE_CONNECTIONS" ? "blocked_auth" : "blocked_approval",
+      requestSummary,
+      errorCode: "OWNER_APPROVAL_REQUIRED",
+      errorMessage: policy.reason,
+      durationMs: Date.now() - startedAt,
+      apiKeyForRedaction: env.COMPOSIO_API_KEY,
+    }).catch(() => undefined);
+    return { result_type: "blocked", error: policy.reason, approval_required: true };
+  }
+
+  try {
+    const result = await session.execute(call.name, call.args);
+    const succeeded = result.resultType === "completed";
+    const safeData = sanitizeForAudit(result.data, env.COMPOSIO_API_KEY);
+    const safeError = typeof result.error === "string"
+      ? String(sanitizeForAudit(result.error, env.COMPOSIO_API_KEY))
+      : null;
+    await recordExecutionAudit(env.DB, {
+      ownerId,
+      toolSlug,
+      toolkitSlug,
+      riskLevel,
+      approvalRequired: false,
+      approvalGranted: false,
+      status: succeeded ? "ok" : result.resultType === "blocked" ? "blocked_approval" : "error",
+      requestSummary,
+      responseSummary: { result_type: result.resultType, log_id: result.logId ?? null, data: safeData },
+      errorCode: succeeded ? null : "COMPOSIO_SESSION_EXECUTION_FAILED",
+      errorMessage: safeError,
+      durationMs: Date.now() - startedAt,
+      apiKeyForRedaction: env.COMPOSIO_API_KEY,
+    }).catch(() => undefined);
+
+    const serialized = JSON.stringify(safeData ?? null);
+    const boundedData = serialized.length > 12_000
+      ? { preview: serialized.slice(0, 12_000), truncated: true }
+      : safeData;
+    return {
+      result_type: result.resultType,
+      data: boundedData as Record<string, unknown>,
+      error: safeError,
+      log_id: result.logId ?? null,
+    };
+  } catch (error) {
+    const message = String(sanitizeForAudit(
+      error instanceof Error ? error.message : String(error),
+      env.COMPOSIO_API_KEY
+    ));
+    await recordExecutionAudit(env.DB, {
+      ownerId,
+      toolSlug,
+      toolkitSlug,
+      riskLevel,
+      approvalRequired: false,
+      approvalGranted: false,
+      status: "error",
+      requestSummary,
+      errorCode: "COMPOSIO_SESSION_EXECUTION_FAILED",
+      errorMessage: message,
+      durationMs: Date.now() - startedAt,
+      apiKeyForRedaction: env.COMPOSIO_API_KEY,
+    }).catch(() => undefined);
+    return { result_type: "failed", error: message };
+  }
+}
+
+async function executeInferenceWithComposioSession(
+  env: Env,
+  request: InferenceRequest,
+  options: CognitiveChatOptions
+): Promise<RoutedInferenceResult> {
+  const messages = [...request.messages];
+  const maxToolRounds = 5;
+
+  for (let round = 0; round <= maxToolRounds; round++) {
+    const result = await executeRoutedInference(
+      env,
+      { ...request, messages },
+      {
+        ...options,
+        requireFunctionCalling: Boolean(options.composioSession),
+      }
+    );
+    const calls = result.response.toolCalls ?? [];
+    if (calls.length === 0) return result;
+    if (!options.composioSession) {
+      throw new Error("Gemini requested Composio tools but no authenticated Composio session is available.");
+    }
+    if (round === maxToolRounds) {
+      throw new Error("Composio tool loop reached its five-round safety limit; no further actions were executed.");
+    }
+
+    const modelParts = [
+      ...(result.response.text.trim() ? [{ type: "text" as const, text: result.response.text }] : []),
+      ...calls.map((call) => ({
+        type: "function_call" as const,
+        name: call.name,
+        args: call.args,
+        thoughtSignature: call.thoughtSignature,
+      })),
+    ];
+    messages.push({ role: "model", parts: modelParts });
+
+    for (const call of calls) {
+      const response = await executeComposioSessionCall(
+        env,
+        options.ownerId,
+        options.composioSession,
+        call
+      );
+      messages.push({
+        role: "user",
+        parts: [{
+          type: "function_response",
+          name: call.name,
+          response,
+        }],
+      });
+    }
+  }
+
+  throw new Error("Composio tool loop terminated without a final model response.");
+}
+
 export async function executeCognitiveChatTurn(
   env: Env,
   request: InferenceRequest,
@@ -92,7 +245,7 @@ export async function executeCognitiveChatTurn(
       try {
         return {
           ok: true,
-          result: await executeRoutedInference(env, request, {
+          result: await executeInferenceWithComposioSession(env, request, {
             ...options,
             ownerId: context.ownerId,
           }),
