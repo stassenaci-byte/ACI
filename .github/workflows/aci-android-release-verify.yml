@@ -25,7 +25,6 @@ on:
       - "settings.gradle.kts"
       - "build.gradle.kts"
       - "gradle/libs.versions.toml"
-      - ".github/workflows/aci-android-release-verify.yml"
   pull_request:
     branches:
       - main
