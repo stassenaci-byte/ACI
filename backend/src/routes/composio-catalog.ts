@@ -498,6 +498,7 @@ export async function handleUploadComposioFile(ctx: RouteContext): Promise<Respo
       mimetype,
       md5,
       bytes,
+      fetchImpl: ctx.fetchImpl,
     });
     return jsonOk({
       ok: true,
