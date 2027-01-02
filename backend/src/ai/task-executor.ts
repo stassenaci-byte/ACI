@@ -305,8 +305,8 @@ export async function executeTaskById(
       ? metadata.android_build_creation_id
       : null;
     if (task.task_type === "creation" && pendingAndroidCreationId) {
-      const pollAttempts = Number.isInteger(metadata.android_build_poll_attempts)
-        ? Number(metadata.android_build_poll_attempts)
+      const pollAttempts = typeof metadata.android_build_poll_attempts === "number" && Number.isInteger(metadata.android_build_poll_attempts)
+        ? metadata.android_build_poll_attempts
         : 0;
       if (pollAttempts >= 60) {
         throw new Error("Android build status did not reach a terminal result after 60 checks; inspect the linked GitHub Actions run.");
