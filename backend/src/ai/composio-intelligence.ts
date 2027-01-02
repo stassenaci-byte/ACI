@@ -746,6 +746,7 @@ export function createComposioExecuteCognitiveEngine(
         connectedAccountId,
         ownerApproved,
         fetchImpl: options.fetchImpl,
+        sessionMode: true,
       });
       if (!outcome.ok) {
         throw new Error(`[${outcome.code}] ${outcome.message}`);
