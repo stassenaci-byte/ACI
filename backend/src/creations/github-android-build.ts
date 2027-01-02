@@ -262,7 +262,8 @@ export async function fetchGeneratedAndroidBuildArtifact(
   }
   const repo = env.GITHUB_REPO?.trim() ?? "";
   const token = getGitHubToken(env);
-  if (!/^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$/.test(repo) || !token) {
+  const repoParts = repo.split("/");
+  if (repoParts.length !== 2 || repoParts.some((part) => !/^[A-Za-z0-9_.-]{1,100}$/.test(part)) || !token) {
     throw new Error("GitHub Actions artifact download is not configured.");
   }
   const response = await fetchImpl(
