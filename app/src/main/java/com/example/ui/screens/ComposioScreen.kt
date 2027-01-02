@@ -1009,6 +1009,17 @@ private fun ToolInspectorAndExecuteView(
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace
                     )
+                    state.lastReturnedFile?.let { file ->
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { onDownloadReturnedFile(file) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download ${file.name}")
+                        }
+                    }
                 }
             }
         }
