@@ -40,8 +40,9 @@ export async function assessComposioSessionToolCall(
     return blocked("This Composio meta-tool is outside the chat's currently approved execution scope.", "write");
   }
 
+  const toolsArg = args.tools;
   const rawActions = slug === "COMPOSIO_MULTI_EXECUTE_TOOL"
-    ? args.tools
+    ? (Array.isArray(toolsArg) ? toolsArg : (typeof toolsArg === "string" ? (() => { try { const parsed = JSON.parse(toolsArg); return Array.isArray(parsed) ? parsed : null; } catch { return null; } })() : null))
     : [{ tool_slug: slug, arguments: args }];
   if (!Array.isArray(rawActions) || rawActions.length === 0 || rawActions.length > 20) {
     return blocked("The requested execution did not contain a bounded, verifiable tool list.", "write");

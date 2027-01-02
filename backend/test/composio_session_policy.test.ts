@@ -49,6 +49,16 @@ test("unknown, malformed, and direct write actions fail closed", async () => {
   const malformed = await assessComposioSessionToolCall("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{}] }, lookup);
   assert.equal(malformed.allowed, false);
 
+  const stringifiedTools = await assessComposioSessionToolCall("COMPOSIO_MULTI_EXECUTE_TOOL", {
+    tools: JSON.stringify([{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {} }]),
+  }, lookup);
+  assert.equal(stringifiedTools.allowed, true);
+
+  const invalidStringTools = await assessComposioSessionToolCall("COMPOSIO_MULTI_EXECUTE_TOOL", {
+    tools: "not-json-array",
+  }, lookup);
+  assert.equal(invalidStringTools.allowed, false);
+
   const directWrite = await assessComposioSessionToolCall("GMAIL_SEND_EMAIL", { to: "user@example.com" }, lookup);
   assert.equal(directWrite.allowed, false);
 });
