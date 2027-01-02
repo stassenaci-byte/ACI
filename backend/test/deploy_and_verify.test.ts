@@ -239,3 +239,17 @@ test("GitHub workflow requires explicit manual dispatch for production deploymen
     "wrangler d1 migrations apply aci-core-db --remote && node scripts/verify-d1-schema.mjs --remote && wrangler deploy"
   );
 });
+
+test("Actual ACI Android app is compiled and tested on pull requests without publishing a release", () => {
+  const workflowPath = resolve(process.cwd(), "../.github/workflows/aci-android-release-verify.yml");
+  const workflowText = readFileSync(workflowPath, "utf8");
+  assert.ok(workflowText.includes("  pull_request:"));
+  assert.ok(workflowText.includes("name: Test and compile the actual ACI Android app (unsigned PR build)"));
+  assert.ok(workflowText.includes("./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon"));
+  assert.ok(workflowText.includes("package: name='com.aistudio.aci.k7m4xp'"));
+  assert.ok(workflowText.includes("if: ${{ github.event_name == 'pull_request' }}"));
+  assert.ok(workflowText.includes("if: ${{ github.event_name != 'pull_request' }}"));
+
+  const pushTrigger = workflowText.split("  push:", 2)[1]?.split("  pull_request:", 2)[0] ?? "";
+  assert.ok(!pushTrigger.includes(".github/workflows/aci-android-release-verify.yml"));
+});
