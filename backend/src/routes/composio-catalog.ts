@@ -262,6 +262,8 @@ export async function handleListComposioAccounts(ctx: RouteContext): Promise<Res
 
   const url = new URL(ctx.request.url);
   const toolkitSlug = url.searchParams.get("toolkit_slug") ?? undefined;
+  const limit = parsePositiveInt(url.searchParams.get("limit"), 50, 1, 100);
+  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
   const accounts = await listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId, toolkitSlug);
   return jsonOk({ items: accounts, total: accounts.length });
 }
