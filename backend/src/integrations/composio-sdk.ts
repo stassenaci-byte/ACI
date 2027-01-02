@@ -70,7 +70,7 @@ export async function getOwnerComposioTools(
   env: Env,
   ownerId: string,
   factory?: ComposioSdkFactory
-): Promise<{ sessionId: string; tools: Array<{ name: string; description: string; parametersJsonSchema: Record<string, unknown> }> }> {
+): Promise<{ sessionId: string; session: ComposioSdkSession; tools: Array<{ name: string; description: string; parametersJsonSchema: Record<string, unknown> }> }> {
   const { session } = await getOwnerComposioSession(env, ownerId, factory);
   const rawTools = await session.tools();
   const tools = rawTools.flatMap((raw) => {
@@ -99,7 +99,7 @@ export async function getOwnerComposioTools(
       },
     }];
   });
-  return { sessionId: session.sessionId, tools };
+  return { sessionId: session.sessionId, session, tools };
 }
 
 export async function authorizeOwnerComposioToolkit(
