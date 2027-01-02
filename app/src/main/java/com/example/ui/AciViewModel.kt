@@ -1870,7 +1870,7 @@ class AciViewModel(
                 val parsed = Uri.parse(file.url)
                 val host = parsed.host.orEmpty().lowercase()
                 val allowedHost = host.endsWith(".amazonaws.com") || host.endsWith(".composio.dev")
-                if (parsed.scheme != "https" || !allowedHost || parsed.userInfo != null) {
+                if (parsed.scheme != "https" || !allowedHost || parsed.encodedAuthority?.contains("@") == true) {
                     throw SecurityException("The returned file URL is not an approved Composio download host.")
                 }
                 val bytes = withContext(Dispatchers.IO) {
