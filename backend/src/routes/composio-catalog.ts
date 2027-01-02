@@ -43,24 +43,29 @@ export async function handleComposioStatus(ctx: RouteContext): Promise<Response>
   if (!auth.ok) return auth.response;
 
   const config = inspectComposioConfig(ctx.env);
-  const [counts, latestSyncRun, recentSyncRuns] = await Promise.all([
-    getCatalogCounts(ctx.env.DB, auth.owner.ownerId),
-    getLatestSyncRun(ctx.env.DB, auth.owner.ownerId),
-    listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5),
-  ]);
+  try {
+    const [counts, latestSyncRun, recentSyncRuns] = await Promise.all([
+      getCatalogCounts(ctx.env.DB, auth.owner.ownerId),
+      getLatestSyncRun(ctx.env.DB, auth.owner.ownerId),
+      listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5),
+    ]);
 
-  return jsonOk({
-    configured: config.configured,
-    api_version: config.apiVersion,
-    base_url: config.baseUrl,
-    default_sync_max_pages: config.defaultSyncMaxPages,
-    note: config.note,
-    auto_connect_enabled: false,
-    google_drive_affected: false,
-    counts,
-    latest_sync_run: latestSyncRun,
-    recent_sync_runs: recentSyncRuns,
-  });
+    return jsonOk({
+      configured: config.configured,
+      api_version: config.apiVersion,
+      base_url: config.baseUrl,
+      default_sync_max_pages: config.defaultSyncMaxPages,
+      note: config.note,
+      auto_connect_enabled: false,
+      google_drive_affected: false,
+      counts,
+      latest_sync_run: latestSyncRun,
+      recent_sync_runs: recentSyncRuns,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return jsonError(500, "COMPOSIO_STATUS_FAILED", message);
+  }
 }
 
 export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
@@ -137,10 +142,17 @@ export async function handleListComposioToolkits(ctx: RouteContext): Promise<Res
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
 
-  const [page, accounts] = await Promise.all([
-    searchToolkits(ctx.env.DB, { search, category, includeDeprecated, limit, offset }),
-    listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId),
-  ]);
+  let page;
+  let accounts;
+  try {
+    [page, accounts] = await Promise.all([
+      searchToolkits(ctx.env.DB, { search, category, includeDeprecated, limit, offset }),
+      listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId),
+    ]);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return jsonError(500, "COMPOSIO_TOOLKITS_LIST_FAILED", message);
+  }
 
   const statusByToolkit = new Map<string, { status: string; connected_account_id: string | null }>();
   for (const acc of accounts) {
@@ -183,10 +195,17 @@ export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Respo
   const limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
 
-  const [detail, accounts] = await Promise.all([
-    getToolkitWithTools(ctx.env.DB, slug, { search, limit, offset }),
-    listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId, slug),
-  ]);
+  let detail;
+  let accounts;
+  try {
+    [detail, accounts] = await Promise.all([
+      getToolkitWithTools(ctx.env.DB, slug, { search, limit, offset }),
+      listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId, slug),
+    ]);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return jsonError(500, "COMPOSIO_TOOLKIT_DETAIL_FAILED", message);
+  }
 
   if (!detail) {
     return jsonError(404, "TOOLKIT_NOT_FOUND", `Toolkit '${slug}' is not indexed.`);
@@ -475,9 +494,16 @@ export async function handleListComposioAudit(ctx: RouteContext): Promise<Respon
   const url = new URL(ctx.request.url);
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
-  const [items, total] = await Promise.all([
-    listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit, offset),
-    countExecutionAudits(ctx.env.DB, auth.owner.ownerId),
-  ]);
+  let items;
+  let total;
+  try {
+    [items, total] = await Promise.all([
+      listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit, offset),
+      countExecutionAudits(ctx.env.DB, auth.owner.ownerId),
+    ]);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return jsonError(500, "COMPOSIO_AUDITS_LIST_FAILED", message);
+  }
   return jsonOk({ items, total, limit, offset, has_more: offset + items.length < total });
 }
