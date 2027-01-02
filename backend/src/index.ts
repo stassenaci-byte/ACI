@@ -222,6 +222,7 @@ import {
   handleDisconnectComposioAccount,
   handleDiscoverComposio,
   handleExecuteComposio,
+  handleUploadComposioFile,
   handleGetComposioTool,
   handleGetComposioToolkit,
   handleInitiateComposioAccount,
@@ -371,6 +372,7 @@ export function createWorkerRouter(): Router {
   router.post("/v1/composio/accounts/refresh", withDatabase(handleRefreshComposioAccounts));
   router.post("/v1/composio/accounts/initiate", withDatabase(handleInitiateComposioAccount));
   router.post("/v1/composio/accounts/:id/disconnect", withDatabase(handleDisconnectComposioAccount));
+  router.post("/v1/composio/files/upload", withDatabase(handleUploadComposioFile));
   router.post("/v1/composio/execute", withDatabase(handleExecuteComposio));
   router.get("/v1/composio/audit", withDatabase(handleListComposioAudit));
   router.get("/v1/income/opportunities", withDatabase(handleListIncomeOpportunities));
