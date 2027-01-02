@@ -305,6 +305,8 @@ export interface ExecuteComposioActionInput {
   connectedAccountId?: string | null;
   ownerApproved?: boolean;
   fetchImpl?: FetchLike;
+  sessionMode?: boolean;
+  sessionFactory?: ComposioSdkFactory;
 }
 
 export interface ExecuteComposioActionOutcome {
@@ -555,13 +557,39 @@ export async function executeComposioAction(
   }
 
   try {
-    const client = ComposioClient.fromEnv(env, { fetchImpl: input.fetchImpl });
-    const execResult = await client.executeTool({
-      toolSlug: tool.slug,
-      connectedAccountId: resolvedComposioAccountId,
-      userId: ownerId,
-      arguments: input.arguments,
-    });
+    let execResult: {
+      successful: boolean;
+      data?: unknown;
+      logId?: string | null;
+      error?: string | null;
+    };
+    if (input.sessionMode) {
+      const { session } = await getOwnerComposioSession(env, ownerId, input.sessionFactory);
+      if (resolvedComposioAccountId) {
+        const existing = session.config?.connected_accounts ?? {};
+        await session.update({
+          connectedAccounts: {
+            ...existing,
+            [tool.toolkit_slug]: [resolvedComposioAccountId],
+          },
+        });
+      }
+      const sessionResult = await session.execute(tool.slug, input.arguments);
+      execResult = {
+        successful: sessionResult.resultType === "completed",
+        data: sessionResult.data,
+        logId: sessionResult.logId ?? null,
+        error: sessionResult.error ?? null,
+      };
+    } else {
+      const client = ComposioClient.fromEnv(env, { fetchImpl: input.fetchImpl });
+      execResult = await client.executeTool({
+        toolSlug: tool.slug,
+        connectedAccountId: resolvedComposioAccountId,
+        userId: ownerId,
+        arguments: input.arguments,
+      });
+    }
 
     if (!execResult.successful) {
       const errorMsg = redactComposioSecret(
