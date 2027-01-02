@@ -110,13 +110,25 @@ export const ACI_ANDROID_CORE_SOURCE_PATHS = [
   "app/src/test/java/com/example/ClipboardAndImagesRepairTest.kt",
 ] as const;
 
+export function splitCandidatePathsForRotation(
+  entries: GitHubTreeEntry[],
+  priorityPaths?: ReadonlySet<string>
+): { priorityHead: GitHubTreeEntry[]; rotatingTail: GitHubTreeEntry[] } {
+  const guaranteed = new Set(
+    [...ACI_ANDROID_CORE_SOURCE_PATHS, ...(priorityPaths ?? [])].map((path) => path.toLowerCase())
+  );
+  return {
+    priorityHead: entries.filter((entry) => guaranteed.has(entry.path.toLowerCase())),
+    rotatingTail: entries.filter((entry) => !guaranteed.has(entry.path.toLowerCase())),
+  };
+}
+
 export function prioritizeCandidatePaths(
   entries: GitHubTreeEntry[],
   priorityPaths?: ReadonlySet<string>
 ): GitHubTreeEntry[] {
-  const alwaysInspect = new Set<string>(ACI_ANDROID_CORE_SOURCE_PATHS);
   const requested = new Set(
-    [...alwaysInspect, ...(priorityPaths ?? [])].map((path) => path.toLowerCase())
+    [...ACI_ANDROID_CORE_SOURCE_PATHS, ...(priorityPaths ?? [])].map((path) => path.toLowerCase())
   );
   const score = (path: string): number => {
     if (requested.has(path.toLowerCase())) return 200;
@@ -378,16 +390,15 @@ export async function fetchAndInspectRepositorySources(
   }
 
   const ordered = prioritizeCandidatePaths(candidates, prioritySet);
-  // Rotate only non-priority tail candidates across cycles so deferred files never starve forever.
-  const priorityHead = ordered.filter((e) => prioritySet.has(e.path.toLowerCase()));
-  const regularTail = ordered.filter((e) => !prioritySet.has(e.path.toLowerCase()));
+  // Android core and active-proposal paths are guaranteed priority; only the remaining tail rotates.
+  const { priorityHead, rotatingTail } = splitCandidatePathsForRotation(ordered, prioritySet);
   const rotatedTail =
-    rotationCursor > 0 && regularTail.length > 0
+    rotationCursor > 0 && rotatingTail.length > 0
       ? (() => {
-          const offset = rotationCursor % regularTail.length;
-          return [...regularTail.slice(offset), ...regularTail.slice(0, offset)];
+          const offset = rotationCursor % rotatingTail.length;
+          return [...rotatingTail.slice(offset), ...rotatingTail.slice(0, offset)];
         })()
-      : regularTail;
+      : rotatingTail;
   const prioritized = [...priorityHead, ...rotatedTail];
 
   const cache = await loadFileCacheMap(env.DB, ownerId, repoName, branch);
