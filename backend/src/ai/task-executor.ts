@@ -329,6 +329,13 @@ export async function executeTaskById(
         if (buildStatus.conclusion !== "success") {
           throw new Error(buildStatus.message);
         }
+        if (!buildStatus.artifactAvailable || buildStatus.artifactExpired) {
+          throw new Error(
+            buildStatus.artifactExpired
+              ? "Android build passed, but its APK artifact has expired; the task cannot be completed without a downloadable APK."
+              : "Android build passed, but no downloadable APK artifact is available; the task cannot be completed."
+          );
+        }
         summary = buildStatus.message;
         completionReason = "Android source creation and GitHub Actions build verification completed successfully.";
         linkedCreationId = pendingAndroidCreationId;
