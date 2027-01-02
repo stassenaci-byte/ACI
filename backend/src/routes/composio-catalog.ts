@@ -449,7 +449,7 @@ export async function handleUploadComposioFile(ctx: RouteContext): Promise<Respo
   try {
     form = await ctx.request.formData();
   } catch {
-    return jsonError("INVALID_MULTIPART_BODY", "Expected a multipart file upload request.", 400);
+    return jsonError(400, "INVALID_MULTIPART_BODY", "Expected a multipart file upload request.");
   }
 
   const toolkitSlug = String(form.get("toolkit_slug") ?? "").trim().toLowerCase();
@@ -458,32 +458,32 @@ export async function handleUploadComposioFile(ctx: RouteContext): Promise<Respo
   const md5 = String(form.get("md5") ?? "").trim().toLowerCase();
   const rawFile = form.get("file");
   if (!/^[a-z0-9_-]{1,80}$/.test(toolkitSlug) || !/^[A-Z0-9_]{1,120}$/.test(toolSlug)) {
-    return jsonError("INVALID_COMPOSIO_TOOL", "A valid Composio toolkit and tool slug are required.", 400);
+    return jsonError(400, "INVALID_COMPOSIO_TOOL", "A valid Composio toolkit and tool slug are required.");
   }
   if (!(rawFile instanceof File)) {
-    return jsonError("COMPOSIO_FILE_REQUIRED", "Select a file to stage for the Composio tool.", 400);
+    return jsonError(400, "COMPOSIO_FILE_REQUIRED", "Select a file to stage for the Composio tool.");
   }
   if (rawFile.size <= 0 || rawFile.size > 20 * 1024 * 1024) {
-    return jsonError("COMPOSIO_FILE_SIZE_INVALID", "Composio uploads must be between 1 byte and 20 MiB.", 413);
+    return jsonError(413, "COMPOSIO_FILE_SIZE_INVALID", "Composio uploads must be between 1 byte and 20 MiB.");
   }
   if (!/^[a-f0-9]{32}$/.test(md5)) {
-    return jsonError("COMPOSIO_FILE_MD5_INVALID", "A valid MD5 checksum is required for file integrity.", 400);
+    return jsonError(400, "COMPOSIO_FILE_MD5_INVALID", "A valid MD5 checksum is required for file integrity.");
   }
 
   const tool = await getToolDetail(ctx.env.DB, toolSlug);
   if (!tool || tool.toolkit_slug !== toolkitSlug || tool.is_deprecated) {
-    return jsonError("COMPOSIO_TOOL_NOT_FOUND", "The selected Composio tool is not in the synced catalogue.", 404);
+    return jsonError(404, "COMPOSIO_TOOL_NOT_FOUND", "The selected Composio tool is not in the synced catalogue.");
   }
   const fileField = findFileUploadableField(tool.input_schema);
   if (!fileField) {
-    return jsonError("COMPOSIO_TOOL_FILE_INPUT_UNSUPPORTED", "The selected tool schema has no file_uploadable input.", 400);
+    return jsonError(400, "COMPOSIO_TOOL_FILE_INPUT_UNSUPPORTED", "The selected tool schema has no file_uploadable input.");
   }
 
   const account = connectedAccountId
     ? await getConnectedAccountForOwner(ctx.env.DB, auth.owner.ownerId, connectedAccountId)
     : await getActiveAccountForToolkit(ctx.env.DB, auth.owner.ownerId, toolkitSlug);
   if (!account || account.owner_id !== auth.owner.ownerId || account.toolkit_slug !== toolkitSlug || account.status !== "connected") {
-    return jsonError("COMPOSIO_ACCOUNT_NOT_CONNECTED", "Connect the selected toolkit account before staging a file.", 409);
+    return jsonError(409, "COMPOSIO_ACCOUNT_NOT_CONNECTED", "Connect the selected toolkit account before staging a file.");
   }
 
   const filename = rawFile.name.split(/[\\/]/).pop()?.trim().slice(0, 255) || "upload.bin";
@@ -509,7 +509,7 @@ export async function handleUploadComposioFile(ctx: RouteContext): Promise<Respo
   } catch (error) {
     const message = error instanceof Error ? error.message : "Composio file staging failed.";
     const safeMessage = redactComposioSecret(message, ctx.env.COMPOSIO_API_KEY);
-    return jsonError("COMPOSIO_FILE_STAGING_FAILED", safeMessage, 502);
+    return jsonError(502, "COMPOSIO_FILE_STAGING_FAILED", safeMessage);
   }
 }
 
