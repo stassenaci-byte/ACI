@@ -6,7 +6,7 @@ import {
 } from "../creations/generators.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "../ai/project-scaffolder.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
-import { dispatchGeneratedAndroidBuild, fetchGeneratedAndroidBuildArtifact, getGeneratedAndroidBuildStatus } from "../creations/github-android-build.js";
+import { dispatchGeneratedAndroidBuild, fetchGeneratedAndroidBuildArtifact, fetchLatestVerifiedAciReleaseArtifact, getGeneratedAndroidBuildStatus } from "../creations/github-android-build.js";
 import {
   getCreationArtifactD1,
   listCreationArtifactsMetaD1,
@@ -745,4 +745,29 @@ export async function handleGetGeneratedAndroidBuildStatus(ctx: RouteContext): P
     ...status,
     honest_disclosure: status.message,
   });
+}
+
+
+/** Owner-authenticated retrieval of the latest verified signed ACI app build. */
+export async function handleDownloadLatestVerifiedAciRelease(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  try {
+    const artifact = await fetchLatestVerifiedAciReleaseArtifact(ctx.env, ctx.fetchImpl);
+    const headers = new Headers({
+      "Content-Type": "application/zip",
+      "Content-Disposition": 'attachment; filename="aci-verified-release-artifact.zip"',
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+      "X-ACI-GitHub-Artifact-ID": String(artifact.artifactId),
+      "X-ACI-GitHub-Run-ID": String(artifact.runId),
+    });
+    if (artifact.runUrl) headers.set("X-ACI-GitHub-Run-URL", artifact.runUrl);
+    return new Response(artifact.response.body, { status: 200, headers });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Verified ACI release artifact is unavailable.";
+    return jsonError(409, "ACI_RELEASE_ARTIFACT_UNAVAILABLE", message);
+  }
 }
