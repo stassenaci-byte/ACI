@@ -3,9 +3,11 @@ package com.example.core.network
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import retrofit2.Response
+import java.security.MessageDigest
 
 private suspend inline fun <T> BackendGateway.executeComposioProtected(
     rawUrl: String,
@@ -149,6 +151,57 @@ suspend fun BackendGateway.disconnectComposioAccount(
     try {
         val response = createApi(validation.getOrThrow(), 30).disconnectComposioAccount(accountId)
         val body = response.body()?.string()
+        if (response.isSuccessful && body != null) {
+            Result.success(body)
+        } else {
+            Result.failure(handleProtectedFailure(response))
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (ex: Exception) {
+        Result.failure(ex)
+    }
+}
+
+suspend fun BackendGateway.uploadComposioFile(
+    rawUrl: String,
+    toolkitSlug: String,
+    toolSlug: String,
+    connectedAccountId: String?,
+    fileName: String,
+    mimeType: String,
+    bytes: ByteArray
+): Result<ComposioFileUploadResponseDto> = withContext(ioDispatcher) {
+    val validation = validateWorkerUrl(rawUrl)
+    if (validation.isFailure) {
+        return@withContext Result.failure(
+            validation.exceptionOrNull() ?: IllegalStateException("Backend not configured")
+        )
+    }
+    if (bytes.isEmpty() || bytes.size > 20 * 1024 * 1024) {
+        return@withContext Result.failure(
+            IllegalArgumentException("Composio file uploads must be between 1 byte and 20 MiB.")
+        )
+    }
+    val md5 = MessageDigest.getInstance("MD5").digest(bytes)
+        .joinToString("") { "%02x".format(it) }
+    val mediaType = mimeType.takeIf { it.isNotBlank() }?.toMediaType() ?: "application/octet-stream".toMediaType()
+    val textType = "text/plain".toMediaType()
+    val filePart = MultipartBody.Part.createFormData(
+        "file",
+        fileName.substringAfterLast('/').substringAfterLast('\\\\').take(255),
+        bytes.toRequestBody(mediaType)
+    )
+    sessionStore?.hydrateCacheIfNeeded()
+    try {
+        val response = createApi(validation.getOrThrow(), 90).uploadComposioFile(
+            toolkitSlug.trim().toRequestBody(textType),
+            toolSlug.trim().uppercase().toRequestBody(textType),
+            connectedAccountId?.takeIf { it.isNotBlank() }?.toRequestBody(textType),
+            md5.toRequestBody(textType),
+            filePart
+        )
+        val body = response.body()
         if (response.isSuccessful && body != null) {
             Result.success(body)
         } else {
