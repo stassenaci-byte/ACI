@@ -87,7 +87,7 @@ jobs:
           AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           test -s "$APK"
           BADGING="$("$AAPT2" dump badging "$APK")"
-          printf '%s\\n' "$BADGING" | grep -q "package: name='com.aistudio.aci.k7m4xp'"
+          printf '%s\n' "$BADGING" | grep -q "package: name='com.aistudio.aci.k7m4xp'"
           echo "Actual ACI app debug APK exists and package identity is correct."
 
   release:
