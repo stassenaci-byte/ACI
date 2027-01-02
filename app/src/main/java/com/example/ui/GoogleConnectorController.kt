@@ -145,12 +145,8 @@ class GoogleConnectorController(
                         }
                     }
 
-                gateway.fetchDriveSlots(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
-                    .onSuccess { slots ->
-                        if (slots.isNotEmpty()) {
-                            _driveSlots.value = slots
-                        }
-                    }
+                // Google Drive connection discovery is handled by the Composio controller.
+                // Do not invoke the legacy direct Google OAuth slot API here.
             }
         }
     }
