@@ -86,17 +86,119 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
       : undefined;
 
   const scope: ComposioSyncScope = rawScope === "toolkit" ? "toolkit" : "global";
-  const maxPages = body.ok && typeof body.data.max_pages === "number" ? Math.max(1, Math.min(100, body.data.max_pages)) : 10;
 
-  try {
-    const result = await syncComposioCatalog(ctx.env, {
-      ownerId: auth.owner.ownerId,
-      scope,
-      toolkitSlug,
-      maxPages,
-    });
-    return jsonOk(result);
-  } catch (err: any) {
-    return jsonError(err?.message || "Failed to sync Composio catalog", 500);
+  const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
+    scope,
+    toolkitSlug,
+    includeTools: body.ok ? body.data.include_tools : undefined,
+    maxPages: body.ok ? body.data.max_pages : undefined,
+  });
+
+  return jsonOk(result);
+}
+
+export async function handleListComposioToolkits(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const url = new URL(ctx.request.url);
+  const query = url.searchParams.get("q") || undefined;
+  const limit = parsePositiveInt(url.searchParams.get("limit"), 20, 1, 100);
+  const toolkits = await searchToolkits(ctx.env.DB, auth.owner.ownerId, query, limit);
+  return jsonOk({ toolkits });
+}
+
+export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const toolkitSlug = ctx.params.slug;
+  if (!toolkitSlug) return jsonError("Toolkit slug required", 400);
+  const toolkit = await getToolkitWithTools(ctx.env.DB, auth.owner.ownerId, toolkitSlug);
+  if (!toolkit) return jsonError("Toolkit not found", 404);
+  return jsonOk({ toolkit });
+}
+
+export async function handleGetComposioTool(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const toolSlug = ctx.params.slug;
+  if (!toolSlug) return jsonError("Tool slug required", 400);
+  const tool = await getToolDetail(ctx.env.DB, auth.owner.ownerId, toolSlug);
+  if (!tool) return jsonError("Tool not found", 404);
+  return jsonOk({ tool });
+}
+
+export async function handleListComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const accounts = await listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId);
+  return jsonOk({ accounts });
+}
+
+export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const body = await readJsonBody<{ toolkit_slug?: string; redirect_uri?: string }>(ctx.request);
+  if (!body.ok || !body.data.toolkit_slug) {
+    return jsonError("toolkit_slug is required", 400);
   }
+  const authResult = await authorizeOwnerComposioToolkit(ctx.env, auth.owner, body.data.toolkit_slug, body.data.redirect_uri);
+  return jsonOk(authResult);
+}
+
+export async function handleDisconnectComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const accountId = ctx.params.id;
+  if (!accountId) return jsonError("Account ID required", 400);
+  await disconnectConnectedAccountForOwner(ctx.env.DB, auth.owner.ownerId, accountId);
+  return jsonOk({ disconnected: true });
+}
+
+export async function handleRefreshComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const client = new ComposioClient(ctx.env);
+  const remoteAccounts = await client.listConnectedAccounts();
+  for (const acc of remoteAccounts) {
+    await upsertConnectedAccountRecord(ctx.env.DB, auth.owner.ownerId, {
+      connectionId: acc.id,
+      toolkitSlug: acc.toolkitSlug,
+      status: normalizeComposioAccountStatus(acc.status),
+    });
+  }
+  const accounts = await listConnectedAccountsForOwner(ctx.env.DB, auth.owner.ownerId);
+  return jsonOk({ accounts });
+}
+
+export async function handleDiscoverComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const body = await readJsonBody<{ prompt?: string }>(ctx.request);
+  if (!body.ok || !body.data.prompt) {
+    return jsonError("prompt is required", 400);
+  }
+  const discovery = await discoverComposioCapabilities(ctx.env, auth.owner.ownerId, body.data.prompt);
+  return jsonOk(discovery);
+}
+
+export async function handleExecuteComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const body = await readJsonBody<{ action_slug?: string; arguments?: Record<string, unknown> }>(ctx.request);
+  if (!body.ok || !body.data.action_slug) {
+    return jsonError("action_slug is required", 400);
+  }
+  const execution = await executeComposioAction(ctx.env, auth.owner.ownerId, body.data.action_slug, body.data.arguments || {});
+  return jsonOk(execution);
+}
+
+export async function handleListComposioAudit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  const url = new URL(ctx.request.url);
+  const limit = parsePositiveInt(url.searchParams.get("limit"), 20, 1, 100);
+  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 10000);
+  const audits = await listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit, offset);
+  const total = await countExecutionAudits(ctx.env.DB, auth.owner.ownerId);
+  return jsonOk({ audits, total, limit, offset });
 }
