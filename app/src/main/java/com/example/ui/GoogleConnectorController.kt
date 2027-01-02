@@ -145,11 +145,11 @@ class GoogleConnectorController(
                         }
                     }
 
+                // Read legacy slots only to preserve existing chat attachments for accounts
+                // linked by older app builds. New Google Drive authorization is Composio-only.
                 gateway.fetchDriveSlots(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
                     .onSuccess { slots ->
-                        if (slots.isNotEmpty()) {
-                            _driveSlots.value = slots
-                        }
+                        if (slots.isNotEmpty()) _driveSlots.value = slots
                     }
             }
         }

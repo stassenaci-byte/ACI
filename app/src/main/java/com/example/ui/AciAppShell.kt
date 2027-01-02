@@ -634,7 +634,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     settings.workerBaseUrl.isNotBlank()
                                 ) {
                                     // Load slot status when Drive Hub opens.
-                                    viewModel.refreshDriveSlots()
+                                    viewModel.refreshComposioAccounts(syncRemote = true)
                                     if (!githubKnowledgeState.hasLoadedOnce &&
                                         !githubKnowledgeState.isLoading
                                     ) {
@@ -642,16 +642,15 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     }
                                 }
                             }
-                            // Google OAuth completes in the external browser. Refresh slots
-                            // when ACI returns to the foreground so the newly linked account
-                            // appears immediately instead of looking like the link failed.
+                            // Composio-hosted authorization completes in the external browser.
+                            // Refresh the owner-scoped Composio account list when ACI resumes.
                             DisposableEffect(lifecycleOwner, ownerAuthState, settings.workerBaseUrl) {
                                 val observer = LifecycleEventObserver { _, event ->
                                     if (event == Lifecycle.Event.ON_RESUME &&
                                         ownerAuthState is OwnerAuthState.Authenticated &&
                                         settings.workerBaseUrl.isNotBlank()
                                     ) {
-                                        viewModel.refreshDriveSlots()
+                                        viewModel.refreshComposioAccounts(syncRemote = true)
                                     }
                                 }
                                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -691,7 +690,16 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onReadGitHubKnowledge = viewModel::readGitHubKnowledge,
                                 onDismissOpenedGitHubDocument = viewModel::dismissOpenedGitHubDocument,
                                 onSaveGitHubKnowledge = viewModel::saveGitHubKnowledge,
-                                isOwnerAuthenticated = ownerAuthState is OwnerAuthState.Authenticated
+                                isOwnerAuthenticated = ownerAuthState is OwnerAuthState.Authenticated,
+                                composioAccounts = composioState.accounts,
+                                isComposioLoading = composioState.isLoading,
+                                onRefreshComposioAccounts = { viewModel.refreshComposioAccounts(syncRemote = true) },
+                                onConnectComposioDrive = { viewModel.connectComposioToolkit("googledrive") },
+                                onDisconnectComposioDrive = viewModel::disconnectComposioAccount,
+                                onOpenComposioDriveTools = {
+                                    openComposio()
+                                    viewModel.openComposioDriveTools()
+                                }
                             )
                         }
 

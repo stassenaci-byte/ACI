@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.network.ComposioConnectedAccountDto
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
@@ -120,22 +121,27 @@ fun StorageScreen(
     onReadGitHubKnowledge: (String) -> Unit = {},
     onDismissOpenedGitHubDocument: () -> Unit = {},
     onSaveGitHubKnowledge: (String, String, String?) -> Unit = { _, _, _ -> },
-    isOwnerAuthenticated: Boolean = true
+    isOwnerAuthenticated: Boolean = true,
+    composioAccounts: List<ComposioConnectedAccountDto> = emptyList(),
+    isComposioLoading: Boolean = false,
+    onRefreshComposioAccounts: () -> Unit = {},
+    onConnectComposioDrive: () -> Unit = {},
+    onDisconnectComposioDrive: (String) -> Unit = {},
+    onOpenComposioDriveTools: () -> Unit = {}
 ) {
-    val linkedCount = remember(driveSlots) {
-        driveSlots.count { it.status == DriveSlotStatus.Linked }
+    val driveAccounts = remember(composioAccounts) {
+        composioAccounts.filter { it.toolkitSlug.equals("googledrive", ignoreCase = true) }
     }
-    var brokerDialogSlot by remember { mutableStateOf<Int?>(null) }
-    var scopePickerSlot by remember { mutableStateOf<Int?>(null) }
-    var disconnectConfirmSlot by remember { mutableStateOf<DriveAccountSlot?>(null) }
+    val connectedDriveAccounts = remember(driveAccounts) {
+        driveAccounts.filter {
+            it.status.equals("connected", ignoreCase = true) || it.status.equals("active", ignoreCase = true)
+        }
+    }
+    var disconnectComposioAccountId by remember { mutableStateOf<String?>(null) }
     var githubKnowledgePath by remember { mutableStateOf("notes/aci-knowledge.md") }
     var githubKnowledgeContent by remember { mutableStateOf("") }
     var editingSha by remember { mutableStateOf<String?>(null) }
     var editingPath by remember { mutableStateOf<String?>(null) }
-
-    val activeSlot = remember(driveSlots, browserState.activeSlotIndex) {
-        driveSlots.firstOrNull { it.slotIndex == browserState.activeSlotIndex }
-    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -502,8 +508,8 @@ fun StorageScreen(
                     }
                 }
             }
-            item(key = "storage_overview") {
-                AciCard(elevated = true) {
+            item(key = "composio_drive_storage") {
+                AciCard(elevated = true, modifier = Modifier.testTag("composio_google_drive_storage")) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -511,51 +517,98 @@ fun StorageScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Connected Drive Storage",
+                                text = "Google Drive · Composio",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Multi-account Google Drive pools with encrypted server-side token refresh and resumable sync (5 active slots; scalable registry ready).",
+                                text = "Google Drive uses ACI's shared Composio plugin system. Composio handles authorization and account credentials; ACI does not run a separate Google OAuth flow.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         StatusPill(
-                            label = "$linkedCount / 5 LINKED",
-                            dotColor = if (linkedCount > 0) StatusVerified else StatusIdle,
-                            containerColor = if (linkedCount > 0) StatusVerifiedContainer else StatusIdleContainer,
-                            contentColor = if (linkedCount > 0) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
+                            label = if (connectedDriveAccounts.isNotEmpty()) "CONNECTED" else "NOT CONNECTED",
+                            dotColor = if (connectedDriveAccounts.isNotEmpty()) StatusVerified else StatusIdle,
+                            containerColor = if (connectedDriveAccounts.isNotEmpty()) StatusVerifiedContainer else StatusIdleContainer,
+                            contentColor = if (connectedDriveAccounts.isNotEmpty()) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-
-                    Surface(
-                        color = CharcoalSurface,
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(1.dp, CharcoalHairline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = AciBlueBright,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Zero-secret mobile posture: OAuth 2.0 client secrets and refresh tokens are encrypted and refreshed exclusively by your Cloudflare Worker backend.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    if (driveAccounts.isEmpty()) {
+                        Text(
+                            text = "No Google Drive account is linked to this ACI owner yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        driveAccounts.forEach { account ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = account.displayLabel.ifBlank { "Google Drive account" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = account.status.replace('_', ' ').uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (account.status.equals("connected", true)) StatusVerified else StatusWarning
+                                    )
+                                }
+                                TextButton(onClick = { disconnectComposioAccountId = account.id }) {
+                                    Text("Disconnect", color = StatusError)
+                                }
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onRefreshComposioAccounts,
+                            enabled = !isComposioLoading,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Refresh")
+                        }
+                        Button(
+                            onClick = onConnectComposioDrive,
+                            enabled = !isComposioLoading && isOwnerAuthenticated,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Outlined.AddLink, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(if (connectedDriveAccounts.isEmpty()) "Connect" else "Add account")
+                        }
+                    }
+                    if (connectedDriveAccounts.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = onOpenComposioDriveTools,
+                            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Open Google Drive tools")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Use ACI chat or the Composio tools panel for Drive discovery and supported read-only actions. File transfer and ingestion are still being migrated to Composio's file API; writes, sharing and deletion remain approval-gated.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -569,152 +622,28 @@ fun StorageScreen(
                 )
             }
 
-            if (activeSlot != null && activeSlot.status == DriveSlotStatus.Linked) {
-                item(key = "active_drive_browser") {
-                    DriveBrowserSection(
-                        activeSlot = activeSlot,
-                        browserState = browserState,
-                        attachedDriveFiles = attachedDriveFiles,
-                        onSearchQueryChange = onSearchQueryChange,
-                        onSearchSubmit = onSearchSubmit,
-                        onNavigateBreadcrumb = onNavigateBreadcrumb,
-                        onOpenFolder = onOpenFolder,
-                        onLoadMore = onLoadMore,
-                        onSyncSlot = onSyncSlot,
-                        onCreateFolder = onCreateFolder,
-                        onUploadUri = onUploadUri,
-                        onDownloadAndStage = onDownloadAndStage,
-                        onRenameFile = onRenameFile,
-                        onDeleteFile = onDeleteFile,
-                        onInspectIngestion = onInspectIngestion,
-                        onDismissIngestionReport = onDismissIngestionReport,
-                        onToggleAttachToPrompt = onToggleAttachToPrompt
-                    )
-                }
-            }
-
-
-
-            items(driveSlots, key = { it.slotIndex }) { slot ->
-                DriveSlotCard(
-                    slot = slot,
-                    isActiveBrowser = browserState.activeSlotIndex == slot.slotIndex,
-                    onLinkClick = {
-                        if (connectionState is BackendConnectionState.NotConfigured) {
-                            onInitiateSlotLink(slot.slotIndex)
-                            brokerDialogSlot = slot.slotIndex
-                        } else {
-                            scopePickerSlot = slot.slotIndex
-                        }
-                    },
-                    onBrowseClick = { onBrowseSlot(slot.slotIndex) },
-                    onSyncClick = { onSyncSlot(slot.slotIndex) },
-                    onRefreshClick = { onRefreshSlotToken(slot.slotIndex) },
-                    onDisconnectClick = { disconnectConfirmSlot = slot }
-                )
-            }
+            
         }
     }
 
-    if (brokerDialogSlot != null) {
+    disconnectComposioAccountId?.let { accountId ->
         AlertDialog(
-            onDismissRequest = { brokerDialogSlot = null },
+            onDismissRequest = { disconnectComposioAccountId = null },
             containerColor = CharcoalElevated,
-            titleContentColor = MaterialTheme.colorScheme.onBackground,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            title = {
-                Text("Google Drive OAuth Broker Required")
-            },
+            title = { Text("Disconnect Google Drive?") },
             text = {
-                Text(
-                    "To keep OAuth client secrets and Drive refresh tokens off this device, linking Slot 0${brokerDialogSlot} calls POST /v1/drive/slots/${brokerDialogSlot}/oauth/start on your Cloudflare Worker.\n\nConfigure your Worker HTTPS URL in Settings first."
-                )
+                Text("Revoke this Composio-managed Google Drive connection from ACI. Files stored in Google Drive will not be deleted.")
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        brokerDialogSlot = null
-                        onNavigateToSettings()
-                    },
-                    modifier = Modifier.testTag("dialog_go_settings")
-                ) {
-                    Text("Open Settings", color = AciBlueBright)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { brokerDialogSlot = null }) {
-                    Text("Dismiss", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        )
-    }
-
-    if (scopePickerSlot != null) {
-        val targetSlot = scopePickerSlot!!
-        AlertDialog(
-            onDismissRequest = { scopePickerSlot = null },
-            containerColor = CharcoalElevated,
-            title = { Text("Authorize Drive Slot 0$targetSlot") },
-            text = {
-                Text(
-                    "Choose OAuth permission level for Slot 0$targetSlot:\n\n" +
-                        "• Read-Only: Browse, search, download, sync, and ground Gemini chats safely.\n" +
-                        "• Read & Write: Also allows creating folders, uploading files, renaming, and confirmed deletion."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        scopePickerSlot = null
-                        onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadWrite)
-                    },
-                    modifier = Modifier.testTag("dialog_oauth_readwrite")
-                ) {
-                    Text("Read & Write", color = AciBlueBright)
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { scopePickerSlot = null }) {
-                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        disconnectComposioAccountId = null
+                        onDisconnectComposioDrive(accountId)
                     }
-                    TextButton(
-                        onClick = {
-                            scopePickerSlot = null
-                            onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadOnly)
-                        },
-                        modifier = Modifier.testTag("dialog_oauth_readonly")
-                    ) {
-                        Text("Read-Only", color = StatusVerified)
-                    }
-                }
-            }
-        )
-    }
-
-    disconnectConfirmSlot?.let { target ->
-        AlertDialog(
-            onDismissRequest = { disconnectConfirmSlot = null },
-            containerColor = CharcoalElevated,
-            title = { Text("Disconnect ${target.slotCode}?") },
-            text = {
-                Text(
-                    "Remove the Google Drive connection for ${target.linkedEmail ?: target.displayLabel ?: "Slot ${target.slotIndex}"}. Stored OAuth tokens will be revoked and deleted from the backend. Your files in Google Drive are never deleted."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        disconnectConfirmSlot = null
-                        onDisconnectSlot(target.slotIndex)
-                    },
-                    modifier = Modifier.testTag("dialog_confirm_disconnect_drive")
-                ) {
-                    Text("Disconnect", color = StatusError)
-                }
+                ) { Text("Disconnect", color = StatusError) }
             },
             dismissButton = {
-                TextButton(onClick = { disconnectConfirmSlot = null }) {
+                TextButton(onClick = { disconnectComposioAccountId = null }) {
                     Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

@@ -7,6 +7,8 @@ import type { Env } from "../env.js";
 
 export interface ComposioSdkSession {
   sessionId: string;
+  config?: { connected_accounts?: Record<string, string | string[]>; connectedAccounts?: Record<string, string | string[]> };
+  update(config: { connectedAccounts: Record<string, string | string[]> }): Promise<unknown>;
   tools(): Promise<unknown[]>;
   authorize(
     toolkitSlug: string,

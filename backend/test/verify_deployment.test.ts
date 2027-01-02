@@ -11,7 +11,7 @@ interface VerificationCheckItem {
 }
 
 test("verifyDeployment returns VERIFIED across all checks against healthy Worker", async () => {
-  const { env } = createTestEnv();
+  const { env } = createTestEnv({ COMPOSIO_API_KEY: "test-composio-key" });
 
   const report = (await verifyDeployment({
     baseUrl: "https://aci.stassenaci.workers.dev",
@@ -32,6 +32,7 @@ test("verifyDeployment returns VERIFIED across all checks against healthy Worker
 
 test("verifyDeployment passes strict mandatory checks without optional R2, and fails if requireR2=true", async () => {
   const { env } = createTestEnv({
+    COMPOSIO_API_KEY: "test-composio-key",
     ORIGINAL_FILES: undefined,
     DERIVED_FILES: undefined,
     CREATIONS_BUCKET: undefined,

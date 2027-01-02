@@ -51,6 +51,11 @@ function fakeFactory() {
           },
         }];
       },
+      config: { connected_accounts: {} },
+      async update(config: { connectedAccounts: Record<string, string | string[]> }) {
+        this.config = { connected_accounts: config.connectedAccounts };
+        return this.config;
+      },
       async execute(toolSlug, arguments_) {
         return { resultType: "completed", data: { toolSlug, arguments_ }, logId: "log-1" };
       },

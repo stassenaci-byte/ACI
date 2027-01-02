@@ -417,6 +417,7 @@ export async function handleExecuteComposio(ctx: RouteContext): Promise<Response
     arguments?: Record<string, unknown>;
     connected_account_id?: string;
     owner_approved?: boolean;
+    session_mode?: boolean;
   }>(ctx.request);
 
   if (!body.ok || typeof body.data.tool_slug !== "string" || !body.data.tool_slug.trim()) {
@@ -436,6 +437,7 @@ export async function handleExecuteComposio(ctx: RouteContext): Promise<Response
         ? body.data.connected_account_id.trim()
         : null,
     ownerApproved: body.data.owner_approved === true,
+    sessionMode: body.data.session_mode === true,
   });
 
   if (!outcome.ok) {

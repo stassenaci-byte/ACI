@@ -215,6 +215,30 @@ class ComposioController(
         }
     }
 
+    fun syncAndOpenToolkit(slug: String) {
+        scope.launch {
+            val workerUrl = effectiveSettings().workerBaseUrl
+            _state.update { it.copy(isSyncing = true, errorMessage = null) }
+            gateway.syncComposioCatalog(
+                rawUrl = workerUrl,
+                request = ComposioSyncRequestDto(
+                    scope = "toolkit",
+                    toolkitSlug = slug,
+                    includeTools = true,
+                    maxPages = 5
+                )
+            ).onSuccess { syncRes ->
+                _state.update { it.copy(isSyncing = false, lastSyncResult = syncRes) }
+                onNotice("Loaded ${syncRes.actionsStored + syncRes.actionsUpdated} ${slug} actions from Composio.")
+                refreshAll()
+                openToolkitDetail(slug)
+            }.onFailure { err ->
+                _state.update { it.copy(isSyncing = false) }
+                handleFailure(err)
+            }
+        }
+    }
+
     fun openToolkitDetail(slug: String) {
         scope.launch {
             val workerUrl = effectiveSettings().workerBaseUrl

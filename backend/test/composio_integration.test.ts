@@ -21,6 +21,7 @@ import {
   validateSafeHttpsUrl,
 } from "../src/integrations/composio-client.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
+import type { ComposioSdkClient, ComposioSdkFactory, ComposioSdkSession } from "../src/integrations/composio-sdk.js";
 
 const FAKE_SECRET = "comp_test_super_secret_value_xyz987";
 
@@ -446,4 +447,75 @@ test("Composio audit pagination replaces non-finite bounds with safe defaults", 
 
   await listExecutionAudits(db, "owner-negative-infinity", Number.NEGATIVE_INFINITY, Number.NaN);
   assert.deepEqual(boundValues, ["owner-negative-infinity", 30, 0]);
+});
+
+test("Composio app execution uses the persistent owner session and pins the verified account", async () => {
+  const { env, ownerId } = await bootstrapOwner({ COMPOSIO_API_KEY: FAKE_SECRET });
+  const mockFetch = makeMockComposioFetch({
+    toolkitsPage1: TOOLKITS_P1,
+    toolkitsPage2: TOOLKITS_P2,
+    toolsPage1: TOOLS_P1,
+    toolsPage2: TOOLS_P2,
+  });
+  await syncComposioCatalog(env, ownerId, { scope: "full", maxPages: 10, fetchImpl: mockFetch });
+
+  const account = await upsertConnectedAccountRecord(env.DB, {
+    ownerId,
+    toolkitSlug: "slack",
+    composioAccountId: "ca_slack_owner",
+    status: "connected",
+  });
+
+  const updates: Array<Record<string, string | string[]>> = [];
+  const executions: Array<{ slug: string; args: Record<string, unknown> }> = [];
+  const session: ComposioSdkSession = {
+    sessionId: "session-owner-slack",
+    config: { connected_accounts: { googledrive: ["ca_drive_existing"] } },
+    async update(config) {
+      updates.push(config.connectedAccounts);
+      this.config = { connected_accounts: config.connectedAccounts };
+      return this.config;
+    },
+    async tools() { return []; },
+    async authorize() { return { id: "ca-new", redirectUrl: "https://connect.composio.dev/link/new" }; },
+    async execute(slug, args = {}) {
+      executions.push({ slug, args });
+      return { resultType: "completed", data: { channels: ["general"] }, logId: "sdk-log-1" };
+    },
+  };
+
+  const sessionFactory: ComposioSdkFactory = (_apiKey: string) => ({
+    sessions: {
+      async create(userId: string) {
+        assert.equal(userId, ownerId);
+        return session;
+      },
+      async use(sessionId: string) {
+        assert.equal(sessionId, session.sessionId);
+        return session;
+      },
+    },
+  } as unknown as ComposioSdkClient);
+
+  const result = await executeComposioAction(env, ownerId, {
+    toolSlug: "SLACK_LIST_CHANNELS",
+    arguments: { limit: 10 },
+    connectedAccountId: account.id,
+    ownerApproved: false,
+    sessionMode: true,
+    sessionFactory,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.logId, "sdk-log-1");
+  assert.deepEqual(executions, [{ slug: "SLACK_LIST_CHANNELS", args: { limit: 10 } }]);
+  assert.deepEqual(updates, [{
+    googledrive: ["ca_drive_existing"],
+    slack: ["ca_slack_owner"],
+  }]);
+  assert.equal(await (async () => {
+    const stored = await env.DB.prepare("SELECT session_id FROM composio_sessions WHERE owner_id = ?")
+      .bind(ownerId).first<{ session_id: string }>();
+    return stored?.session_id;
+  })(), "session-owner-slack");
 });

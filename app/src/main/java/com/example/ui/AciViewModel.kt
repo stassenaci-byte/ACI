@@ -1841,6 +1841,7 @@ class AciViewModel(
     fun searchComposioToolkits(loadMore: Boolean = false) = composioController.searchToolkits(loadMore)
     fun triggerComposioSync(resumeFromCursor: Boolean = false) = composioController.triggerCatalogSync(resumeFromCursor)
     fun openComposioToolkit(slug: String) = composioController.openToolkitDetail(slug)
+    fun openComposioDriveTools() = composioController.syncAndOpenToolkit("googledrive")
     fun closeComposioToolkit() = composioController.clearSelectedToolkit()
     fun inspectComposioTool(tool: com.example.core.network.ComposioToolDto) = composioController.inspectTool(tool)
     fun inspectComposioDiscovered(action: com.example.core.network.ComposioDiscoveredActionDto) =

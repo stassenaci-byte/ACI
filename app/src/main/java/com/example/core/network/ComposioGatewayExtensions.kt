@@ -186,6 +186,7 @@ suspend fun BackendGateway.executeComposioActionRaw(
         put("tool_slug", toolSlug.trim().uppercase())
         put("arguments", argsObject)
         put("owner_approved", ownerApproved)
+        put("session_mode", true)
         if (!connectedAccountId.isNullOrBlank()) {
             put("connected_account_id", connectedAccountId.trim())
         }
