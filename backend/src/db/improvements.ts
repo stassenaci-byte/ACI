@@ -561,7 +561,13 @@ function isNearDuplicateProposal(
   let sharedTokens = 0;
   for (const token of incomingTokens) if (existingTokens.has(token)) sharedTokens += 1;
   const topicOverlap = sharedTokens / Math.min(existingTokens.size, incomingTokens.size);
-  return sharedTokens >= 3 && topicOverlap >= 0.4;
+  const sameCategory = String(existing.category ?? "") === String(incoming.category ?? "");
+  // Same-category proposals are often intentionally distinct ideas on one file.
+  // Require near-identical topic language there; cross-category wording variants
+  // can use the lower threshold when both file and topic overlap are strong.
+  return sameCategory
+    ? sharedTokens >= 4 && topicOverlap >= 0.8
+    : sharedTokens >= 3 && topicOverlap >= 0.4;
 }
 
 export async function computeProposalFingerprint(params: {
