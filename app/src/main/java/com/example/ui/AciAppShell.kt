@@ -642,9 +642,8 @@ fun AciAppShell(viewModel: AciViewModel) {
                                     }
                                 }
                             }
-                            // Google OAuth completes in the external browser. Refresh slots
-                            // when ACI returns to the foreground so the newly linked account
-                            // appears immediately instead of looking like the link failed.
+                            // Composio-hosted authorization completes in the external browser.
+                            // Refresh the owner-scoped Composio account list when ACI resumes.
                             DisposableEffect(lifecycleOwner, ownerAuthState, settings.workerBaseUrl) {
                                 val observer = LifecycleEventObserver { _, event ->
                                     if (event == Lifecycle.Event.ON_RESUME &&
