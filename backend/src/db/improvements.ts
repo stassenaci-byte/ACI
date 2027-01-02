@@ -515,6 +515,61 @@ export async function listCapabilities(
   }));
 }
 
+const PROPOSAL_ACTION_WORDS = new Set([
+  "add", "added", "adding", "enhance", "enhanced", "improve", "improved", "improving",
+  "refactor", "refactored", "standardize", "standardized", "fix", "fixed", "update",
+  "updated", "updating", "handle", "handles", "handling", "support", "supports",
+  "ensure", "ensures", "make", "makes", "use", "using", "implement", "implementation",
+  "across", "within", "correctly", "consistently", "properly", "safely", "robust",
+  "robustness", "reliable", "reliability", "better", "improve", "issue", "issues",
+]);
+
+function proposalTopicTokens(...values: string[]): Set<string> {
+  const tokens = values
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(/\s+/)
+    .filter((token) => token.length >= 3 && !PROPOSAL_ACTION_WORDS.has(token));
+  return new Set(tokens);
+}
+
+function isNearDuplicateProposal(
+  existing: Record<string, unknown>,
+  incoming: { title: string; category: ProposalCategory; problemDescription: string; proposedSolution: string; targetFiles: string[] }
+): boolean {
+  const existingFiles = safeParseJson<string[]>(existing.target_files_json as string, []);
+  const leftFiles = new Set(existingFiles.map((path) => path.trim().toLowerCase()).filter(Boolean));
+  const rightFiles = new Set(incoming.targetFiles.map((path) => path.trim().toLowerCase()).filter(Boolean));
+  if (leftFiles.size === 0 || rightFiles.size === 0) return false;
+  let sharedFiles = 0;
+  for (const path of rightFiles) if (leftFiles.has(path)) sharedFiles += 1;
+  const fileOverlap = sharedFiles / Math.min(leftFiles.size, rightFiles.size);
+  if (sharedFiles === 0 || fileOverlap < 0.5) return false;
+
+  const existingTokens = proposalTopicTokens(
+    String(existing.title ?? ""),
+    String(existing.problem_description ?? ""),
+    String(existing.proposed_solution ?? "")
+  );
+  const incomingTokens = proposalTopicTokens(
+    incoming.title,
+    incoming.problemDescription,
+    incoming.proposedSolution
+  );
+  if (existingTokens.size === 0 || incomingTokens.size === 0) return false;
+  let sharedTokens = 0;
+  for (const token of incomingTokens) if (existingTokens.has(token)) sharedTokens += 1;
+  const topicOverlap = sharedTokens / Math.min(existingTokens.size, incomingTokens.size);
+  const sameCategory = String(existing.category ?? "") === String(incoming.category ?? "");
+  // Same-category proposals are often intentionally distinct ideas on one file.
+  // Require near-identical topic language there; cross-category wording variants
+  // can use the lower threshold when both file and topic overlap are strong.
+  return sameCategory
+    ? sharedTokens >= 4 && topicOverlap >= 0.8
+    : sharedTokens >= 3 && topicOverlap >= 0.4;
+}
+
 export async function computeProposalFingerprint(params: {
   category: string;
   title: string;
@@ -562,7 +617,7 @@ export async function upsertProposalDeduplicated(
       targetFiles,
     }));
 
-  const existing = await db
+  let existing = await db
     .prepare(
       `SELECT * FROM improvement_proposals
        WHERE owner_id = ? AND fingerprint = ?
@@ -570,6 +625,30 @@ export async function upsertProposalDeduplicated(
     )
     .bind(params.ownerId, fingerprint)
     .first<Record<string, unknown>>();
+
+  // Exact fingerprints catch repeated wording. This second bounded pass also
+  // consolidates semantically equivalent findings whose title/category wording
+  // differs, but only when their target-file scope substantially overlaps.
+  if (!existing && targetFiles.length > 0) {
+    const recentCandidates = await db
+      .prepare(
+        `SELECT * FROM improvement_proposals
+         WHERE owner_id = ? AND status != 'rejected'
+         ORDER BY updated_at DESC
+         LIMIT 100`
+      )
+      .bind(params.ownerId)
+      .all<Record<string, unknown>>();
+    existing = recentCandidates.results.find((candidate) =>
+      isNearDuplicateProposal(candidate, {
+        title: params.title,
+        category: params.category,
+        problemDescription: params.problemDescription,
+        proposedSolution: params.proposedSolution,
+        targetFiles,
+      })
+    ) ?? null;
+  }
 
   if (existing) {
     const existingStatus = String(existing.status ?? "discovered");
