@@ -26,6 +26,18 @@ on:
       - "build.gradle.kts"
       - "gradle/libs.versions.toml"
       - ".github/workflows/aci-android-release-verify.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradle.properties"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle/libs.versions.toml"
+      - ".github/workflows/aci-android-release-verify.yml"
 
 permissions:
   contents: write
@@ -35,7 +47,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify-pr:
+    if: ${{ github.event_name == 'pull_request' }}
+    name: Test and compile the actual ACI Android app (unsigned PR build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout proposed ACI app source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Run actual ACI app unit tests and compile debug APK
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Verify actual ACI debug APK identity
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          test -s "$APK"
+          BADGING="$("$AAPT2" dump badging "$APK")"
+          printf '%s\\n' "$BADGING" | grep -q "package: name='com.aistudio.aci.k7m4xp'"
+          echo "Actual ACI app debug APK exists and package identity is correct."
+
   release:
+    if: ${{ github.event_name != 'pull_request' }}
     name: Build and verify Stassen ACI release APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
