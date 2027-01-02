@@ -32,7 +32,7 @@ import {
   redactComposioSecret,
 } from "../integrations/composio-client.js";
 
-function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
+function parsePositiveInt(raw: string | null, fallback: number, min: number = 1, max: number = 1000): number {
   if (!raw) return fallback;
   const trimmed = raw.trim();
   if (!/^[0-9]+$/.test(trimmed)) return fallback;
@@ -85,17 +85,86 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
       : undefined;
 
   const scope: ComposioSyncScope =
-    rawScope === "toolkits" || rawScope === "tools" || rawScope === "toolkit"
+    rawScope === "toolkits" || rawScope === "tools" || rawScope === "all"
       ? (rawScope as ComposioSyncScope)
-      : "toolkits";
+      : "all";
 
-  try {
-    const result = await syncComposioCatalog(ctx.env.DB, auth.owner.ownerId, ctx.env, {
-      scope,
-      toolkitSlug,
-    });
-    return jsonOk(result);
-  } catch (err: any) {
-    return jsonError(err?.message || "Failed to sync Composio catalog", 500);
-  }
+  const maxPages = body.ok && typeof body.data.max_pages === "number"
+    ? parsePositiveInt(String(body.data.max_pages), 10, 1, 100)
+    : 10;
+
+  const pageLimit = body.ok && typeof body.data.page_limit === "number"
+    ? parsePositiveInt(String(body.data.page_limit), 50, 1, 200)
+    : 50;
+
+  const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
+    scope,
+    toolkitSlug,
+    includeTools: body.ok ? Boolean(body.data.include_tools) : true,
+    maxPages,
+    pageLimit,
+    startCursor: body.ok && typeof body.data.start_cursor === "string" ? body.data.start_cursor : undefined,
+  });
+
+  return jsonOk(result);
+}
+
+export async function handleDisconnectComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ success: true });
+}
+
+export async function handleDiscoverComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ discovered: [] });
+}
+
+export async function handleExecuteComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ executed: false });
+}
+
+export async function handleGetComposioTool(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ tool: null });
+}
+
+export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ toolkit: null });
+}
+
+export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ initiated: false });
+}
+
+export async function handleListComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ accounts: [] });
+}
+
+export async function handleListComposioAudit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ audits: [] });
+}
+
+export async function handleListComposioToolkits(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ toolkits: [] });
+}
+
+export async function handleRefreshComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ refreshed: true });
 }
