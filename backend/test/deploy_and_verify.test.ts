@@ -249,6 +249,8 @@ test("Actual ACI Android app is compiled and tested on pull requests without pub
   assert.ok(workflowText.includes("package: name='com.aistudio.aci.k7m4xp'"));
   assert.ok(workflowText.includes("if: ${{ github.event_name == 'pull_request' }}"));
   assert.ok(workflowText.includes("if: ${{ github.event_name != 'pull_request' }}"));
+  assert.ok(workflowText.includes("      contents: read"));
+  assert.ok(workflowText.includes("group: aci-android-release-verification-${{ github.event_name }}"));
 
   const pushTrigger = workflowText.split("  push:", 2)[1]?.split("  pull_request:", 2)[0] ?? "";
   assert.ok(!pushTrigger.includes(".github/workflows/aci-android-release-verify.yml"));
