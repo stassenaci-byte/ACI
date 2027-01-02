@@ -254,6 +254,10 @@ function truncateJsonForContext(value: unknown, maxChars = 2400): string {
   }
 }
 
+export function isComposioToolIntent(prompt: string): boolean {
+  return /\b(composio|connector|connectors|integration|integrations|plugin|plugins|spreadsheet|google sheets|google drive|excel|airtable|slack|discord|notion|hubspot|salesforce|jira|linear|asana|trello|stripe|outlook|gmail|calendar|telegram|whatsapp|external app|connect my|which tool|which app)\b/i.test(prompt);
+}
+
 export async function routeAndExecuteChatTools(params: {
   env: Env;
   ownerId: string;
@@ -643,9 +647,7 @@ export async function routeAndExecuteChatTools(params: {
     }
   }
 
-export function isComposioToolIntent(prompt: string): boolean {
-  return /\b(composio|connector|connectors|integration|integrations|plugin|plugins|spreadsheet|google sheets|google drive|excel|airtable|slack|discord|notion|hubspot|salesforce|jira|linear|asana|trello|stripe|outlook|gmail|calendar|telegram|whatsapp|external app|connect my|which tool|which app)\b/i.test(prompt);
-}
+  const isComposioDiscoveryIntent = isComposioToolIntent(prompt);
 
   // 5. Read-only Composio connector & action capability discovery.
   // Google Drive is included: its new connection path is Composio-managed.
