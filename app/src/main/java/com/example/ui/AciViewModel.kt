@@ -1426,7 +1426,7 @@ class AciViewModel(
     fun toggleAttachDriveFile(slotIndex: Int, file: DriveFileItem) =
         connector.toggleAttachDriveFile(slotIndex, file)
 
-    fun refreshDriveSlots() = connector.refreshDriveSlots()
+    fun refreshDriveSlots() = composioController.refreshAccounts(syncRemote = true)
 
     fun initiateDriveSlotLink(slotIndex: Int, accessMode: DriveAccessMode = DriveAccessMode.ReadOnly) =
         connector.initiateDriveSlotLink(slotIndex, accessMode)
