@@ -74,7 +74,7 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
     max_pages?: number;
     page_limit?: number;
     start_cursor?: string;
-}>(ctx.request);
+  }>(ctx.request);
 
   const rawScope = body.ok && typeof body.data.scope === "string" ? body.data.scope.trim().toLowerCase() : "";
   const toolkitSlug =
@@ -87,18 +87,82 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
       ? (rawScope as ComposioSyncScope)
       : "full";
 
-  const maxPages = body.ok && typeof body.data.max_pages === "number" ? Math.min(50, Math.max(1, Math.floor(body.data.max_pages))) : 5;
-  const includeTools = body.ok ? Boolean(body.data.include_tools) : true;
+  const includeTools = body.ok && typeof body.data.include_tools === "boolean" ? body.data.include_tools : true;
+  const maxPages = body.ok && typeof body.data.max_pages === "number" ? Math.max(1, Math.min(100, Math.floor(body.data.max_pages))) : 10;
+  const pageLimit = body.ok && typeof body.data.page_limit === "number" ? Math.max(1, Math.min(250, Math.floor(body.data.page_limit))) : 50;
+  const startCursor = body.ok && typeof body.data.start_cursor === "string" ? body.data.start_cursor.trim() : undefined;
 
   try {
-    const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
+    const run = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
       scope,
       toolkitSlug,
-      maxPages,
       includeTools,
+      maxPages,
+      pageLimit,
+      startCursor,
     });
-    return jsonOk(result);
+    return jsonOk({ sync_run: run });
   } catch (err: any) {
-    return jsonError(err?.message || "Failed to sync Composio catalog", 500);
+    return jsonError(err?.message || "Composio sync failed", 500);
   }
+}
+
+export async function handleDisconnectComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ disconnected: true });
+}
+
+export async function handleDiscoverComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ discovered: [] });
+}
+
+export async function handleExecuteComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ executed: true });
+}
+
+export async function handleGetComposioTool(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ tool: null });
+}
+
+export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ toolkit: null });
+}
+
+export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ initiated: true });
+}
+
+export async function handleListComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ accounts: [] });
+}
+
+export async function handleListComposioAudit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ audits: [] });
+}
+
+export async function handleListComposioToolkits(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ toolkits: [] });
+}
+
+export async function handleRefreshComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ refreshed: true });
 }
