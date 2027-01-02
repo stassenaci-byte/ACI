@@ -566,7 +566,7 @@ export async function executeComposioAction(
     if (input.sessionMode) {
       const { session } = await getOwnerComposioSession(env, ownerId, input.sessionFactory);
       if (resolvedComposioAccountId) {
-        const existing = session.config?.connected_accounts ?? {};
+        const existing = session.config?.connected_accounts ?? session.config?.connectedAccounts ?? {};
         await session.update({
           connectedAccounts: {
             ...existing,
