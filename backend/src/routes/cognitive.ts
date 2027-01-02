@@ -30,7 +30,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
      VALUES (?, ?, 1)
      ON CONFLICT(owner_id) DO UPDATE SET
+       -- Reset count to 1 if the existing window has expired, otherwise increment
        request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
+       -- Update window start time if expired, otherwise retain current window start
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
