@@ -15,7 +15,7 @@ export interface ComposioSessionToolPolicyDecision {
 type ToolLookup = (slug: string) => Promise<{
   slug: string;
   toolkit_slug: string;
-  risk_level: ComposioSessionToolPolicyAction["riskLevel"];
+  risk_level: "read_only" | "write" | "destructive" | "financial_or_external_send";
 } | null>;
 
 const META_READ_ONLY = new Set(["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS"]);
@@ -40,41 +40,53 @@ export async function assessComposioSessionToolCall(
     return blocked("This Composio meta-tool is outside the chat's currently approved execution scope.", "write");
   }
 
+  const toolsArg = args.tools;
   const rawActions = slug === "COMPOSIO_MULTI_EXECUTE_TOOL"
-    ? args.tools
+    ? (Array.isArray(toolsArg) ? toolsArg : (typeof toolsArg === "string" ? (() => { try { const parsed = JSON.parse(toolsArg); return Array.isArray(parsed) ? parsed : null; } catch { return null; } })() : null))
     : [{ tool_slug: slug, arguments: args }];
   if (!Array.isArray(rawActions) || rawActions.length === 0 || rawActions.length > 20) {
     return blocked("The requested execution did not contain a bounded, verifiable tool list.", "write");
   }
 
   const actions: ComposioSessionToolPolicyAction[] = [];
+  let highestRisk: ComposioSessionToolPolicyAction["riskLevel"] = "read_only";
+  const riskOrder: Record<ComposioSessionToolPolicyAction["riskLevel"], number> = {
+    read_only: 1,
+    write: 2,
+    destructive: 3,
+    financial_or_external_send: 4,
+  };
+
   for (const raw of rawActions) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       return blocked("A requested action was not a valid object.", "write", actions);
     }
     const item = raw as Record<string, unknown>;
-    const actionSlug = [item.tool_slug, item.toolSlug, item.slug]
-      .find((value): value is string => typeof value === "string" && value.trim().length > 0);
-    if (!actionSlug) {
-      return blocked("A requested action did not include a verifiable tool slug.", "write", actions);
+    const toolSlug = typeof item.tool_slug === "string" ? item.tool_slug.trim().toUpperCase() : "";
+    if (!toolSlug) {
+      return blocked("A requested action lacked a valid tool slug.", "write", actions);
     }
-    const detail = await lookup(actionSlug);
+
+    const detail = await lookup(toolSlug);
     if (!detail) {
-      return blocked(`Action '${actionSlug}' is not present in ACI's verified Composio catalogue; execution is blocked.`, "write", actions);
+      return blocked(`Tool ${toolSlug} was not found in the verified Composio catalogue.`, "write", actions);
     }
-    const action = {
-      toolSlug: detail.slug,
+
+    const riskLevel = detail.risk_level;
+    const actionObj: ComposioSessionToolPolicyAction = {
+      toolSlug,
       toolkitSlug: detail.toolkit_slug,
-      riskLevel: detail.risk_level,
+      riskLevel,
     };
-    actions.push(action);
-    if (detail.risk_level !== "read_only") {
-      return blocked(
-        `Action '${detail.slug}' has risk '${detail.risk_level}' and requires explicit owner approval; automatic chat execution is blocked.`,
-        detail.risk_level,
-        actions
-      );
+    actions.push(actionObj);
+
+    if (riskOrder[riskLevel] > riskOrder[highestRisk]) {
+      highestRisk = riskLevel;
     }
+  }
+
+  if (highestRisk !== "read_only") {
+    return blocked(`Execution includes actions with risk level ${highestRisk}, requiring explicit owner policy review.`, highestRisk, actions);
   }
 
   return {
@@ -82,6 +94,6 @@ export async function assessComposioSessionToolCall(
     riskLevel: "read_only",
     toolkitSlug: actions[0]?.toolkitSlug ?? "composio",
     actions,
-    reason: "All requested actions are present in ACI's verified catalogue and classified read-only.",
+    reason: "All requested actions are verified read-only operations.",
   };
 }
