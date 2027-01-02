@@ -145,8 +145,12 @@ class GoogleConnectorController(
                         }
                     }
 
-                // Google Drive connection discovery is handled by the Composio controller.
-                // Do not invoke the legacy direct Google OAuth slot API here.
+                // Read legacy slots only to preserve existing chat attachments for accounts
+                // linked by older app builds. New Google Drive authorization is Composio-only.
+                gateway.fetchDriveSlots(currentSettings.workerBaseUrl, currentSettings.timeoutSeconds)
+                    .onSuccess { slots ->
+                        if (slots.isNotEmpty()) _driveSlots.value = slots
+                    }
             }
         }
     }
