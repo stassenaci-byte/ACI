@@ -5,7 +5,7 @@
   "description": "ACI (Artificial Cognitive Intelligence) Cloudflare Workers, D1, and R2 backend foundation",
   "type": "module",
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.22.3"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
