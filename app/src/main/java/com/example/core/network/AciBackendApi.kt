@@ -1473,6 +1473,16 @@ interface AciBackendApi {
         @Path("id") id: String
     ): Response<ResponseBody>
 
+    @Multipart
+    @POST("v1/composio/files/upload")
+    suspend fun uploadComposioFile(
+        @Part("toolkit_slug") toolkitSlug: RequestBody,
+        @Part("tool_slug") toolSlug: RequestBody,
+        @Part("connected_account_id") connectedAccountId: RequestBody?,
+        @Part("md5") md5: RequestBody,
+        @Part file: MultipartBody.Part
+    ): Response<ComposioFileUploadResponseDto>
+
     @POST("v1/composio/execute")
     suspend fun executeComposioActionRaw(
         @Body body: RequestBody
