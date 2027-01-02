@@ -623,7 +623,9 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 },
                                 onLearningQueryChange = viewModel::updateImprovementLearningQuery,
                                 onSearchLearning = viewModel::searchImprovementLearning,
-                                onNavigateToSettings = { openSettings() }
+                                onNavigateToSettings = { openSettings() },
+                                onStageFile = viewModel::stageComposioFile,
+                                onDownloadReturnedFile = viewModel::downloadComposioFile
                             )
                         }
 
