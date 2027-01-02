@@ -23,6 +23,8 @@ interface GeminiPartPayload {
     mime_type: string;
     data: string;
   };
+  functionCall?: { name: string; args: Record<string, unknown> };
+  functionResponse?: { name: string; response: Record<string, unknown> };
 }
 
 interface GeminiGenerateContentPayload {
@@ -33,6 +35,7 @@ interface GeminiGenerateContentPayload {
     role: "user" | "model";
     parts: GeminiPartPayload[];
   }>;
+  tools?: Array<{ functionDeclarations: Array<Record<string, unknown>> }>;
   generationConfig?: {
     temperature?: number;
     maxOutputTokens?: number;
@@ -44,7 +47,7 @@ interface GeminiGenerateContentPayload {
 interface GeminiCandidateResponse {
   candidates?: Array<{
     content?: {
-      parts?: Array<{ text?: string; thought?: boolean }>;
+      parts?: Array<{ text?: string; thought?: boolean; functionCall?: { name?: string; args?: Record<string, unknown> } }>;
     };
     finishReason?: string;
   }>;
@@ -63,16 +66,16 @@ function sleep(ms: number): Promise<void> {
 }
 
 function toGeminiParts(parts: InferencePart[]): GeminiPartPayload[] {
-  return parts.map((p) =>
-    p.type === "text"
-      ? { text: p.text }
-      : {
-          inline_data: {
-            mime_type: p.mimeType,
-            data: p.dataBase64,
-          },
-        }
-  );
+  return parts.map((p) => {
+    if (p.type === "text") return { text: p.text };
+    if (p.type === "inline_binary") {
+      return { inline_data: { mime_type: p.mimeType, data: p.dataBase64 } };
+    }
+    if (p.type === "function_call") {
+      return { functionCall: { name: p.name, args: p.args } };
+    }
+    return { functionResponse: { name: p.name, response: p.response } };
+  });
 }
 
 function buildGeminiPayload(request: InferenceRequest): GeminiGenerateContentPayload {
@@ -88,6 +91,8 @@ function buildGeminiPayload(request: InferenceRequest): GeminiGenerateContentPay
       parts: [{ text: request.systemInstruction.trim() }],
     };
   }
+
+  if (request.tools && request.tools.length > 0) payload.tools = request.tools;
 
   const genCfg: NonNullable<GeminiGenerateContentPayload["generationConfig"]> = {};
   if (typeof request.temperature === "number" && Number.isFinite(request.temperature)) {
@@ -114,6 +119,7 @@ function extractCandidateText(data: GeminiCandidateResponse): {
   finishReason: string | null;
   blockReason: string | null;
   usage: InferenceUsage;
+  toolCalls: Array<{ name: string; args: Record<string, unknown> }>;
 } {
   const candidate = data.candidates?.[0];
   const parts = candidate?.content?.parts ?? [];
@@ -130,6 +136,11 @@ function extractCandidateText(data: GeminiCandidateResponse): {
     text,
     finishReason: candidate?.finishReason ?? null,
     blockReason: data.promptFeedback?.blockReason ?? null,
+    toolCalls: parts.flatMap((part) =>
+      part.functionCall && typeof part.functionCall.name === "string"
+        ? [{ name: part.functionCall.name, args: part.functionCall.args ?? {} }]
+        : []
+    ),
     usage,
   };
 }
@@ -352,6 +363,7 @@ export class GeminiProvider implements InferenceProvider {
           text: extracted.text,
           parsedJson,
           finishReason: extracted.finishReason,
+          toolCalls: extracted.toolCalls,
           usage: extracted.usage,
           latencyMs: Math.max(1, Date.now() - startedAt),
         };
