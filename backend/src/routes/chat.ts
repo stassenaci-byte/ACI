@@ -41,7 +41,8 @@ import {
   buildDynamicCapabilitySnapshot,
   LEGACY_DEFAULT_SYSTEM_INSTRUCTION,
 } from "../ai/capability-registry.js";
-import { routeAndExecuteChatTools } from "../ai/chat-tool-router.js";
+import { isComposioToolIntent, routeAndExecuteChatTools } from "../ai/chat-tool-router.js";
+import { getOwnerComposioTools, type ComposioSdkSession } from "../integrations/composio-sdk.js";
 import { executeTaskById } from "../ai/task-executor.js";
 import { createTask } from "../db/tasks.js";
 import {
@@ -767,6 +768,21 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       grounding.warnings.push(w);
     }
 
+    // The SDK session is created only for explicit connector/app intent. Its ID is
+    // owner-scoped in D1, and the tool loop is restricted to read-only app actions.
+    let composioSession: ComposioSdkSession | undefined;
+    let composioFunctionDeclarations: Array<{ name: string; description: string; parametersJsonSchema: Record<string, unknown> }> | undefined;
+    if (isComposioToolIntent(prompt)) {
+      try {
+        const sessionTools = await getOwnerComposioTools(ctx.env, auth.owner.ownerId);
+        composioSession = sessionTools.session;
+        composioFunctionDeclarations = sessionTools.tools;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Composio session is unavailable.";
+        grounding.warnings.push(`Composio session tools are unavailable for this turn: ${message.slice(0, 240)}`);
+      }
+    }
+
     // 3d. Convert clear user directives into executable work orders. Ordinary questions
     // stay in chat. The existing executor owns leases, retries, and approval enforcement.
     const workOrder = detectChatWorkOrder(prompt);
@@ -854,20 +870,56 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       responseMimeType:
         body.response_mode === "json" ? ("application/json" as const) : ("text/plain" as const),
       responseSchema: body.response_schema ?? undefined,
+      tools: composioFunctionDeclarations?.length
+        ? [{ functionDeclarations: composioFunctionDeclarations }]
+        : undefined,
     };
 
     // 4a. Streaming SSE response mode
     if (body.stream === true) {
-      const prepared = await prepareRoutedStream(ctx.env, inferenceReq, {
-        ownerId: auth.owner.ownerId,
-        promptText: prompt,
-        taskType: validatedTaskType,
-        allowPaidProviders: aiSettings.openai_paid_enabled,
-        preferredProviderId: preferredProvider,
-        queueOnOutage: Boolean(body.queue_on_outage),
-        fetchImpl: ctx.fetchImpl,
-        signal: ctx.request.signal,
-      });
+      const prepared = composioSession
+        ? await (async () => {
+            const routed = await executeCognitiveChatTurn(ctx.env, inferenceReq, {
+              ownerId: auth.owner.ownerId,
+              promptText: prompt,
+              taskType: validatedTaskType,
+              allowPaidProviders: false,
+              preferredProviderId: "gemini",
+              queueOnOutage: Boolean(body.queue_on_outage),
+              fetchImpl: ctx.fetchImpl,
+              signal: ctx.request.signal,
+              sourceCount: grounding.sources.length,
+              retrievedMemoryCount: retrievedMemory.items.length,
+              composioSession,
+            });
+            const stream = (async function* () {
+              if (routed.response.text) {
+                yield {
+                  type: "delta" as const,
+                  text: routed.response.text,
+                  usage: routed.response.usage,
+                  finishReason: routed.response.finishReason,
+                };
+              }
+              yield { type: "done" as const, response: routed.response };
+            })();
+            return {
+              providerId: routed.response.provider,
+              model: routed.response.model,
+              routing: routed.routing,
+              stream,
+            };
+          })()
+        : await prepareRoutedStream(ctx.env, inferenceReq, {
+            ownerId: auth.owner.ownerId,
+            promptText: prompt,
+            taskType: validatedTaskType,
+            allowPaidProviders: aiSettings.openai_paid_enabled,
+            preferredProviderId: preferredProvider,
+            queueOnOutage: Boolean(body.queue_on_outage),
+            fetchImpl: ctx.fetchImpl,
+            signal: ctx.request.signal,
+          });
 
       const userTurnId = crypto.randomUUID();
       await insertChatTurn(ctx.env.DB, {
@@ -1082,6 +1134,8 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       signal: ctx.request.signal,
       sourceCount: grounding.sources.length,
       retrievedMemoryCount: retrievedMemory.items.length,
+      composioSession,
+      requireFunctionCalling: Boolean(composioSession),
     });
     if (routed.qualityEvaluation.flags.includes("possible_secret_echo")) {
       return jsonError(
