@@ -57,7 +57,10 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }
 
   const rawSteps = parsed.data.steps;
-  if (rawSteps !== undefined && (!Array.isArray(rawSteps) || rawSteps.length > 50)) {
+  if (rawSteps === undefined || !Array.isArray(rawSteps)) {
+    return jsonError(400, "INVALID_STEPS", "steps must be a provided array.");
+  }
+  if (rawSteps.length > 50) {
     return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
   }
   if (rawSteps !== undefined) {
