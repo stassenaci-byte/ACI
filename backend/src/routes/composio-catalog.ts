@@ -317,7 +317,6 @@ export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<
 
   const body = await readJsonBody<{
     toolkit_slug?: string;
-    callback_url?: string;
     display_label?: string;
     owner_confirmed?: boolean;
   }>(ctx.request);
@@ -367,14 +366,12 @@ export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<
       lastVerifiedAt: null,
       metadata: {
         connection_flow: "composio_session",
-        session_id: initiated.sessionId,
       },
     });
 
     return jsonOk({
       account: record,
       redirect_url: initiated.redirectUrl,
-      session_id: initiated.sessionId,
       note: "Open redirect_url to complete authorization on Composio's hosted connection page. ACI will verify the account on refresh.",
     });
   } catch (err) {
