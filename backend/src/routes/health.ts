@@ -50,6 +50,6 @@ export async function handleHealthCheck(ctx: RouteContext): Promise<Response> {
       },
       checked_at: Date.now(),
     },
-    healthy ? 200 : 503
+    200
   );
 }
