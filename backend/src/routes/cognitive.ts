@@ -75,6 +75,9 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   if (rawApproved !== undefined && (!Array.isArray(rawApproved) || rawApproved.length > 50)) {
     return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array with at most 50 items.");
   }
+  if (rawApproved !== undefined && rawApproved.some((item) => typeof item !== "string")) {
+    return jsonError(400, "INVALID_APPROVED_STEPS_STRUCTURE", "All approved_step_ids items must be strings.");
+  }
   const approvedStepIds = Array.isArray(rawApproved)
     ? new Set(
         rawApproved
