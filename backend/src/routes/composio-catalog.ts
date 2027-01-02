@@ -22,6 +22,7 @@ import {
   upsertConnectedAccountRecord,
 } from "../db/composio.js";
 import { inspectComposioConfig } from "../env.js";
+import { authorizeOwnerComposioToolkit } from "../integrations/composio-sdk.js";
 import { jsonError, jsonOk, jsonResponse } from "../http/response.js";
 import { readJsonBody } from "../http/validation.js";
 import type { RouteContext } from "../http/router.js";
@@ -316,7 +317,6 @@ export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<
 
   const body = await readJsonBody<{
     toolkit_slug?: string;
-    auth_config_id?: string;
     callback_url?: string;
     display_label?: string;
     owner_confirmed?: boolean;
@@ -326,7 +326,7 @@ export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<
     return jsonError(400, "INVALID_JSON", "Valid JSON request body is required.");
   }
 
-  // Never initiate external account OAuth without explicit owner confirmation.
+  // Connecting an external account always requires an explicit action from the owner.
   if (body.data.owner_confirmed !== true) {
     return jsonError(
       403,
@@ -337,8 +337,8 @@ export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<
 
   const toolkitSlug =
     typeof body.data.toolkit_slug === "string" ? body.data.toolkit_slug.trim().toLowerCase() : "";
-  if (!toolkitSlug) {
-    return jsonError(400, "INVALID_TOOLKIT_SLUG", "toolkit_slug is required.");
+  if (!/^[a-z0-9_]{2,80}$/.test(toolkitSlug)) {
+    return jsonError(400, "INVALID_TOOLKIT_SLUG", "A valid Composio toolkit slug is required.");
   }
 
   if (!inspectComposioConfig(ctx.env).configured) {
@@ -346,63 +346,48 @@ export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<
   }
 
   try {
-    const client = ComposioClient.fromEnv(ctx.env);
-    let authConfigId =
-      typeof body.data.auth_config_id === "string" && body.data.auth_config_id.trim()
-        ? body.data.auth_config_id.trim()
-        : "";
-
-    if (!authConfigId) {
-      const configs = await client.listAuthConfigs({ toolkitSlug, limit: 10 });
-      authConfigId = configs.items[0]?.id ?? "";
-    }
-    if (!authConfigId) {
-      return jsonError(
-        404,
-        "AUTH_CONFIG_NOT_FOUND",
-        `No Composio auth config is configured for '${toolkitSlug}'. Create one in the Composio dashboard first.`
-      );
-    }
-
-    const initiated = await client.initiateConnectedAccount({
-      authConfigId,
-      userId: auth.owner.ownerId,
-      callbackUrl:
-        typeof body.data.callback_url === "string" && body.data.callback_url.trim()
-          ? body.data.callback_url.trim()
-          : undefined,
-    });
+    // The authenticated ACI owner ID is the Composio user ID. Composio creates and
+    // hosts the provider authorization flow; ACI never handles Google OAuth tokens.
+    const initiated = await authorizeOwnerComposioToolkit(
+      ctx.env,
+      auth.owner.ownerId,
+      toolkitSlug
+    );
 
     const record = await upsertConnectedAccountRecord(ctx.env.DB, {
       ownerId: auth.owner.ownerId,
       toolkitSlug,
-      composioAccountId: initiated.id,
-      authConfigId,
+      composioAccountId: initiated.connectedAccountId,
       displayLabel:
         typeof body.data.display_label === "string" && body.data.display_label.trim()
           ? body.data.display_label.trim().slice(0, 80)
           : toolkitSlug,
-      authScheme: initiated.authScheme,
-      status: normalizeComposioAccountStatus(initiated.status),
-      scopes: initiated.scopes,
-      lastVerifiedAt: new Date().toISOString(),
+      status: "pending_auth",
+      scopes: [],
+      lastVerifiedAt: null,
+      metadata: {
+        connection_flow: "composio_session",
+        session_id: initiated.sessionId,
+      },
     });
 
     return jsonOk({
       account: record,
       redirect_url: initiated.redirectUrl,
-      note: initiated.redirectUrl
-        ? "Open redirect_url in your browser to complete authorization explicitly."
-        : "Authorization request initiated. Refresh account status after completing setup.",
+      session_id: initiated.sessionId,
+      note: "Open redirect_url to complete authorization on Composio's hosted connection page. ACI will verify the account on refresh.",
     });
   } catch (err) {
-    const status = err instanceof ComposioClientError ? err.status : 502;
-    const code = err instanceof ComposioClientError ? err.code : "COMPOSIO_CONNECT_FAILED";
     const msg = redactComposioSecret(
       err instanceof Error ? err.message : String(err),
       ctx.env.COMPOSIO_API_KEY
     );
-    return jsonError(status >= 400 && status <= 599 ? status : 502, code, msg);
+    const missingKey = msg.includes("COMPOSIO_NOT_CONFIGURED");
+    return jsonError(
+      missingKey ? 503 : 502,
+      missingKey ? "COMPOSIO_NOT_CONFIGURED" : "COMPOSIO_CONNECT_FAILED",
+      msg
+    );
   }
 }
 
