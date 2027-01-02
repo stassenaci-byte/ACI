@@ -62,7 +62,7 @@ test("Gemini adapter sends Composio function declarations and preserves function
   });
 
   assert.equal(response.text, "Found the read-only email search action.");
-  const payload = sentBody as {
+  const payload = sentBody as unknown as {
     tools: Array<{ functionDeclarations: Array<{ name: string; parametersJsonSchema: Record<string, unknown> }> }>;
     contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
   };
