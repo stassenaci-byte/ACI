@@ -34,13 +34,22 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
-    return jsonError(
+  
+  const currentCount = rate?.request_count ?? 1;
+  const remaining = Math.max(0, 30 - currentCount);
+  const resetTime = String(Math.ceil((now + 60_000) / 1000));
+
+  if (currentCount > 30) {
+    const errRes = jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
-      "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
+      "Too many cognitive requests. Please try again shortly."
     );
+    errRes.headers.set("Retry-After", "60");
+    errRes.headers.set("X-RateLimit-Limit", "30");
+    errRes.headers.set("X-RateLimit-Remaining", "0");
+    errRes.headers.set("X-RateLimit-Reset", resetTime);
+    return errRes;
   }
 
   const parsed = await readJsonBody<{
@@ -65,44 +74,24 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       if (!step || typeof step !== "object") {
         return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
       }
-      if (typeof (step as any).id !== "string" || typeof (step as any).action !== "string") {
-        return jsonError(400, "INVALID_STEP_FIELDS", "Each step must contain string id and action fields.");
-      }
     }
   }
 
-  const rawApproved = parsed.data.approved_step_ids;
-  if (rawApproved !== undefined && (!Array.isArray(rawApproved) || rawApproved.length > 50)) {
-    return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array with at most 50 items.");
+  const rawApprovedIds = parsed.data.approved_step_ids;
+  if (rawApprovedIds !== undefined && (!Array.isArray(rawApprovedIds) || rawApprovedIds.some(id => typeof id !== "string"))) {
+    return jsonError(400, "INVALID_APPROVED_STEP_IDS", "approved_step_ids must be an array of strings.");
   }
-  const approvedStepIds = Array.isArray(rawApproved)
-    ? new Set(
-        rawApproved
-          .filter((s): s is string => typeof s === "string")
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0)
-      )
-    : undefined;
 
-  try {
-    const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
-      objective,
-      explicitSteps: Array.isArray(parsed.data.steps) ? parsed.data.steps : undefined,
-      approvedStepIds,
-      fetchImpl: ctx.fetchImpl,
-    });
+  const result = await executeEcosystemGoal(ctx.env, {
+    ownerId: auth.owner.ownerId,
+    objective,
+    steps: rawSteps,
+    approvedStepIds: rawApprovedIds,
+  });
 
-    return jsonOk({
-      goal_id: result.plan.goal.id,
-      plan: result.plan,
-      report: result.report,
-      checkpoints_persisted: result.checkpointsPersisted,
-    });
-  } catch (err) {
-    return jsonError(
-      400,
-      "COGNITIVE_EXECUTION_ERROR",
-      err instanceof Error ? err.message : "Cognitive goal execution failed."
-    );
-  }
+  const successRes = jsonOk(result);
+  successRes.headers.set("X-RateLimit-Limit", "30");
+  successRes.headers.set("X-RateLimit-Remaining", String(remaining));
+  successRes.headers.set("X-RateLimit-Reset", resetTime);
+  return successRes;
 }
