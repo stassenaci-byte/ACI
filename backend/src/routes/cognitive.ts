@@ -8,6 +8,20 @@ import type { RouteContext } from "../http/router.js";
 import { readJsonBody } from "../http/validation.js";
 import { requireOwnerSession } from "../security/auth.js";
 
+async function checkCognitiveRateLimit(db: D1Database, ownerId: string): Promise<boolean> {
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const rate = await db.prepare(
+    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(owner_id) DO UPDATE SET
+       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
+       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
+     RETURNING request_count`
+  ).bind(ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
+  return !!rate && rate.request_count <= 30;
+}
+
 export async function handleListCognitiveEngines(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
@@ -23,18 +37,8 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
 
-  // D1 provides a shared atomic window across all Worker isolates and regions.
-  const now = Date.now();
-  const windowStart = now - 60_000;
-  const rate = await ctx.env.DB.prepare(
-    `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
-     VALUES (?, ?, 1)
-     ON CONFLICT(owner_id) DO UPDATE SET
-       request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
-       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
-     RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
+  const allowed = await checkCognitiveRateLimit(ctx.env.DB, auth.owner.ownerId);
+  if (!allowed) {
     return jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
