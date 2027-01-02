@@ -51,11 +51,16 @@ function makeMockComposioFetch(pages: {
   toolsPage2?: unknown;
   onExecute?: (url: string, body: Record<string, unknown>) => Response;
   onRateLimitOnce?: boolean;
+  onInspectRequest?: (url: URL, init?: RequestInit) => void;
 }) {
   let rateLimited = false;
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const cursor = url.searchParams.get("cursor");
+
+    if (pages.onInspectRequest) {
+      pages.onInspectRequest(url, init);
+    }
 
     if (pages.onRateLimitOnce && !rateLimited) {
       rateLimited = true;
@@ -272,6 +277,25 @@ test("multi-page sync, incremental SHA-256 skip, partial resume, loop guard, and
   assert.equal(incremental.toolkits_skipped, 2);
   assert.equal(incremental.actions_skipped, 3);
   assert.equal(incremental.actions_stored, 0);
+
+  // Verify query parameter preservation and header handling across pagination cursors.
+  let requestedUrls: URL[] = [];
+  const headerFetch = makeMockComposioFetch({
+    toolkitsPage1: TOOLKITS_P1,
+    toolkitsPage2: TOOLKITS_P2,
+    toolsPage1: TOOLS_P1,
+    toolsPage2: TOOLS_P2,
+    onInspectRequest: (u) => {
+      requestedUrls.push(new URL(u.toString()));
+    },
+  });
+  const headerSync = await syncComposioCatalog(env, ownerId, {
+    scope: "full",
+    maxPages: 10,
+    fetchImpl: headerFetch,
+  });
+  assert.equal(headerSync.status, "complete");
+  assert.ok(requestedUrls.some((u) => u.searchParams.get("cursor") === "tk_cursor_2"));
 
   // Verify catalogue sync NEVER created connected accounts.
   const accountRows = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM composio_connected_accounts").first<{ cnt: number }>();
