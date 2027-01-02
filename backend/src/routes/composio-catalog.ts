@@ -31,10 +31,36 @@ import {
   redactComposioSecret,
 } from "../integrations/composio-client.js";
 
-function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
+function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number | Response {
   if (!raw) return fallback;
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new Response(
+      JSON.stringify({
+        error: "INVALID_PARAMETER",
+        code: "INVALID_PARAMETER",
+        message: `Parameter must be a valid positive integer between ${min} and ${max}.`
+      }),
+      {
+        status: 400,
+        headers: { "Content-Type": "application/json" }
+      }
+    );
+  }
   const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new Response(
+      JSON.stringify({
+        error: "INVALID_PARAMETER",
+        code: "INVALID_PARAMETER",
+        message: `Parameter must be between ${min} and ${max}.`
+      }),
+      {
+        status: 400,
+        headers: { "Content-Type": "application/json" }
+      }
+    );
+  }
+  return parsed;
 }
 
 export async function handleComposioStatus(ctx: RouteContext): Promise<Response> {
@@ -133,8 +159,19 @@ export async function handleListComposioToolkits(ctx: RouteContext): Promise<Res
   const search = url.searchParams.get("search") ?? undefined;
   const category = url.searchParams.get("category") ?? undefined;
   const includeDeprecated = url.searchParams.get("include_deprecated") === "true";
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
-  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  let limit: number;
+  let offset: number;
+  try {
+    const limRes = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+    if (limRes instanceof Response) return limRes;
+    limit = limRes;
+    const offRes = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+    if (offRes instanceof Response) return offRes;
+    offset = offRes;
+  } catch (err) {
+    if (err instanceof Response) return err;
+    throw err;
+  }
 
   const [page, accounts] = await Promise.all([
     searchToolkits(ctx.env.DB, { search, category, includeDeprecated, limit, offset }),
@@ -179,8 +216,19 @@ export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Respo
 
   const url = new URL(ctx.request.url);
   const search = url.searchParams.get("search") ?? undefined;
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
-  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  let limit: number;
+  let offset: number;
+  try {
+    const limRes = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
+    if (limRes instanceof Response) return limRes;
+    limit = limRes;
+    const offRes = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+    if (offRes instanceof Response) return offRes;
+    offset = offRes;
+  } catch (err) {
+    if (err instanceof Response) return err;
+    throw err;
+  }
 
   const [detail, accounts] = await Promise.all([
     getToolkitWithTools(ctx.env.DB, slug, { search, limit, offset }),
@@ -491,8 +539,19 @@ export async function handleListComposioAudit(ctx: RouteContext): Promise<Respon
   if (!auth.ok) return auth.response;
 
   const url = new URL(ctx.request.url);
-  const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
-  const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+  let limit: number;
+  let offset: number;
+  try {
+    const limRes = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
+    if (limRes instanceof Response) return limRes;
+    limit = limRes;
+    const offRes = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
+    if (offRes instanceof Response) return offRes;
+    offset = offRes;
+  } catch (err) {
+    if (err instanceof Response) return err;
+    throw err;
+  }
   const [items, total] = await Promise.all([
     listExecutionAudits(ctx.env.DB, auth.owner.ownerId, limit, offset),
     countExecutionAudits(ctx.env.DB, auth.owner.ownerId),
