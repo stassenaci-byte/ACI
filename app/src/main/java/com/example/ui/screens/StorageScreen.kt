@@ -508,8 +508,8 @@ fun StorageScreen(
                     }
                 }
             }
-            item(key = "storage_overview") {
-                AciCard(elevated = true) {
+            item(key = "composio_drive_storage") {
+                AciCard(elevated = true, modifier = Modifier.testTag("composio_google_drive_storage")) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -517,51 +517,98 @@ fun StorageScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Connected Drive Storage",
+                                text = "Google Drive · Composio",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Multi-account Google Drive pools with encrypted server-side token refresh and resumable sync (5 active slots; scalable registry ready).",
+                                text = "Google Drive uses ACI's shared Composio plugin system. Composio handles authorization and account credentials; ACI does not run a separate Google OAuth flow.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         StatusPill(
-                            label = "$linkedCount / 5 LINKED",
-                            dotColor = if (linkedCount > 0) StatusVerified else StatusIdle,
-                            containerColor = if (linkedCount > 0) StatusVerifiedContainer else StatusIdleContainer,
-                            contentColor = if (linkedCount > 0) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
+                            label = if (connectedDriveAccounts.isNotEmpty()) "CONNECTED" else "NOT CONNECTED",
+                            dotColor = if (connectedDriveAccounts.isNotEmpty()) StatusVerified else StatusIdle,
+                            containerColor = if (connectedDriveAccounts.isNotEmpty()) StatusVerifiedContainer else StatusIdleContainer,
+                            contentColor = if (connectedDriveAccounts.isNotEmpty()) StatusVerified else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-
-                    Surface(
-                        color = CharcoalSurface,
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(1.dp, CharcoalHairline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = AciBlueBright,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Zero-secret mobile posture: OAuth 2.0 client secrets and refresh tokens are encrypted and refreshed exclusively by your Cloudflare Worker backend.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    if (driveAccounts.isEmpty()) {
+                        Text(
+                            text = "No Google Drive account is linked to this ACI owner yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        driveAccounts.forEach { account ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = account.displayLabel.ifBlank { "Google Drive account" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = account.status.replace('_', ' ').uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (account.status.equals("connected", true)) StatusVerified else StatusWarning
+                                    )
+                                }
+                                TextButton(onClick = { disconnectComposioAccountId = account.id }) {
+                                    Text("Disconnect", color = StatusError)
+                                }
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onRefreshComposioAccounts,
+                            enabled = !isComposioLoading,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Refresh")
+                        }
+                        Button(
+                            onClick = onConnectComposioDrive,
+                            enabled = !isComposioLoading && isOwnerAuthenticated,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Outlined.AddLink, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(if (connectedDriveAccounts.isEmpty()) "Connect" else "Reconnect")
+                        }
+                    }
+                    if (connectedDriveAccounts.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = onOpenComposioDriveTools,
+                            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Open Google Drive tools")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Use ACI chat or the Composio tools panel to search and work with Drive files. File writes, uploads, sharing and deletion remain approval-gated.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
