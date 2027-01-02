@@ -189,7 +189,7 @@ suspend fun BackendGateway.uploadComposioFile(
     val textType = "text/plain".toMediaType()
     val filePart = MultipartBody.Part.createFormData(
         "file",
-        fileName.substringAfterLast('/').substringAfterLast('\\\\').take(255),
+        fileName.substringAfterLast('/').substringAfterLast('\\').take(255),
         bytes.toRequestBody(mediaType)
     )
     sessionStore?.hydrateCacheIfNeeded()
