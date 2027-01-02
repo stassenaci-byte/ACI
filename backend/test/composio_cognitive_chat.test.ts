@@ -21,6 +21,11 @@ test("Cognitive Chat executes Composio session tools and feeds verified results 
   const executed: Array<{ slug: string; args: Record<string, unknown> }> = [];
   const session: ComposioSdkSession = {
     sessionId: "session-owner-1",
+    config: { connected_accounts: {} },
+    async update(config) {
+      this.config = { connected_accounts: config.connectedAccounts };
+      return this.config;
+    },
     async tools() { return []; },
     async authorize() { return { id: "ca-1", redirectUrl: "https://connect.composio.dev/link/1" }; },
     async execute(slug, args = {}) {
