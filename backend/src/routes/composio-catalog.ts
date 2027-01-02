@@ -33,8 +33,11 @@ import {
 
 function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
   if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+  const sanitizedMax = Math.min(Math.max(1, max), 100);
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isInteger(parsed) || !Number.isFinite(parsed)) return fallback;
+  if (parsed < min || parsed > sanitizedMax) return fallback;
+  return Math.min(sanitizedMax, Math.max(min, parsed));
 }
 
 export async function handleComposioStatus(ctx: RouteContext): Promise<Response> {
