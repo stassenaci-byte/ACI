@@ -42,7 +42,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: aci-android-release-verification
+  group: aci-android-release-verification-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -51,6 +51,8 @@ jobs:
     name: Test and compile the actual ACI Android app (unsigned PR build)
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
     steps:
       - name: Checkout proposed ACI app source
         uses: actions/checkout@v4
