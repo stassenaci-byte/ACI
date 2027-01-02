@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assessComposioSessionToolCall } from "../src/ai/composio-session-policy.js";
+import { isComposioToolIntent } from "../src/ai/chat-tool-router.js";
 
 const records = new Map([
   ["GMAIL_FETCH_EMAILS", { slug: "GMAIL_FETCH_EMAILS", toolkit_slug: "gmail", risk_level: "read_only" as const }],
@@ -50,4 +51,10 @@ test("unknown, malformed, and direct write actions fail closed", async () => {
 
   const directWrite = await assessComposioSessionToolCall("GMAIL_SEND_EMAIL", { to: "user@example.com" }, lookup);
   assert.equal(directWrite.allowed, false);
+});
+
+test("chat routes Google Drive and explicit Gmail requests through Composio", () => {
+  assert.equal(isComposioToolIntent("Search Google Drive for invoices"), true);
+  assert.equal(isComposioToolIntent("Send email through Gmail"), true);
+  assert.equal(isComposioToolIntent("Explain how email works"), false);
 });
