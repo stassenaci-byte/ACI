@@ -361,14 +361,27 @@ class ComposioController(
         val approved = _state.value.ownerApprovedExecution
         scope.launch {
             val workerUrl = effectiveSettings().workerBaseUrl
-            _state.update { it.copy(isExecutingAction = true, errorMessage = null, lastExecutionResultJson = null) }
+            _state.update {
+                it.copy(
+                    isExecutingAction = true,
+                    errorMessage = null,
+                    lastExecutionResultJson = null,
+                    lastReturnedFile = null
+                )
+            }
             gateway.executeComposioActionRaw(
                 rawUrl = workerUrl,
                 toolSlug = tool.slug,
                 argumentsJson = argsJson,
                 ownerApproved = approved
             ).onSuccess { resultJson ->
-                _state.update { it.copy(isExecutingAction = false, lastExecutionResultJson = resultJson) }
+                _state.update {
+                    it.copy(
+                        isExecutingAction = false,
+                        lastExecutionResultJson = resultJson,
+                        lastReturnedFile = extractComposioReturnedFile(resultJson)
+                    )
+                }
                 onNotice("Executed ${tool.slug}.")
                 refreshAudit()
             }.onFailure { err ->
@@ -376,6 +389,57 @@ class ComposioController(
                 handleFailure(err)
             }
         }
+    }
+
+    private fun putJsonPath(root: JSONObject, path: String, value: JSONObject) {
+        val segments = path.split('.').filter { it.isNotBlank() }
+        if (segments.isEmpty()) throw IllegalArgumentException("Composio file field path is empty.")
+        var cursor = root
+        for (segment in segments.dropLast(1)) {
+            val child = cursor.optJSONObject(segment) ?: JSONObject().also { cursor.put(segment, it) }
+            cursor = child
+        }
+        cursor.put(segments.last(), value)
+    }
+
+    private fun extractComposioReturnedFile(raw: String): ComposioReturnedFile? {
+        fun visit(value: Any?, depth: Int): ComposioReturnedFile? {
+            if (depth > 8) return null
+            if (value is JSONObject) {
+                val binary = value.optJSONObject("binary_data")
+                if (binary != null) {
+                    val url = binary.optString("url").takeIf { it.startsWith("https://") }
+                    if (url != null) {
+                        return ComposioReturnedFile(
+                            url = url,
+                            name = value.optString("filename", value.optString("name", "composio-download.bin")),
+                            mimeType = binary.optString("content_type", value.optString("mimetype", "application/octet-stream"))
+                        )
+                    }
+                }
+                val directUrl = listOf("s3url", "download_url", "file_download_url")
+                    .firstNotNullOfOrNull { key -> value.optString(key).takeIf { it.startsWith("https://") } }
+                if (directUrl != null) {
+                    return ComposioReturnedFile(
+                        url = directUrl,
+                        name = value.optString("filename", value.optString("name", "composio-download.bin")),
+                        mimeType = value.optString("mimetype", value.optString("mime_type", "application/octet-stream"))
+                    )
+                }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val found = visit(value.opt(keys.next()), depth + 1)
+                    if (found != null) return found
+                }
+            } else if (value is JSONArray) {
+                for (index in 0 until value.length()) {
+                    val found = visit(value.opt(index), depth + 1)
+                    if (found != null) return found
+                }
+            }
+            return null
+        }
+        return try { visit(JSONObject(raw), 0) } catch (_: Exception) { null }
     }
 
     fun runDiscover() {
