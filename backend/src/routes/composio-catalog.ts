@@ -130,7 +130,11 @@ export async function handleListComposioToolkits(ctx: RouteContext): Promise<Res
   if (!auth.ok) return auth.response;
 
   const url = new URL(ctx.request.url);
-  const search = url.searchParams.get("search") ?? undefined;
+  const rawSearch = url.searchParams.get("search");
+  if (rawSearch !== null && rawSearch.length > 256) {
+    return jsonError(400, "INVALID_SEARCH_QUERY", "Search query must not exceed 256 characters.");
+  }
+  const search = rawSearch ?? undefined;
   const category = url.searchParams.get("category") ?? undefined;
   const includeDeprecated = url.searchParams.get("include_deprecated") === "true";
   const limit = parsePositiveInt(url.searchParams.get("limit"), 30, 1, 100);
@@ -178,7 +182,11 @@ export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Respo
   }
 
   const url = new URL(ctx.request.url);
-  const search = url.searchParams.get("search") ?? undefined;
+  const rawSearch = url.searchParams.get("search");
+  if (rawSearch !== null && rawSearch.length > 256) {
+    return jsonError(400, "INVALID_SEARCH_QUERY", "Search query must not exceed 256 characters.");
+  }
+  const search = rawSearch ?? undefined;
   const limit = parsePositiveInt(url.searchParams.get("limit"), 40, 1, 100);
   const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 0, 100_000);
 
