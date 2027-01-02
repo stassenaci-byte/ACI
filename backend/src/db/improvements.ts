@@ -529,7 +529,7 @@ function proposalTopicTokens(...values: string[]): Set<string> {
     .join(" ")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
-    .split(/\\s+/)
+    .split(/\s+/)
     .filter((token) => token.length >= 3 && !PROPOSAL_ACTION_WORDS.has(token));
   return new Set(tokens);
 }
