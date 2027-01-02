@@ -605,7 +605,7 @@ fun StorageScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Use ACI chat or the Composio tools panel for Drive discovery and supported read-only actions. File transfer and ingestion are still being migrated to Composio's file API; writes, sharing and deletion remain approval-gated.",
+                        text = "Use ACI chat or the Composio tools panel for Drive discovery and supported actions. File-uploadable tools can stage files up to 20 MiB, and returned files can be downloaded into ACI Files. Writes, sharing and deletion remain approval-gated.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
