@@ -69,40 +69,36 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
     }
     const s = step as Record<string, unknown>;
-    if (typeof s.id !== "string" || s.id.trim().length === 0) {
-      return jsonError(400, "INVALID_STEP_ID", "Each step must have a non-empty string id.");
-    }
-    if (typeof s.tool !== "string" || s.tool.trim().length === 0) {
-      return jsonError(400, "INVALID_STEP_TOOL", "Each step must have a non-empty string tool.");
-    }
-    if (s.parameters !== undefined && (typeof s.parameters !== "object" || s.parameters === null || Array.isArray(s.parameters))) {
-      return jsonError(400, "INVALID_STEP_PARAMETERS", "Step parameters must be a valid object if provided.");
+    if (typeof s.id !== "string" || typeof s.action !== "string") {
+      return jsonError(400, "INVALID_STEP_FIELDS", "Each step must have string id and action fields.");
     }
     validatedSteps.push({
-      id: String(s.id),
-      tool: String(s.tool),
-      parameters: (s.parameters as Record<string, unknown>) ?? {},
+      id: s.id,
+      action: s.action,
+      params: (s.params && typeof s.params === "object") ? (s.params as Record<string, unknown>) : undefined,
+      description: typeof s.description === "string" ? s.description : undefined,
     });
   }
 
-  let approvedStepIds: string[] | undefined;
-  if (parsed.data.approved_step_ids !== undefined) {
-    if (!Array.isArray(parsed.data.approved_step_ids)) {
-      return jsonError(400, "INVALID_APPROVED_STEP_IDS", "approved_step_ids must be an array of strings.");
+  const rawApprovedIds = parsed.data.approved_step_ids;
+  let approvedStepIds: Set<string> | undefined = undefined;
+  if (rawApprovedIds !== undefined) {
+    if (!Array.isArray(rawApprovedIds)) {
+      return jsonError(400, "INVALID_APPROVED_IDS", "approved_step_ids must be an array.");
     }
-    approvedStepIds = [];
-    for (const id of parsed.data.approved_step_ids) {
+    approvedStepIds = new Set<string>();
+    for (const id of rawApprovedIds) {
       if (typeof id !== "string") {
-        return jsonError(400, "INVALID_APPROVED_STEP_ID", "Each approved step ID must be a string.");
+        return jsonError(400, "INVALID_APPROVED_IDS", "All approved step IDs must be strings.");
       }
-      approvedStepIds.push(id);
+      approvedStepIds.add(id);
     }
   }
 
-  const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
+  const result = await executeEcosystemGoal(ctx.env, {
     objective,
-    steps: validatedSteps,
-    approved_step_ids: approvedStepIds,
+    explicitSteps: validatedSteps,
+    approvedStepIds,
   });
 
   return jsonOk(result);
