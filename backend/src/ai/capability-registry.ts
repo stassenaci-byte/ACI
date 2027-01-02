@@ -168,7 +168,7 @@ export async function buildDynamicCapabilitySnapshot(
   ] = await Promise.all([
     safeCountQuery(
       db,
-      "SELECT COUNT(*) AS cnt FROM drive_account_slots WHERE owner_id = ? AND status = 'linked'",
+      "SELECT COUNT(*) AS cnt FROM composio_connected_accounts WHERE owner_id = ? AND toolkit_slug = 'googledrive' AND status = 'connected'",
       [ownerId]
     ),
     safeCountQuery(
@@ -481,26 +481,28 @@ export async function buildDynamicCapabilitySnapshot(
   const driveConnectedCount = driveLinkedRes.ok ? driveLinkedRes.count : 0;
   capabilities.push({
     id: "google_drive_5slot",
-    name: "Google Drive Multi-Account (5 Slots)",
+    name: "Google Drive via Composio",
     category: "workspace_memory",
-    status: driveConnectedCount > 0 ? "connected" : "implemented_disconnected",
+    status: driveConnectedCount > 0 ? "connected" : secrets.composioConfigured ? "implemented_disconnected" : "implemented_disabled",
     implemented: true,
-    configured: Boolean(env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET),
+    configured: secrets.composioConfigured,
     connected: driveConnectedCount > 0,
     summary:
       driveConnectedCount > 0
-        ? `${driveConnectedCount} of 5 Google Drive slots connected (${driveFilesRes.count} indexed file${driveFilesRes.count === 1 ? "" : "s"}).`
-        : "Implemented for up to 5 Google Drive accounts; 0 slots are currently linked.",
-    limitations: ["Requires owner Google OAuth consent per slot."],
-    missing_requirements:
-      driveConnectedCount > 0
+        ? `${driveConnectedCount} Google Drive account${driveConnectedCount === 1 ? "" : "s"} connected through Composio (${driveFilesRes.count} legacy indexed file${driveFilesRes.count === 1 ? "" : "s"}).`
+        : "Google Drive authorization and tool execution use the shared Composio session system; no separate Google OAuth client is required.",
+    limitations: [
+      "Read-only file discovery can run through the ACI chat tool loop.",
+      "Uploads, sharing, edits, and deletion require explicit owner approval in the Composio tool panel.",
+    ],
+    missing_requirements: !secrets.composioConfigured
+      ? ["COMPOSIO_API_KEY Worker secret"]
+      : driveConnectedCount > 0
         ? []
-        : Boolean(env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET)
-          ? ["Link at least one Google Drive slot via OAuth in Accounts"]
-          : ["GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET Worker secrets and slot OAuth"],
-    available_tools: ["drive.list", "drive.search", "drive.ingest", "drive.upload"],
-    endpoint: "/v1/drive/slots",
-    requires_approval: false,
+        : ["Connect a Google Drive account through Composio in Storage or Plugins."],
+    available_tools: ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"],
+    endpoint: "/v1/composio/accounts",
+    requires_approval: true,
   });
 
   capabilities.push({
