@@ -71,8 +71,8 @@ test("Gemini adapter sends Composio function declarations and preserves function
   assert.deepEqual(payload.contents[1]?.parts[0]?.functionCall, {
     name: "COMPOSIO_SEARCH_TOOLS",
     args: { queries: [{ use_case: "search emails" }] },
-    thoughtSignature: "gemini-thought-signature",
   });
+  assert.equal(payload.contents[1]?.parts[0]?.thoughtSignature, "gemini-thought-signature");
   assert.deepEqual(payload.contents[2]?.parts[0]?.functionResponse, {
     name: "COMPOSIO_SEARCH_TOOLS",
     response: { result_type: "completed", data: { tools: ["GMAIL_FETCH_EMAILS"] } },
