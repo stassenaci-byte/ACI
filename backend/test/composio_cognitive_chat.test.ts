@@ -97,7 +97,7 @@ test("Cognitive Chat executes Composio session tools and feeds verified results 
 
   const secondContents = sentBodies[1]?.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
   assert.equal(secondContents[1]?.role, "model");
-  assert.equal((secondContents[1]?.parts[0]?.functionCall as { thoughtSignature?: string })?.thoughtSignature, "signed-thought");
+  assert.equal(secondContents[1]?.parts[0]?.thoughtSignature, "signed-thought");
   assert.equal(secondContents[2]?.role, "user");
   assert.equal((secondContents[2]?.parts[0]?.functionResponse as { name?: string })?.name, "COMPOSIO_SEARCH_TOOLS");
 });
