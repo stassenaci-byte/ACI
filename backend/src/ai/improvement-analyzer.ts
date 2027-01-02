@@ -102,12 +102,24 @@ export function isAnalyzableSourcePath(rawPath: string): boolean {
   return ANALYZABLE_EXTENSIONS.test(normalized) || normalized.endsWith(".gradle.kts");
 }
 
-function prioritizeCandidatePaths(
+export const ACI_ANDROID_CORE_SOURCE_PATHS = [
+  "app/build.gradle.kts",
+  "app/src/main/java/com/example/MainActivity.kt",
+  "app/src/main/java/com/example/ui/screens/HomeScreen.kt",
+  "app/src/main/java/com/example/core/update/SelfUpdateManager.kt",
+  "app/src/test/java/com/example/ClipboardAndImagesRepairTest.kt",
+] as const;
+
+export function prioritizeCandidatePaths(
   entries: GitHubTreeEntry[],
   priorityPaths?: ReadonlySet<string>
 ): GitHubTreeEntry[] {
+  const alwaysInspect = new Set<string>(ACI_ANDROID_CORE_SOURCE_PATHS);
+  const requested = new Set(
+    [...alwaysInspect, ...(priorityPaths ?? [])].map((path) => path.toLowerCase())
+  );
   const score = (path: string): number => {
-    if (priorityPaths?.has(path.toLowerCase())) return 200;
+    if (requested.has(path.toLowerCase())) return 200;
     const p = path.toLowerCase();
     if (p.startsWith("backend/src/routes/")) return 100;
     if (p.startsWith("backend/src/ai/")) return 95;
