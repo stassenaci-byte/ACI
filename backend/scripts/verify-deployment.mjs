@@ -226,7 +226,7 @@ export async function verifyDeployment(options = {}) {
     const sec = body.checks?.secrets ?? {};
     const missingSecrets = [];
     if (!sec.token_encryption_configured) missingSecrets.push("TOKEN_ENCRYPTION_KEY");
-    if (!sec.google_oauth_configured) missingSecrets.push("GOOGLE_OAUTH_CLIENT_ID/SECRET/REDIRECT_URI");
+    if (!sec.composio_configured) missingSecrets.push("COMPOSIO_API_KEY");
     if (!sec.bootstrap_secret_configured) missingSecrets.push("ACI_BOOTSTRAP_SECRET");
     if (missingSecrets.length === 0) {
       record(results, "VERIFIED", "Cloudflare Worker secrets flags", "All required secret flags report configured");
