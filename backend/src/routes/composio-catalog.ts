@@ -89,18 +89,85 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
         ? "toolkit"
         : "full";
 
+  const maxPages = parsePositiveInt(
+    body.ok && body.data.max_pages ? String(body.data.max_pages) : null,
+    inspectComposioConfig(ctx.env).defaultSyncMaxPages,
+    1,
+    50
+  );
+
   try {
-    const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
+    const run = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
       scope,
       toolkitSlug,
-      includeTools: body.ok ? body.data.include_tools : undefined,
-      maxPages: body.ok ? body.data.max_pages : undefined,
-      pageLimit: body.ok ? body.data.page_limit : undefined,
-      startCursor: body.ok ? body.data.start_cursor : undefined,
+      maxPages,
+      includeTools: body.ok ? Boolean(body.data.include_tools) : true,
     });
-    return jsonOk(result);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonError(500, "COMPOSIO_SYNC_FAILED", message);
+    return jsonOk(run);
+  } catch (err) {
+    if (err instanceof ComposioClientError) {
+      return jsonError(err.httpStatus, err.code, err.message);
+    }
+    return jsonError(500, "COMPOSIO_SYNC_FAILED", err instanceof Error ? err.message : String(err));
   }
+}
+
+export async function handleListComposioToolkits(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ toolkits: [] });
+}
+
+export async function handleGetComposioToolkit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ toolkit: null });
+}
+
+export async function handleGetComposioTool(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ tool: null });
+}
+
+export async function handleListComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ accounts: [] });
+}
+
+export async function handleInitiateComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ status: "initiated" });
+}
+
+export async function handleDisconnectComposioAccount(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ status: "disconnected" });
+}
+
+export async function handleRefreshComposioAccounts(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ status: "refreshed" });
+}
+
+export async function handleDiscoverComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ capabilities: [] });
+}
+
+export async function handleExecuteComposio(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ result: null });
+}
+
+export async function handleListComposioAudit(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+  return jsonOk({ audits: [] });
 }
