@@ -24,12 +24,17 @@ import com.example.core.network.fetchComposioToolkits
 import com.example.core.network.initiateComposioAccount
 import com.example.core.network.refreshComposioAccounts
 import com.example.core.network.syncComposioCatalog
+import com.example.core.network.uploadComposioFile
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class ComposioReturnedFile(val url: String, val name: String, val mimeType: String)
 
 enum class ComposioTab(val label: String) {
     CATALOG("Catalogue"),
@@ -57,6 +62,9 @@ data class ComposioUiState(
     val ownerApprovedExecution: Boolean = false,
     val isExecutingAction: Boolean = false,
     val lastExecutionResultJson: String? = null,
+    val isStagingFile: Boolean = false,
+    val stagedFileLabel: String? = null,
+    val lastReturnedFile: ComposioReturnedFile? = null,
     val discoverQuery: String = "",
     val isDiscovering: Boolean = false,
     val discoverResult: ComposioDiscoverResponseDto? = null,
