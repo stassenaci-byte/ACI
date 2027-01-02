@@ -103,27 +103,35 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
       ? body.data.start_cursor.trim()
       : undefined;
 
-  const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
-    scope,
-    toolkitSlug,
-    includeTools,
-    maxPages,
-    pageLimit,
-    startCursor,
-  });
+  try {
+    const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
+      scope,
+      toolkitSlug,
+      includeTools,
+      maxPages,
+      pageLimit,
+      startCursor,
+    });
 
-  if (result.status === "failed" && !inspectComposioConfig(ctx.env).configured) {
-    return jsonResponse(
-      {
-        error: "COMPOSIO_NOT_CONFIGURED",
-        code: "COMPOSIO_NOT_CONFIGURED",
-        message: result.note,
-        sync: result,
-      },
-      503
+    if (result.status === "failed" && !inspectComposioConfig(ctx.env).configured) {
+      return jsonResponse(
+        {
+          error: "COMPOSIO_NOT_CONFIGURED",
+          code: "COMPOSIO_NOT_CONFIGURED",
+          message: redactComposioSecret(result.note, ctx.env.COMPOSIO_API_KEY),
+          sync: result,
+        },
+        503
+      );
+    }
+    return jsonOk(result, result.status === "failed" ? 502 : 200);
+  } catch (err) {
+    const msg = redactComposioSecret(
+      err instanceof Error ? err.message : String(err),
+      ctx.env.COMPOSIO_API_KEY
     );
+    return jsonError(502, "COMPOSIO_SYNC_FAILED", msg);
   }
-  return jsonOk(result, result.status === "failed" ? 502 : 200);
 }
 
 export async function handleListComposioToolkits(ctx: RouteContext): Promise<Response> {
