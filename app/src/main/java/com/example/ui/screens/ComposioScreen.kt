@@ -938,6 +938,21 @@ private fun ToolInspectorAndExecuteView(
         item(key = "tool_execute_form") {
             AciCard {
                 Text("Action Arguments (JSON)", style = MaterialTheme.typography.titleSmall)
+                if (state.selectedToolSchemaJson?.contains("file_uploadable") == true) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onPickFile,
+                        enabled = !state.isStagingFile && !state.isExecutingAction,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (state.isStagingFile) "Staging file..." else "Attach file for this action")
+                    }
+                    state.stagedFileLabel?.let { label ->
+                        Text("Staged: $label", style = MaterialTheme.typography.bodySmall, color = StatusVerified)
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = state.actionArgumentsJson,
