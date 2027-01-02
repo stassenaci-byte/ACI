@@ -316,6 +316,45 @@ class ComposioController(
         )
     }
 
+    fun stageFileForSelectedTool(fileName: String, mimeType: String, bytes: ByteArray) {
+        val tool = _state.value.selectedTool ?: return
+        scope.launch {
+            val workerUrl = effectiveSettings().workerBaseUrl
+            _state.update { it.copy(isStagingFile = true, errorMessage = null) }
+            gateway.uploadComposioFile(
+                rawUrl = workerUrl,
+                toolkitSlug = tool.toolkitSlug,
+                toolSlug = tool.slug,
+                connectedAccountId = null,
+                fileName = fileName,
+                mimeType = mimeType,
+                bytes = bytes
+            ).onSuccess { staged ->
+                try {
+                    val args = JSONObject(_state.value.actionArgumentsJson.ifBlank { "{}" })
+                    val fileReference = JSONObject().apply {
+                        staged.fileRef.forEach { (key, value) -> put(key, value) }
+                    }
+                    putJsonPath(args, staged.fileField, fileReference)
+                    _state.update {
+                        it.copy(
+                            isStagingFile = false,
+                            actionArgumentsJson = args.toString(2),
+                            stagedFileLabel = fileName
+                        )
+                    }
+                    onNotice("Staged ${fileName} for ${tool.slug}.")
+                } catch (error: Exception) {
+                    _state.update { it.copy(isStagingFile = false) }
+                    handleFailure(error)
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isStagingFile = false) }
+                handleFailure(err)
+            }
+        }
+    }
+
     fun executeSelectedTool() {
         val tool = _state.value.selectedTool ?: return
         val argsJson = _state.value.actionArgumentsJson
