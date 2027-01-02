@@ -3,7 +3,8 @@
 # Optional future R2 bindings are preserved in `backend/wrangler.storage.toml` and commented below.
 name = "aci"
 main = "src/index.ts"
-compatibility_date = "2025-05-01"
+compatibility_date = "2026-09-21"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 # Autonomous owner background cycles run every five minutes, independent of the Android app.
@@ -44,7 +45,8 @@ migrations_dir = "migrations"
 
 # Required Cloudflare Secrets (set via Dashboard Variables & Secrets or `wrangler secret put`):
 # - TOKEN_ENCRYPTION_KEY      (base64-encoded 32-byte AES-256-GCM key)
-# - GOOGLE_OAUTH_CLIENT_ID    (Google Cloud OAuth 2.0 Web Client ID)
-# - GOOGLE_OAUTH_CLIENT_SECRET (Google Cloud OAuth 2.0 Web Client Secret)
+# - GOOGLE_OAUTH_CLIENT_ID    (legacy only; Composio-managed auth is the target for new connections)
+# - GOOGLE_OAUTH_CLIENT_SECRET (legacy only; Composio-managed auth is the target for new connections)
 # - ACI_BOOTSTRAP_SECRET      (secret passphrase required for first-run owner claim)
 # - ACI_GH_TOKEN              (fine-grained token restricted to this repository; Contents read/write)
+# - COMPOSIO_API_KEY          (Composio session and toolkit access)
