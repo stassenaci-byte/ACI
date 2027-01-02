@@ -111,6 +111,7 @@ export interface AndroidBuildStatus {
   updatedAt: string | null;
   artifactAvailable: boolean;
   artifactExpired: boolean;
+  artifactId: number | null;
   message: string;
 }
 
@@ -133,7 +134,7 @@ export async function getGeneratedAndroidBuildStatus(
     return {
       found: false, status: "not_found", conclusion: null, runId: null,
       workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
-      artifactAvailable: false, artifactExpired: false,
+      artifactAvailable: false, artifactExpired: false, artifactId: null,
       message: "Build status lookup is unavailable because GitHub Actions is not configured.",
     };
   }
@@ -151,7 +152,7 @@ export async function getGeneratedAndroidBuildStatus(
     return {
       found: false, status: "not_found", conclusion: null, runId: null,
       workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
-      artifactAvailable: false, artifactExpired: false,
+      artifactAvailable: false, artifactExpired: false, artifactId: null,
       message: "GitHub could not be reached while checking build status. Retry shortly.",
     };
   }
@@ -159,7 +160,7 @@ export async function getGeneratedAndroidBuildStatus(
     return {
       found: false, status: "not_found", conclusion: null, runId: null,
       workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
-      artifactAvailable: false, artifactExpired: false,
+      artifactAvailable: false, artifactExpired: false, artifactId: null,
       message: `GitHub build status lookup failed (HTTP ${response.status}).`,
     };
   }
@@ -185,13 +186,14 @@ export async function getGeneratedAndroidBuildStatus(
     return {
       found: false, status: "not_found", conclusion: null, runId: null,
       workflowUrl, runUrl: null, startedAt: null, updatedAt: null,
-      artifactAvailable: false, artifactExpired: false,
+      artifactAvailable: false, artifactExpired: false, artifactId: null,
       message: "No GitHub Actions run is visible for this creation yet. The dispatch may still be starting.",
     };
   }
 
   let artifactAvailable = false;
   let artifactExpired = false;
+  let artifactId: number | null = null;
   try {
     const artifactResponse = await fetchImpl(
       `https://api.github.com/repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`,
@@ -199,7 +201,7 @@ export async function getGeneratedAndroidBuildStatus(
     );
     if (artifactResponse.ok) {
       const artifactPayload = await artifactResponse.json() as {
-        artifacts?: Array<{ name?: string; expired?: boolean }>;
+        artifacts?: Array<{ id?: number; name?: string; expired?: boolean }>;
       };
       const artifact = (artifactPayload.artifacts ?? []).find((item) =>
         item.name?.startsWith(`ACI-Android-`) === true &&
@@ -207,6 +209,7 @@ export async function getGeneratedAndroidBuildStatus(
       );
       artifactAvailable = Boolean(artifact && !artifact.expired);
       artifactExpired = Boolean(artifact?.expired);
+      artifactId = typeof artifact?.id === "number" ? artifact.id : null;
     }
   } catch {
     // Status remains useful even if artifact metadata cannot be read.
@@ -229,6 +232,7 @@ export async function getGeneratedAndroidBuildStatus(
     updatedAt: run.updated_at ?? null,
     artifactAvailable,
     artifactExpired,
+    artifactId,
     message: passed
       ? artifactAvailable
         ? "Android build and verification passed. A GitHub artifact exists; private in-app APK delivery is not yet enabled."
@@ -237,4 +241,42 @@ export async function getGeneratedAndroidBuildStatus(
         ? `Android build finished with conclusion: ${run.conclusion ?? "unknown"}.`
         : "Android build is still running; compilation and verification are not yet complete.",
   };
+}
+
+
+/**
+ * Stream the verified GitHub Actions artifact for an owner-authenticated creation.
+ * The caller must verify creation ownership before calling this function.
+ */
+export async function fetchGeneratedAndroidBuildArtifact(
+  env: Env,
+  creationId: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ response: Response; artifactId: number }> {
+  const status = await getGeneratedAndroidBuildStatus(env, creationId, fetchImpl);
+  if (!status.found || status.status !== "completed" || status.conclusion !== "success") {
+    throw new Error(status.message || "Android build has not passed verification.");
+  }
+  if (!status.artifactAvailable || !status.artifactId) {
+    throw new Error("The verified APK artifact is not available. Public-repository artifact upload remains disabled unless explicitly authorized in the workflow.");
+  }
+  const repo = env.GITHUB_REPO?.trim() ?? "";
+  const token = getGitHubToken(env);
+  if (!/^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$/.test(repo) || !token) {
+    throw new Error("GitHub Actions artifact download is not configured.");
+  }
+  const response = await fetchImpl(
+    `https://api.github.com/repos/${repo}/actions/artifacts/${status.artifactId}/zip`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`GitHub artifact download failed (HTTP ${response.status}).`);
+  }
+  return { response, artifactId: status.artifactId };
 }
