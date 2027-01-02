@@ -949,6 +949,35 @@ export async function getActiveAccountForToolkit(
   return row ? mapConnectedAccountRow(row) : null;
 }
 
+export async function getComposioSessionIdForOwner(
+  db: D1Database,
+  ownerId: string
+): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT session_id FROM composio_sessions WHERE owner_id = ? LIMIT 1")
+    .bind(ownerId)
+    .first<{ session_id: string }>();
+  return row?.session_id ?? null;
+}
+
+export async function upsertComposioSessionForOwner(
+  db: D1Database,
+  ownerId: string,
+  sessionId: string
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO composio_sessions (owner_id, session_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(owner_id) DO UPDATE SET
+         session_id = excluded.session_id,
+         updated_at = excluded.updated_at`
+    )
+    .bind(ownerId, sessionId, now, now)
+    .run();
+}
+
 export async function upsertConnectedAccountRecord(
   db: D1Database,
   input: {
