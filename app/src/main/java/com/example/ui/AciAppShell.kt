@@ -698,7 +698,7 @@ fun AciAppShell(viewModel: AciViewModel) {
                                 onDisconnectComposioDrive = viewModel::disconnectComposioAccount,
                                 onOpenComposioDriveTools = {
                                     openComposio()
-                                    viewModel.openComposioToolkit("googledrive")
+                                    viewModel.openComposioDriveTools()
                                 }
                             )
                         }
