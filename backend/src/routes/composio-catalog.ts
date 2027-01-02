@@ -31,6 +31,9 @@ import {
   redactComposioSecret,
 } from "../integrations/composio-client.js";
 
+const COMPOSIO_STATUS_AUTO_CONNECT_ENABLED = false;
+const COMPOSIO_STATUS_GOOGLE_DRIVE_AFFECTED = false;
+
 function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
@@ -54,8 +57,8 @@ export async function handleComposioStatus(ctx: RouteContext): Promise<Response>
     base_url: config.baseUrl,
     default_sync_max_pages: config.defaultSyncMaxPages,
     note: config.note,
-    auto_connect_enabled: false,
-    google_drive_affected: false,
+    auto_connect_enabled: COMPOSIO_STATUS_AUTO_CONNECT_ENABLED,
+    google_drive_affected: COMPOSIO_STATUS_GOOGLE_DRIVE_AFFECTED,
     counts,
     latest_sync_run: latestSyncRun,
     recent_sync_runs: recentSyncRuns,
