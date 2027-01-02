@@ -385,7 +385,9 @@ export async function executeTaskById(
       }
     }
 
-    if (task.task_type === "income_research") {
+    if (task.task_type === "creation" && pendingAndroidCreationId) {
+      // A previously queued build reached a successful terminal state above.
+    } else if (task.task_type === "income_research") {
       const assessment = assessIncomeOpportunityRisk({
         title: task.title,
         description: task.description,
