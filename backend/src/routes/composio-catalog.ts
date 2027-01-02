@@ -25,6 +25,7 @@ import { inspectComposioConfig } from "../env.js";
 import { jsonError, jsonOk, jsonResponse } from "../http/response.js";
 import { readJsonBody } from "../http/validation.js";
 import type { RouteContext } from "../http/router.js";
+import { checkRateLimit } from "../security/rate-limit.js";
 import {
   ComposioClient,
   ComposioClientError,
@@ -65,6 +66,11 @@ export async function handleComposioStatus(ctx: RouteContext): Promise<Response>
 export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
+
+  const limited = await checkRateLimit(ctx.env.DB, auth.owner.ownerId, "composio-sync", 30, 60);
+  if (!limited.allowed) {
+    return jsonError(429, "RATE_LIMIT_EXCEEDED", "Too many synchronization requests. Please try again later.");
+  }
 
   const body = await readJsonBody<{
     scope?: string;
@@ -429,6 +435,11 @@ export async function handleDisconnectComposioAccount(ctx: RouteContext): Promis
 export async function handleExecuteComposio(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
   if (!auth.ok) return auth.response;
+
+  const limited = await checkRateLimit(ctx.env.DB, auth.owner.ownerId, "composio-execute", 60, 60);
+  if (!limited.allowed) {
+    return jsonError(429, "RATE_LIMIT_EXCEEDED", "Too many tool execution requests. Please try again later.");
+  }
 
   const body = await readJsonBody<{
     tool_slug?: string;
