@@ -6,7 +6,7 @@ import {
 } from "../creations/generators.js";
 import { scaffoldSoftwareProject, type ProjectTemplateKind } from "../ai/project-scaffolder.js";
 import { buildProjectSourceArchive } from "../creations/project-source-archive.js";
-import { dispatchGeneratedAndroidBuild, getGeneratedAndroidBuildStatus } from "../creations/github-android-build.js";
+import { dispatchGeneratedAndroidBuild, fetchGeneratedAndroidBuildArtifact, getGeneratedAndroidBuildStatus } from "../creations/github-android-build.js";
 import {
   getCreationArtifactD1,
   listCreationArtifactsMetaD1,
@@ -688,6 +688,40 @@ export async function handleScaffoldProject(ctx: RouteContext): Promise<Response
 }
 
 
+
+export async function handleDownloadGeneratedAndroidBuildArtifact(ctx: RouteContext): Promise<Response> {
+  const auth = await requireOwnerSession(ctx.request, ctx.env);
+  if (!auth.ok) return auth.response;
+
+  const creationId = validateCreationIdParam(ctx.params.creationId);
+  if (!creationId) {
+    return jsonError(400, "INVALID_CREATION_ID", "Invalid creation identifier.");
+  }
+  const creation = await getCreationForOwner(ctx.env.DB, auth.owner.ownerId, creationId);
+  if (!creation) {
+    return jsonError(404, "CREATION_NOT_FOUND", "Creation record was not found.");
+  }
+  if (creation.category !== "code") {
+    return jsonError(409, "NOT_ANDROID_BUILD", "This creation is not an Android project.");
+  }
+
+  try {
+    const artifact = await fetchGeneratedAndroidBuildArtifact(ctx.env, creationId, ctx.fetchImpl);
+    const headers = new Headers({
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="aci-android-build-${creationId}.zip"`,
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+      "X-ACI-GitHub-Artifact-ID": String(artifact.artifactId),
+    });
+    return new Response(artifact.response.body, { status: 200, headers });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Verified Android artifact is unavailable.";
+    return jsonError(409, "ANDROID_BUILD_ARTIFACT_UNAVAILABLE", message);
+  }
+}
 
 export async function handleGetGeneratedAndroidBuildStatus(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);

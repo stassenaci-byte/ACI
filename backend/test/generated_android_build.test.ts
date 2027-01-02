@@ -4,9 +4,10 @@ import { scaffoldSoftwareProject } from "../src/ai/project-scaffolder.js";
 import { executeTaskById } from "../src/ai/task-executor.js";
 import { createTask, getTaskById } from "../src/db/tasks.js";
 import { getCreationArtifactD1 } from "../src/db/creation-artifacts.js";
+import { createCreationWithVersion } from "../src/db/creations.js";
 import { createTestEnv } from "./helpers/sqliteD1.js";
 import { handleWorkerRequest } from "../src/index.js";
-import { dispatchGeneratedAndroidBuild } from "../src/creations/github-android-build.js";
+import { dispatchGeneratedAndroidBuild, fetchGeneratedAndroidBuildArtifact } from "../src/creations/github-android-build.js";
 import type { Env } from "../src/env.js";
 
 test("Android scaffold includes a complete Gradle Compose project and executable unit test", () => {
@@ -64,6 +65,134 @@ test("Android build dispatch sends bounded source archive to the configured priv
   assert.equal(inputs.project_name, "Field Notes");
   assert.equal(inputs.creation_id, "creation-123");
   assert.equal(inputs.source_archive_base64, "UEsDBAECAw==");
+});
+
+test("verified Android artifact download resolves the exact creation artifact and streams its ZIP", async () => {
+  const env = {
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    ACI_GH_TOKEN: "test-token",
+    GITHUB_BASE_BRANCH: "main",
+  } as Env;
+  const calls: string[] = [];
+  const result = await fetchGeneratedAndroidBuildArtifact(
+    env,
+    "creation-123",
+    async (input, init) => {
+      const url = String(input);
+      calls.push(url);
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-token");
+      if (url.includes("/actions/workflows/aci-build-generated-android.yml/runs?")) {
+        return Response.json({
+          workflow_runs: [{
+            id: 42,
+            display_title: "ACI Android build — Field Notes (creation-123)",
+            status: "completed",
+            conclusion: "success",
+            html_url: "https://github.com/stassenaci-byte/ACI/actions/runs/42",
+          }],
+        });
+      }
+      if (url.endsWith("/actions/runs/42/artifacts?per_page=100")) {
+        return Response.json({
+          artifacts: [{ id: 77, name: "ACI-Android-fieldnotes-creation-123", expired: false }],
+        });
+      }
+      if (url.endsWith("/actions/artifacts/77/zip")) {
+        return new Response(new Uint8Array([80, 75, 3, 4]), {
+          status: 200,
+          headers: { "Content-Type": "application/zip" },
+        });
+      }
+      throw new Error("Unexpected GitHub API request: " + url);
+    },
+  );
+  assert.equal(result.artifactId, 77);
+  assert.equal(calls.length, 3);
+  assert.match(calls[2]!, /actions\/artifacts\/77\/zip$/);
+  assert.deepEqual(new Uint8Array(await result.response.arrayBuffer()), new Uint8Array([80, 75, 3, 4]));
+});
+
+test("owner-authenticated Android artifact route streams only the verified creation artifact", async () => {
+  const { env } = createTestEnv({
+    GITHUB_REPO: "stassenaci-byte/ACI",
+    ACI_GH_TOKEN: "test-token",
+  });
+  const bootstrap = await handleWorkerRequest(
+    new Request("https://aci-test.stassenaci.workers.dev/v1/owner/bootstrap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "android-artifact-owner@aci.local",
+        display_name: "Android Artifact Owner",
+        password: "StrongPassword!12345",
+        bootstrap_secret: env.ACI_BOOTSTRAP_SECRET,
+      }),
+    }),
+    env,
+  );
+  assert.equal(bootstrap.status, 201);
+  const owner = await bootstrap.json() as { owner: { id: string }; session_token: string };
+  assert.ok(owner.session_token);
+  await createCreationWithVersion(env.DB, {
+    id: "creation-123",
+    ownerId: owner.owner.id,
+    title: "Field Notes",
+    category: "code",
+    summary: "Generated Android project",
+  });
+
+  let githubCalls = 0;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    githubCalls += 1;
+    const url = String(input);
+    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-token");
+    if (url.includes("/actions/workflows/aci-build-generated-android.yml/runs?")) {
+      return Response.json({
+        workflow_runs: [{
+          id: 42,
+          display_title: "ACI Android build — Field Notes (creation-123)",
+          status: "completed",
+          conclusion: "success",
+          html_url: "https://github.com/stassenaci-byte/ACI/actions/runs/42",
+        }],
+      });
+    }
+    if (url.endsWith("/actions/runs/42/artifacts?per_page=100")) {
+      return Response.json({
+        artifacts: [{ id: 77, name: "ACI-Android-fieldnotes-creation-123", expired: false }],
+      });
+    }
+    if (url.endsWith("/actions/artifacts/77/zip")) {
+      return new Response(new Uint8Array([80, 75, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "application/zip" },
+      });
+    }
+    throw new Error("Unexpected GitHub API request: " + url);
+  };
+
+  const response = await handleWorkerRequest(
+    new Request("https://aci-test.stassenaci.workers.dev/v1/creations/creation-123/download-apk", {
+      headers: { Authorization: `Bearer ${owner.session_token}` },
+    }),
+    env,
+    fetchImpl,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Content-Type"), "application/zip");
+  assert.match(response.headers.get("Content-Disposition") ?? "", /aci-android-build-creation-123\.zip/);
+  assert.equal(response.headers.get("X-ACI-GitHub-Artifact-ID"), "77");
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), new Uint8Array([80, 75, 3, 4]));
+  assert.equal(githubCalls, 3);
+
+  githubCalls = 0;
+  const denied = await handleWorkerRequest(
+    new Request("https://aci-test.stassenaci.workers.dev/v1/creations/creation-123/download-apk"),
+    env,
+    fetchImpl,
+  );
+  assert.equal(denied.status, 401);
+  assert.equal(githubCalls, 0, "Unauthenticated requests must not reach GitHub artifact APIs.");
 });
 
 test("Android build dispatch fails closed when GitHub Actions credentials are missing", async () => {
