@@ -217,12 +217,10 @@ class ComposioController(
 
     fun syncAndOpenToolkit(slug: String) {
         scope.launch {
-            val settings = effectiveSettings()
-            val workerUrl = settings.workerBaseUrl
+            val workerUrl = effectiveSettings().workerBaseUrl
             _state.update { it.copy(isSyncing = true, errorMessage = null) }
             gateway.syncComposioCatalog(
                 rawUrl = workerUrl,
-                timeoutSeconds = settings.timeoutSeconds,
                 request = ComposioSyncRequestDto(
                     scope = "toolkit",
                     toolkitSlug = slug,
