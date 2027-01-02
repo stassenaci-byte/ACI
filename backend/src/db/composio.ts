@@ -1121,8 +1121,10 @@ export async function listExecutionAudits(
   limit = 30,
   offset = 0
 ): Promise<ComposioExecutionAuditRecord[]> {
-  const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
-  const safeOffset = Math.min(100_000, Math.max(0, Math.trunc(offset)));
+  const normalizedLimit = Number.isFinite(limit) ? Math.trunc(limit) : 30;
+  const normalizedOffset = Number.isFinite(offset) ? Math.trunc(offset) : 0;
+  const safeLimit = Math.min(100, Math.max(1, normalizedLimit));
+  const safeOffset = Math.min(100_000, Math.max(0, normalizedOffset));
   const result = await db
     .prepare(
       `SELECT * FROM composio_execution_audit

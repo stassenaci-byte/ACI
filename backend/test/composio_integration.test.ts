@@ -428,3 +428,22 @@ test("discovery, schema validation, ownership check, approval gate, and secret-f
   assert.ok(engineIds.includes("composio.discover"));
   assert.ok(engineIds.includes("composio.execute"));
 });
+
+test("Composio audit pagination replaces non-finite bounds with safe defaults", async () => {
+  let boundValues: unknown[] = [];
+  const statement = {
+    bind: (...values: unknown[]) => {
+      boundValues = values;
+      return { all: async () => ({ results: [] }) };
+    },
+  };
+  const db = {
+    prepare: () => statement,
+  } as unknown as D1Database;
+
+  await listExecutionAudits(db, "owner-non-finite", Number.NaN, Number.POSITIVE_INFINITY);
+  assert.deepEqual(boundValues, ["owner-non-finite", 30, 0]);
+
+  await listExecutionAudits(db, "owner-negative-infinity", Number.NEGATIVE_INFINITY, Number.NaN);
+  assert.deepEqual(boundValues, ["owner-negative-infinity", 30, 0]);
+});
