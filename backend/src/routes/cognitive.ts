@@ -74,34 +74,37 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   }
 
   const rawSteps = parsed.data.steps;
-  if (rawSteps !== undefined && (!Array.isArray(rawSteps) || rawSteps.length > 50)) {
-    return jsonError(400, "INVALID_STEPS", "steps must be an array with at most 50 items.");
+  if (rawSteps && (!Array.isArray(rawSteps) || rawSteps.length > 20)) {
+    return jsonError(400, "INVALID_STEPS", "steps must be an array of at most 20 items.");
   }
 
-  try {
-    const result = await executeEcosystemGoal(ctx.env, {
-      ownerId: auth.owner.ownerId,
-      objective,
-      steps: rawSteps,
-      approvedStepIds: parsed.data.approved_step_ids,
-    });
+  const steps = (rawSteps ?? []).map((s) => ({
+    id: String(s?.id ?? ""),
+    description: String(s?.description ?? ""),
+    engine: String(s?.engine ?? ""),
+    payload: typeof s?.payload === "object" && s?.payload !== null ? s.payload : {},
+  }));
 
-    return jsonOk(result, 200, {
+  const approvedStepIds = Array.isArray(parsed.data.approved_step_ids)
+    ? parsed.data.approved_step_ids.map(String)
+    : undefined;
+
+  const result = await executeEcosystemGoal(ctx.env, {
+    ownerId: auth.owner.ownerId,
+    objective,
+    steps,
+    approvedStepIds,
+  });
+
+  if (!result.ok) {
+    return jsonError(400, "COGNITIVE_EXECUTION_FAILED", result.error, undefined);
+  }
+
+  return jsonOk(result.data, {
+    headers: {
       "X-RateLimit-Limit": "30",
       "X-RateLimit-Remaining": String(remaining),
       "X-RateLimit-Reset": String(resetTimeSeconds),
-    });
-  } catch (err: any) {
-    console.error("Cognitive execution error trace:", err?.stack || err);
-    return jsonError(
-      500,
-      "COGNITIVE_EXECUTION_ERROR",
-      typeof err?.message === "string" ? err.message : "An unexpected error occurred during cognitive execution.",
-      {
-        "X-RateLimit-Limit": "30",
-        "X-RateLimit-Remaining": String(remaining),
-        "X-RateLimit-Reset": String(resetTimeSeconds),
-      }
-    );
-  }
+    },
+  });
 }
