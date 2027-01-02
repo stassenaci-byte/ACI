@@ -148,3 +148,22 @@ test("Unbound D1/R2 returns 503 degraded on health and 503 D1_NOT_CONFIGURED on 
   assert.equal(slotsBody.code, "D1_NOT_CONFIGURED");
 });
 
+
+test("Composio is sufficient for the Drive integration without Google OAuth client secrets", async () => {
+  const { env } = createTestEnv({
+    COMPOSIO_API_KEY: "composio-only-test-key",
+    GOOGLE_OAUTH_CLIENT_ID: "",
+    GOOGLE_OAUTH_CLIENT_SECRET: "",
+    GOOGLE_OAUTH_REDIRECT_URI: "",
+  });
+  const response = await handleWorkerRequest(
+    new Request("https://aci.example.workers.dev/v1/health"),
+    env
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json() as {
+    checks: { secrets: { composio_configured: boolean; google_oauth_configured: boolean } };
+  };
+  assert.equal(body.checks.secrets.composio_configured, true);
+  assert.equal(body.checks.secrets.google_oauth_configured, false);
+});
