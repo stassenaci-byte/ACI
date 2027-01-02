@@ -8,7 +8,7 @@ export type InferencePart =
       dataBase64: string;
       imageDetail?: "low" | "high" | "auto";
     }
-  | { type: "function_call"; name: string; args: Record<string, unknown> }
+  | { type: "function_call"; name: string; args: Record<string, unknown>; thoughtSignature?: string }
   | { type: "function_response"; name: string; response: Record<string, unknown> };
 
 export interface InferenceMessage {
@@ -40,7 +40,7 @@ export interface InferenceResponse {
   text: string;
   parsedJson?: unknown;
   finishReason: string | null;
-  toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
+  toolCalls?: Array<{ name: string; args: Record<string, unknown>; thoughtSignature?: string }>;
   usage: InferenceUsage;
   latencyMs: number;
 }
