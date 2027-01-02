@@ -103,6 +103,20 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
       ? body.data.start_cursor.trim()
       : undefined;
 
+  const latestSync = await getLatestSyncRun(ctx.env.DB, auth.owner.ownerId);
+  if (latestSync && latestSync.status === "failed" && latestSync.error_code) {
+    const failureCount = latestSync.metadata && typeof (latestSync.metadata as any).failure_count === "number" ? (latestSync.metadata as any).failure_count : 1;
+    const cooldownMs = Math.min(300000, Math.pow(2, Math.min(failureCount, 6)) * 1000);
+    const lastRunTime = new Date(latestSync.completed_at || latestSync.started_at || Date.now()).getTime();
+    if (Date.now() - lastRunTime < cooldownMs) {
+      return jsonOk({
+        status: "bypassed_cooldown",
+        note: "Sync temporarily bypassed due to recent consecutive failures (circuit breaker active).",
+        latest_sync_run: latestSync,
+      });
+    }
+  }
+
   const result = await syncComposioCatalog(ctx.env, auth.owner.ownerId, {
     scope,
     toolkitSlug,
