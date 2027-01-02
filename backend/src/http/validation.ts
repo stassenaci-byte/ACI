@@ -128,3 +128,9 @@ export function validateModelName(raw: unknown): string | null {
   if (!/^[a-zA-Z0-9._-]{3,64}$/.test(trimmed)) return null;
   return trimmed;
 }
+
+export function parsePositiveInt(raw: string | null, fallback: number, min: number, max: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+}
