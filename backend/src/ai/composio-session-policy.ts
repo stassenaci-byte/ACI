@@ -15,7 +15,7 @@ export interface ComposioSessionToolPolicyDecision {
 type ToolLookup = (slug: string) => Promise<{
   slug: string;
   toolkit_slug: string;
-  risk_level: ComposioSessionToolPolicyAction["riskLevel"];
+  risk_level: ComposioSessionToolPolicyAction["risk_level"];
 } | null>;
 
 const META_READ_ONLY = new Set(["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS"]);
@@ -49,6 +49,14 @@ export async function assessComposioSessionToolCall(
   }
 
   const actions: ComposioSessionToolPolicyAction[] = [];
+  let highestRisk: ComposioSessionToolPolicyAction["riskLevel"] = "read_only";
+  const riskOrder: Record<ComposioSessionToolPolicyAction["riskLevel"], number> = {
+    read_only: 1,
+    write: 2,
+    destructive: 3,
+    financial_or_external_send: 4,
+  };
+
   for (const raw of rawActions) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       return blocked("A requested action was not a valid object.", "write", actions);
@@ -59,23 +67,27 @@ export async function assessComposioSessionToolCall(
     if (!actionSlug) {
       return blocked("A requested action did not include a verifiable tool slug.", "write", actions);
     }
-    const detail = await lookup(actionSlug);
+
+    const normalizedSlug = actionSlug.trim().toUpperCase();
+    const detail = await lookup(normalizedSlug);
     if (!detail) {
-      return blocked(`Action '${actionSlug}' is not present in ACI's verified Composio catalogue; execution is blocked.`, "write", actions);
+      return blocked(`Tool "${normalizedSlug}" is not present in the verified Composio catalogue.`, "write", actions);
     }
-    const action = {
+
+    const action: ComposioSessionToolPolicyAction = {
       toolSlug: detail.slug,
       toolkitSlug: detail.toolkit_slug,
       riskLevel: detail.risk_level,
     };
     actions.push(action);
-    if (detail.risk_level !== "read_only") {
-      return blocked(
-        `Action '${detail.slug}' has risk '${detail.risk_level}' and requires explicit owner approval; automatic chat execution is blocked.`,
-        detail.risk_level,
-        actions
-      );
+
+    if (riskOrder[action.riskLevel] > riskOrder[highestRisk]) {
+      highestRisk = action.riskLevel;
     }
+  }
+
+  if (highestRisk !== "read_only") {
+    return blocked(`Tool execution policy violation: Action requires ${highestRisk} access, which exceeds automatic chat session boundaries.`, highestRisk, actions);
   }
 
   return {
@@ -83,6 +95,6 @@ export async function assessComposioSessionToolCall(
     riskLevel: "read_only",
     toolkitSlug: actions[0]?.toolkitSlug ?? "composio",
     actions,
-    reason: "All requested actions are present in ACI's verified catalogue and classified read-only.",
+    reason: "All requested actions are verified read-only operations.",
   };
 }
