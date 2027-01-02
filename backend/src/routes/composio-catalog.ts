@@ -43,9 +43,14 @@ export async function handleComposioStatus(ctx: RouteContext): Promise<Response>
 
   const config = inspectComposioConfig(ctx.env);
   const [counts, latestSyncRun, recentSyncRuns] = await Promise.all([
-    getCatalogCounts(ctx.env.DB, auth.owner.ownerId),
-    getLatestSyncRun(ctx.env.DB, auth.owner.ownerId),
-    listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5),
+    getCatalogCounts(ctx.env.DB, auth.owner.ownerId).catch(() => ({
+      total_toolkits: 0,
+      total_tools: 0,
+      active_connections: 0,
+      last_synced_at: null,
+    })),
+    getLatestSyncRun(ctx.env.DB, auth.owner.ownerId).catch(() => null),
+    listSyncRuns(ctx.env.DB, auth.owner.ownerId, 5).catch(() => []),
   ]);
 
   return jsonOk({
