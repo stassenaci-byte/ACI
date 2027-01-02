@@ -622,152 +622,28 @@ fun StorageScreen(
                 )
             }
 
-            if (activeSlot != null && activeSlot.status == DriveSlotStatus.Linked) {
-                item(key = "active_drive_browser") {
-                    DriveBrowserSection(
-                        activeSlot = activeSlot,
-                        browserState = browserState,
-                        attachedDriveFiles = attachedDriveFiles,
-                        onSearchQueryChange = onSearchQueryChange,
-                        onSearchSubmit = onSearchSubmit,
-                        onNavigateBreadcrumb = onNavigateBreadcrumb,
-                        onOpenFolder = onOpenFolder,
-                        onLoadMore = onLoadMore,
-                        onSyncSlot = onSyncSlot,
-                        onCreateFolder = onCreateFolder,
-                        onUploadUri = onUploadUri,
-                        onDownloadAndStage = onDownloadAndStage,
-                        onRenameFile = onRenameFile,
-                        onDeleteFile = onDeleteFile,
-                        onInspectIngestion = onInspectIngestion,
-                        onDismissIngestionReport = onDismissIngestionReport,
-                        onToggleAttachToPrompt = onToggleAttachToPrompt
-                    )
-                }
-            }
-
-
-
-            items(driveSlots, key = { it.slotIndex }) { slot ->
-                DriveSlotCard(
-                    slot = slot,
-                    isActiveBrowser = browserState.activeSlotIndex == slot.slotIndex,
-                    onLinkClick = {
-                        if (connectionState is BackendConnectionState.NotConfigured) {
-                            onInitiateSlotLink(slot.slotIndex)
-                            brokerDialogSlot = slot.slotIndex
-                        } else {
-                            scopePickerSlot = slot.slotIndex
-                        }
-                    },
-                    onBrowseClick = { onBrowseSlot(slot.slotIndex) },
-                    onSyncClick = { onSyncSlot(slot.slotIndex) },
-                    onRefreshClick = { onRefreshSlotToken(slot.slotIndex) },
-                    onDisconnectClick = { disconnectConfirmSlot = slot }
-                )
-            }
+            
         }
     }
 
-    if (brokerDialogSlot != null) {
+    disconnectComposioAccountId?.let { accountId ->
         AlertDialog(
-            onDismissRequest = { brokerDialogSlot = null },
+            onDismissRequest = { disconnectComposioAccountId = null },
             containerColor = CharcoalElevated,
-            titleContentColor = MaterialTheme.colorScheme.onBackground,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            title = {
-                Text("Google Drive OAuth Broker Required")
-            },
+            title = { Text("Disconnect Google Drive?") },
             text = {
-                Text(
-                    "To keep OAuth client secrets and Drive refresh tokens off this device, linking Slot 0${brokerDialogSlot} calls POST /v1/drive/slots/${brokerDialogSlot}/oauth/start on your Cloudflare Worker.\n\nConfigure your Worker HTTPS URL in Settings first."
-                )
+                Text("Revoke this Composio-managed Google Drive connection from ACI. Files stored in Google Drive will not be deleted.")
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        brokerDialogSlot = null
-                        onNavigateToSettings()
-                    },
-                    modifier = Modifier.testTag("dialog_go_settings")
-                ) {
-                    Text("Open Settings", color = AciBlueBright)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { brokerDialogSlot = null }) {
-                    Text("Dismiss", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        )
-    }
-
-    if (scopePickerSlot != null) {
-        val targetSlot = scopePickerSlot!!
-        AlertDialog(
-            onDismissRequest = { scopePickerSlot = null },
-            containerColor = CharcoalElevated,
-            title = { Text("Authorize Drive Slot 0$targetSlot") },
-            text = {
-                Text(
-                    "Choose OAuth permission level for Slot 0$targetSlot:\n\n" +
-                        "• Read-Only: Browse, search, download, sync, and ground Gemini chats safely.\n" +
-                        "• Read & Write: Also allows creating folders, uploading files, renaming, and confirmed deletion."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        scopePickerSlot = null
-                        onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadWrite)
-                    },
-                    modifier = Modifier.testTag("dialog_oauth_readwrite")
-                ) {
-                    Text("Read & Write", color = AciBlueBright)
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { scopePickerSlot = null }) {
-                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        disconnectComposioAccountId = null
+                        onDisconnectComposioDrive(accountId)
                     }
-                    TextButton(
-                        onClick = {
-                            scopePickerSlot = null
-                            onInitiateSlotLinkWithMode(targetSlot, DriveAccessMode.ReadOnly)
-                        },
-                        modifier = Modifier.testTag("dialog_oauth_readonly")
-                    ) {
-                        Text("Read-Only", color = StatusVerified)
-                    }
-                }
-            }
-        )
-    }
-
-    disconnectConfirmSlot?.let { target ->
-        AlertDialog(
-            onDismissRequest = { disconnectConfirmSlot = null },
-            containerColor = CharcoalElevated,
-            title = { Text("Disconnect ${target.slotCode}?") },
-            text = {
-                Text(
-                    "Remove the Google Drive connection for ${target.linkedEmail ?: target.displayLabel ?: "Slot ${target.slotIndex}"}. Stored OAuth tokens will be revoked and deleted from the backend. Your files in Google Drive are never deleted."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        disconnectConfirmSlot = null
-                        onDisconnectSlot(target.slotIndex)
-                    },
-                    modifier = Modifier.testTag("dialog_confirm_disconnect_drive")
-                ) {
-                    Text("Disconnect", color = StatusError)
-                }
+                ) { Text("Disconnect", color = StatusError) }
             },
             dismissButton = {
-                TextButton(onClick = { disconnectConfirmSlot = null }) {
+                TextButton(onClick = { disconnectComposioAccountId = null }) {
                     Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
