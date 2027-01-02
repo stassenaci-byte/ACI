@@ -216,3 +216,12 @@ data class ComposioAuditListResponseDto(
     val items: List<ComposioAuditItemDto> = emptyList(),
     val total: Int = 0
 )
+
+
+@JsonClass(generateAdapter = true)
+data class ComposioFileUploadResponseDto(
+    val ok: Boolean = false,
+    @Json(name = "file_field") val fileField: String = "",
+    @Json(name = "file_ref") val fileRef: Map<String, String> = emptyMap(),
+    @Json(name = "file_id") val fileId: String? = null
+)
