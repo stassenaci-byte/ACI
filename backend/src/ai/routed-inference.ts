@@ -59,6 +59,7 @@ export interface RoutedInferenceOptions {
   nowMs?: number;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  requireFunctionCalling?: boolean;
 }
 
 export class RoutedOutageError extends Error {
@@ -157,7 +158,9 @@ export function resolveEffectiveRoutingDecision(
     preferLowCost: options.preferLowCost,
     allowPaidProviders: options.allowPaidProviders,
     preferredProviderId: options.preferredProviderId,
-    availableProviders: listProviderDescriptors(env),
+    availableProviders: listProviderDescriptors(env).filter((provider) =>
+      !options.requireFunctionCalling || provider.id === "gemini"
+    ),
     nowMs: options.nowMs,
   });
   return { taskType, decision };
