@@ -72,16 +72,18 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
     }
   }
 
-  const rawApprovedIds = parsed.data.approved_step_ids;
-  if (rawApprovedIds !== undefined && (!Array.isArray(rawApprovedIds) || !rawApprovedIds.every((id) => typeof id === "string"))) {
-    return jsonError(400, "INVALID_APPROVED_IDS", "approved_step_ids must be an array of strings.");
+  const rawApproved = parsed.data.approved_step_ids;
+  if (rawApproved !== undefined) {
+    if (!Array.isArray(rawApproved) || !rawApproved.every((id) => typeof id === "string")) {
+      return jsonError(400, "INVALID_APPROVED_STEPS", "approved_step_ids must be an array of strings.");
+    }
   }
 
   const result = await executeEcosystemGoal(ctx.env, {
     ownerId,
     objective,
     steps: rawSteps,
-    approvedStepIds: rawApprovedIds,
+    approvedStepIds: rawApproved,
   });
 
   return jsonOk(result);
