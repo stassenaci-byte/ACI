@@ -536,7 +536,7 @@ function proposalTopicTokens(...values: string[]): Set<string> {
 
 function isNearDuplicateProposal(
   existing: Record<string, unknown>,
-  incoming: { title: string; problemDescription: string; proposedSolution: string; targetFiles: string[] }
+  incoming: { title: string; category: ProposalCategory; problemDescription: string; proposedSolution: string; targetFiles: string[] }
 ): boolean {
   const existingFiles = safeParseJson<string[]>(existing.target_files_json as string, []);
   const leftFiles = new Set(existingFiles.map((path) => path.trim().toLowerCase()).filter(Boolean));
@@ -642,6 +642,7 @@ export async function upsertProposalDeduplicated(
     existing = recentCandidates.results.find((candidate) =>
       isNearDuplicateProposal(candidate, {
         title: params.title,
+        category: params.category,
         problemDescription: params.problemDescription,
         proposedSolution: params.proposedSolution,
         targetFiles,
