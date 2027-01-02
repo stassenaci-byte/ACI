@@ -862,14 +862,15 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
     };
 
     const inferenceReq = {
-      model: requestedModel,
+      model: composioSession ? getConfiguredGeminiModel(ctx.env) : requestedModel,
       systemInstruction: knowledgeAwareInstruction,
       messages,
       temperature: body.temperature ?? undefined,
       maxOutputTokens: body.max_output_tokens ?? undefined,
-      responseMimeType:
-        body.response_mode === "json" ? ("application/json" as const) : ("text/plain" as const),
-      responseSchema: body.response_schema ?? undefined,
+      responseMimeType: composioSession
+        ? ("text/plain" as const)
+        : body.response_mode === "json" ? ("application/json" as const) : ("text/plain" as const),
+      responseSchema: composioSession ? undefined : body.response_schema ?? undefined,
       tools: composioFunctionDeclarations?.length
         ? [{ functionDeclarations: composioFunctionDeclarations }]
         : undefined,
@@ -1127,8 +1128,8 @@ export async function handleChatTurn(ctx: RouteContext): Promise<Response> {
       ownerId: auth.owner.ownerId,
       promptText: prompt,
       taskType: validatedTaskType,
-      allowPaidProviders: aiSettings.openai_paid_enabled,
-      preferredProviderId: preferredProvider,
+      allowPaidProviders: composioSession ? false : aiSettings.openai_paid_enabled,
+      preferredProviderId: composioSession ? "gemini" : preferredProvider,
       queueOnOutage: Boolean(body.queue_on_outage),
       fetchImpl: ctx.fetchImpl,
       signal: ctx.request.signal,
