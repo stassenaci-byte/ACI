@@ -590,7 +590,7 @@ fun StorageScreen(
                         ) {
                             Icon(Icons.Outlined.AddLink, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.size(4.dp))
-                            Text(if (connectedDriveAccounts.isEmpty()) "Connect" else "Reconnect")
+                            Text(if (connectedDriveAccounts.isEmpty()) "Connect" else "Add account")
                         }
                     }
                     if (connectedDriveAccounts.isNotEmpty()) {
