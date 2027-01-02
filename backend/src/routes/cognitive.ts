@@ -69,25 +69,34 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
         if (!step || typeof step !== "object") {
           return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
         }
-        if (typeof (step as any).id !== "string" || typeof (step as any).action !== "string") {
-          return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must have string id and action fields.");
+        const id = String((step as any).id ?? "").trim();
+        if (!id || id.length > 100) {
+          return jsonError(400, "INVALID_STEP_ID", "Each step must have a valid id under 100 characters.");
+        }
+        const type = String((step as any).type ?? "").trim();
+        if (!type || type.length > 100) {
+          return jsonError(400, "INVALID_STEP_TYPE", "Each step must have a valid type under 100 characters.");
         }
       }
     }
 
-    const result = await executeEcosystemGoal(ctx.env, {
-      ownerId: auth.owner.ownerId,
+    const approvedStepIds = parsed.data.approved_step_ids;
+    if (approvedStepIds !== undefined) {
+      if (!Array.isArray(approvedStepIds) || approvedStepIds.some(id => typeof id !== "string" || id.length > 100)) {
+        return jsonError(400, "INVALID_APPROVED_STEP_IDS", "approved_step_ids must be an array of strings under 100 characters each.");
+      }
+    }
+
+    const result = await executeEcosystemGoal(ctx.env, auth.owner.ownerId, {
       objective,
       steps: rawSteps,
-      approvedStepIds: parsed.data.approved_step_ids,
+      approvedStepIds,
     });
 
-    return jsonOk(result);
+    return jsonOk({
+      goal_result: result,
+    });
   } catch (err: any) {
-    return jsonError(
-      500,
-      "COGNITIVE_EXECUTION_ERROR",
-      typeof err?.message === "string" ? err.message : "An unexpected cognitive execution error occurred."
-    );
+    return jsonError(500, "COGNITIVE_EXECUTION_FAILED", err?.message ?? "Internal cognitive execution error");
   }
 }
