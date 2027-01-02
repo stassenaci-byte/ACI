@@ -643,11 +643,13 @@ export async function routeAndExecuteChatTools(params: {
     }
   }
 
-  // 5. Read-only Composio connector & action capability discovery (never auto-connects or mutates external accounts)
-  const isComposioDiscoveryIntent =
-    /\b(composio|connector|connectors|integration|integrations|plugin|plugins|spreadsheet|google sheets|excel|airtable|slack|discord|notion|hubspot|salesforce|jira|linear|asana|trello|stripe|outlook|gmail|calendar|telegram|whatsapp|external app|connect my|which tool|which app)\b/i.test(
-      prompt
-    ) && !/\bgoogle drive\b/i.test(prompt);
+export function isComposioToolIntent(prompt: string): boolean {
+  return /\b(composio|connector|connectors|integration|integrations|plugin|plugins|spreadsheet|google sheets|google drive|excel|airtable|slack|discord|notion|hubspot|salesforce|jira|linear|asana|trello|stripe|outlook|gmail|calendar|telegram|whatsapp|external app|connect my|which tool|which app)\b/i.test(prompt);
+}
+
+  // 5. Read-only Composio connector & action capability discovery.
+  // Google Drive is included: its new connection path is Composio-managed.
+  const isComposioDiscoveryIntent = isComposioToolIntent(prompt);
 
   if (isComposioDiscoveryIntent) {
     try {
