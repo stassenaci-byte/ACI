@@ -300,7 +300,9 @@ fun ComposioScreen(
                     onBack = onCloseTool,
                     onArgsChange = onActionArgumentsChange,
                     onApprovedChange = onOwnerApprovedChange,
-                    onExecute = onExecuteSelectedTool
+                    onExecute = onExecuteSelectedTool,
+                    onPickFile = { filePicker.launch(arrayOf("*/*")) },
+                    onDownloadReturnedFile = onDownloadReturnedFile
                 )
             } else {
                 when (state.selectedTab) {
@@ -885,7 +887,9 @@ private fun ToolInspectorAndExecuteView(
     onBack: () -> Unit,
     onArgsChange: (String) -> Unit,
     onApprovedChange: (Boolean) -> Unit,
-    onExecute: () -> Unit
+    onExecute: () -> Unit,
+    onPickFile: () -> Unit,
+    onDownloadReturnedFile: (ComposioReturnedFile) -> Unit
 ) {
     val requiresApproval = tool.riskLevel != "read_only"
     LazyColumn(
