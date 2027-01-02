@@ -126,12 +126,15 @@ test("creation task saves owner-scoped Android source and dispatches the build w
   });
 
   assert.equal(dispatched, true);
-  assert.equal(result.status, "completed");
-  assert.match(result.reason, /build queued for CI verification/);
+  assert.equal(result.status, "retry_scheduled");
+  assert.match(result.reason, /queued for CI verification/);
   assert.ok(result.linked_creation_id);
+  assert.match(result.verification_evidence ?? "", /"kind":"project_source_archive"/);
   assert.match(result.verification_evidence ?? "", /"build_status":"queued"/);
   const storedTask = await getTaskById(env.DB, owner.owner.id, task.id);
-  assert.equal(storedTask?.status, "completed");
+  assert.equal(storedTask?.status, "pending");
+  assert.equal(storedTask?.completed_at, null);
+  assert.equal(JSON.parse(storedTask!.metadata_json).android_build_creation_id, result.linked_creation_id);
   assert.equal(storedTask?.linked_creation_id, result.linked_creation_id);
   const artifact = await getCreationArtifactD1(env.DB, owner.owner.id, result.linked_creation_id!, 1);
   assert.ok(artifact);
