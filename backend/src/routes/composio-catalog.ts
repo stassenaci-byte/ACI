@@ -26,6 +26,10 @@ import { jsonError, jsonOk, jsonResponse } from "../http/response.js";
 import { readJsonBody } from "../http/validation.js";
 import type { RouteContext } from "../http/router.js";
 import {
+  COMPOSIO_DEFAULT_MAX_PAGES,
+  COMPOSIO_DEFAULT_PAGE_LIMIT,
+} from "../config/limits.js";
+import {
   ComposioClient,
   ComposioClientError,
   redactComposioSecret,
@@ -91,11 +95,11 @@ export async function handleComposioSync(ctx: RouteContext): Promise<Response> {
   const includeTools = body.ok && typeof body.data.include_tools === "boolean" ? body.data.include_tools : true;
   const maxPages =
     body.ok && typeof body.data.max_pages === "number" && Number.isFinite(body.data.max_pages)
-      ? Math.min(200, Math.max(1, Math.floor(body.data.max_pages)))
+      ? Math.min(COMPOSIO_DEFAULT_MAX_PAGES, Math.max(1, Math.floor(body.data.max_pages)))
       : undefined;
   const pageLimit =
     body.ok && typeof body.data.page_limit === "number" && Number.isFinite(body.data.page_limit)
-      ? Math.min(100, Math.max(1, Math.floor(body.data.page_limit)))
+      ? Math.min(COMPOSIO_DEFAULT_PAGE_LIMIT, Math.max(1, Math.floor(body.data.page_limit)))
       : undefined;
   const startCursor =
     body.ok && typeof body.data.start_cursor === "string" && body.data.start_cursor.trim()

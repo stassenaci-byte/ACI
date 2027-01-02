@@ -7,6 +7,11 @@ import { jsonError, jsonOk } from "../http/response.js";
 import type { RouteContext } from "../http/router.js";
 import { readJsonBody } from "../http/validation.js";
 import { requireOwnerSession } from "../security/auth.js";
+import {
+  COGNITIVE_RATE_LIMIT_WINDOW_MS,
+  COGNITIVE_RATE_LIMIT_MAX_REQUESTS,
+  COGNITIVE_RETRY_AFTER_SECONDS,
+} from "../config/limits.js";
 
 export async function handleListCognitiveEngines(ctx: RouteContext): Promise<Response> {
   const auth = await requireOwnerSession(ctx.request, ctx.env);
@@ -25,7 +30,7 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
 
   // D1 provides a shared atomic window across all Worker isolates and regions.
   const now = Date.now();
-  const windowStart = now - 60_000;
+  const windowStart = now - COGNITIVE_RATE_LIMIT_WINDOW_MS;
   const rate = await ctx.env.DB.prepare(
     `INSERT INTO aci_cognitive_rate_limits (owner_id, window_started_at, request_count)
      VALUES (?, ?, 1)
@@ -34,12 +39,12 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
      RETURNING request_count`
   ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
+  if (!rate || rate.request_count > COGNITIVE_RATE_LIMIT_MAX_REQUESTS) {
     return jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
       "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
+      { "Retry-After": COGNITIVE_RETRY_AFTER_SECONDS }
     );
   }
 
