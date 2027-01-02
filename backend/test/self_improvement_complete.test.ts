@@ -178,6 +178,73 @@ test("classifyCiFailureOrigin distinguishes introduced_by_change vs pre_existing
   assert.equal(preExisting.origin, "pre_existing_on_base");
 });
 
+test("semantically duplicate proposals with overlapping source scope are consolidated", async () => {
+  const { env } = createTestEnv();
+  const { ownerId } = await bootstrapOwner(env);
+
+  const first = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Improve cognitive route rate limit window handling",
+    category: "reliability",
+    severity: "medium",
+    problemDescription: "Cognitive requests exceeding the rate limit should be rejected consistently with a retry-after response.",
+    proposedSolution: "Make the cognitive endpoint rate-limit window atomic and return a stable retry-after header.",
+    expectedBenefits: "Consistent rate-limit enforcement.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Rate-limited requests receive a stable retry-after response.",
+    verificationMethod: "Run cognitive route tests.",
+    priorityScore: 70,
+    impactScore: 72,
+    targetFiles: ["backend/src/routes/cognitive.ts", "backend/test/cognitive.test.ts"],
+    now: 1_800_000_000_000,
+  });
+  const second = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Enhance Cognitive Rate Limit SQL Atomicity",
+    category: "performance",
+    severity: "medium",
+    problemDescription: "Concurrent cognitive route requests can race while updating rate-limit windows.",
+    proposedSolution: "Use an atomic SQL update for the cognitive request rate-limit window and preserve retry-after semantics.",
+    expectedBenefits: "Prevents concurrent rate-limit window inconsistencies.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Concurrent requests preserve rate-limit state.",
+    verificationMethod: "Run cognitive route concurrency tests.",
+    priorityScore: 74,
+    impactScore: 75,
+    targetFiles: ["backend/src/routes/cognitive.ts"],
+    now: 1_800_000_060_000,
+  });
+
+  assert.equal(second.deduplicated, true);
+  assert.equal(second.proposal.id, first.proposal.id);
+  assert.equal(second.proposal.occurrence_count, 2);
+
+  const unrelated = await upsertProposalDeduplicated(env.DB, {
+    ownerId,
+    title: "Validate cognitive request payload schema",
+    category: "security",
+    severity: "medium",
+    problemDescription: "Malformed request payloads should be rejected before model execution.",
+    proposedSolution: "Validate the incoming body schema and return structured validation errors.",
+    expectedBenefits: "Reject malformed payloads early.",
+    riskLevel: "low",
+    riskAssessment: "Low risk.",
+    effortEstimate: "S",
+    acceptanceCriteria: "Invalid payloads return validation errors.",
+    verificationMethod: "Run request validation tests.",
+    priorityScore: 65,
+    impactScore: 68,
+    targetFiles: ["backend/src/routes/cognitive.ts"],
+    now: 1_800_000_120_000,
+  });
+  assert.equal(unrelated.deduplicated, false, "same file alone must not collapse a distinct problem");
+  assert.notEqual(unrelated.proposal.id, first.proposal.id);
+});
+
 test("cross-mission file conflict check prevents parallel edits to overlapping files", async () => {
   const { env } = createTestEnv();
   const { ownerId } = await bootstrapOwner(env);
