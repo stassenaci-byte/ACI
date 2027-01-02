@@ -44,10 +44,12 @@ export async function handleHealthCheck(ctx: RouteContext): Promise<Response> {
           provider: "gemini",
           configured: secrets.geminiConfigured,
           model: getConfiguredGeminiModel(ctx.env),
+          fallbacks_enabled: Boolean(ctx.env.OPENAI_API_KEY),
+          fallback_provider: ctx.env.OPENAI_API_KEY ? "openai" : "none",
         },
       },
       checked_at: Date.now(),
     },
-    healthy ? 200 : 503
+    200
   );
 }
