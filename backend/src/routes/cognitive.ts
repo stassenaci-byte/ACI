@@ -40,17 +40,16 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
   const resetTime = String(Math.ceil((now + 60_000) / 1000));
 
   if (currentCount > 30) {
-    return jsonError(
+    const errRes = jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
-      "Too many cognitive requests. Please try again shortly.",
-      {
-        "Retry-After": "60",
-        "X-RateLimit-Limit": "30",
-        "X-RateLimit-Remaining": "0",
-        "X-RateLimit-Reset": resetTime
-      }
+      "Too many cognitive requests. Please try again shortly."
     );
+    errRes.headers.set("Retry-After", "60");
+    errRes.headers.set("X-RateLimit-Limit", "30");
+    errRes.headers.set("X-RateLimit-Remaining", "0");
+    errRes.headers.set("X-RateLimit-Reset", resetTime);
+    return errRes;
   }
 
   const parsed = await readJsonBody<{
@@ -75,28 +74,24 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
       if (!step || typeof step !== "object") {
         return jsonError(400, "INVALID_STEP_STRUCTURE", "Each step must be a valid object.");
       }
-      if (typeof (step as any).id !== "string" || typeof (step as any).action !== "string") {
-        return jsonError(400, "INVALID_STEP_FIELDS", "Each step must have string id and action fields.");
-      }
     }
   }
 
-  const approvedStepIds = parsed.data.approved_step_ids;
-  if (approvedStepIds !== undefined && (!Array.isArray(approvedStepIds) || !approvedStepIds.every(id => typeof id === "string"))) {
+  const rawApprovedIds = parsed.data.approved_step_ids;
+  if (rawApprovedIds !== undefined && (!Array.isArray(rawApprovedIds) || rawApprovedIds.some(id => typeof id !== "string"))) {
     return jsonError(400, "INVALID_APPROVED_STEP_IDS", "approved_step_ids must be an array of strings.");
   }
 
-  const result = await executeEcosystemGoal({
-    env: ctx.env,
+  const result = await executeEcosystemGoal(ctx.env, {
     ownerId: auth.owner.ownerId,
     objective,
     steps: rawSteps,
-    approvedStepIds,
+    approvedStepIds: rawApprovedIds,
   });
 
-  const res = jsonOk(result);
-  res.headers.set("X-RateLimit-Limit", "30");
-  res.headers.set("X-RateLimit-Remaining", String(remaining));
-  res.headers.set("X-RateLimit-Reset", resetTime);
-  return res;
+  const successRes = jsonOk(result);
+  successRes.headers.set("X-RateLimit-Limit", "30");
+  successRes.headers.set("X-RateLimit-Remaining", String(remaining));
+  successRes.headers.set("X-RateLimit-Reset", resetTime);
+  return successRes;
 }
