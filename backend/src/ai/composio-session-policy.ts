@@ -15,7 +15,7 @@ export interface ComposioSessionToolPolicyDecision {
 type ToolLookup = (slug: string) => Promise<{
   slug: string;
   toolkit_slug: string;
-  risk_level: ComposioSessionToolPolicyAction["risk_level"];
+  risk_level: "read_only" | "write" | "destructive" | "financial_or_external_send";
 } | null>;
 
 const META_READ_ONLY = new Set(["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS"]);
@@ -62,32 +62,31 @@ export async function assessComposioSessionToolCall(
       return blocked("A requested action was not a valid object.", "write", actions);
     }
     const item = raw as Record<string, unknown>;
-    const actionSlug = [item.tool_slug, item.toolSlug, item.slug]
-      .find((value): value is string => typeof value === "string" && value.trim().length > 0);
-    if (!actionSlug) {
-      return blocked("A requested action did not include a verifiable tool slug.", "write", actions);
+    const toolSlug = typeof item.tool_slug === "string" ? item.tool_slug.trim().toUpperCase() : "";
+    if (!toolSlug) {
+      return blocked("A requested action lacked a valid tool slug.", "write", actions);
     }
 
-    const normalizedSlug = actionSlug.trim().toUpperCase();
-    const detail = await lookup(normalizedSlug);
+    const detail = await lookup(toolSlug);
     if (!detail) {
-      return blocked(`Tool "${normalizedSlug}" is not present in the verified Composio catalogue.`, "write", actions);
+      return blocked(`Tool ${toolSlug} was not found in the verified Composio catalogue.`, "write", actions);
     }
 
-    const action: ComposioSessionToolPolicyAction = {
-      toolSlug: detail.slug,
+    const riskLevel = detail.risk_level;
+    const actionObj: ComposioSessionToolPolicyAction = {
+      toolSlug,
       toolkitSlug: detail.toolkit_slug,
-      riskLevel: detail.risk_level,
+      riskLevel,
     };
-    actions.push(action);
+    actions.push(actionObj);
 
-    if (riskOrder[action.riskLevel] > riskOrder[highestRisk]) {
-      highestRisk = action.riskLevel;
+    if (riskOrder[riskLevel] > riskOrder[highestRisk]) {
+      highestRisk = riskLevel;
     }
   }
 
   if (highestRisk !== "read_only") {
-    return blocked(`Tool execution policy violation: Action requires ${highestRisk} access, which exceeds automatic chat session boundaries.`, highestRisk, actions);
+    return blocked(`Execution includes actions with risk level ${highestRisk}, requiring explicit owner policy review.`, highestRisk, actions);
   }
 
   return {
