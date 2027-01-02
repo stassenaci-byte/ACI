@@ -32,14 +32,25 @@ export async function handleExecuteCognitiveGoal(ctx: RouteContext): Promise<Res
      ON CONFLICT(owner_id) DO UPDATE SET
        request_count = CASE WHEN window_started_at <= ? THEN 1 ELSE request_count + 1 END,
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END
-     RETURNING request_count`
-  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number }>();
-  if (!rate || rate.request_count > 30) {
+     RETURNING request_count, window_started_at`
+  ).bind(auth.owner.ownerId, now, windowStart, windowStart).first<{ request_count: number; window_started_at: number }>();
+  
+  const currentCount = rate?.request_count ?? 31;
+  const windowStarted = rate?.window_started_at ?? now;
+  const resetTimeSeconds = Math.max(1, Math.ceil((windowStarted + 60_000 - now) / 1000));
+  const remaining = Math.max(0, 30 - currentCount);
+
+  if (!rate || currentCount > 30) {
     return jsonError(
       429,
       "RATE_LIMIT_EXCEEDED",
       "Too many cognitive requests. Please try again shortly.",
-      { "Retry-After": "60" }
+      {
+        "Retry-After": String(resetTimeSeconds),
+        "X-RateLimit-Limit": "30",
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": String(resetTimeSeconds),
+      }
     );
   }
 
