@@ -46,8 +46,8 @@ test("Cognitive Chat executes Composio session tools and feeds verified results 
               functionCall: {
                 name: "COMPOSIO_SEARCH_TOOLS",
                 args: { queries: [{ use_case: "find read-only email search" }] },
-                thoughtSignature: "signed-thought",
               },
+              thoughtSignature: "signed-thought",
             }],
           },
           finishReason: "STOP",
