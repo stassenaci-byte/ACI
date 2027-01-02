@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +61,7 @@ import com.example.core.network.ComposioConnectedAccountDto
 import com.example.core.network.ComposioDiscoveredActionDto
 import com.example.core.network.ComposioToolDto
 import com.example.core.network.ComposioToolkitDto
+import com.example.ui.ComposioReturnedFile
 import com.example.ui.ComposioTab
 import com.example.ui.ComposioUiState
 import com.example.ui.components.AciCard
@@ -99,8 +104,13 @@ fun ComposioScreen(
     onDisconnectAccount: (String) -> Unit,
     onRefreshAudit: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onStageFile: (Uri) -> Unit = {},
+    onDownloadReturnedFile: (ComposioReturnedFile) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onStageFile(uri) }
     var pendingConnectSlug by remember { mutableStateOf<String?>(null) }
     var pendingDisconnectAccount by remember { mutableStateOf<ComposioConnectedAccountDto?>(null) }
 
