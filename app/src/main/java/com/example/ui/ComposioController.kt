@@ -116,6 +116,9 @@ class ComposioController(
                 selectedTool = null,
                 selectedToolSchemaJson = null,
                 lastExecutionResultJson = null,
+                lastReturnedFile = null,
+                stagedFileLabel = null,
+                isStagingFile = false,
                 ownerApprovedExecution = false
             )
         }
@@ -127,6 +130,9 @@ class ComposioController(
                 selectedTool = null,
                 selectedToolSchemaJson = null,
                 lastExecutionResultJson = null,
+                lastReturnedFile = null,
+                stagedFileLabel = null,
+                isStagingFile = false,
                 ownerApprovedExecution = false
             )
         }
@@ -287,6 +293,9 @@ class ComposioController(
                     actionArgumentsJson = defaultArgs,
                     ownerApprovedExecution = false,
                     lastExecutionResultJson = null,
+                    lastReturnedFile = null,
+                    stagedFileLabel = null,
+                    isStagingFile = false,
                     errorMessage = null
                 )
             }
