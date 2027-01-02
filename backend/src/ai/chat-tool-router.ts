@@ -647,8 +647,6 @@ export async function routeAndExecuteChatTools(params: {
     }
   }
 
-  const isComposioDiscoveryIntent = isComposioToolIntent(prompt);
-
   // 5. Read-only Composio connector & action capability discovery.
   // Google Drive is included: its new connection path is Composio-managed.
   const isComposioDiscoveryIntent = isComposioToolIntent(prompt);
