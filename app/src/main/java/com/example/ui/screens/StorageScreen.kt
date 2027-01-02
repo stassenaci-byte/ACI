@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.network.ComposioConnectedAccountDto
 import com.example.core.model.BackendConnectionState
 import com.example.core.model.DriveAccessMode
 import com.example.core.model.DriveAccountSlot
@@ -120,22 +121,27 @@ fun StorageScreen(
     onReadGitHubKnowledge: (String) -> Unit = {},
     onDismissOpenedGitHubDocument: () -> Unit = {},
     onSaveGitHubKnowledge: (String, String, String?) -> Unit = { _, _, _ -> },
-    isOwnerAuthenticated: Boolean = true
+    isOwnerAuthenticated: Boolean = true,
+    composioAccounts: List<ComposioConnectedAccountDto> = emptyList(),
+    isComposioLoading: Boolean = false,
+    onRefreshComposioAccounts: () -> Unit = {},
+    onConnectComposioDrive: () -> Unit = {},
+    onDisconnectComposioDrive: (String) -> Unit = {},
+    onOpenComposioDriveTools: () -> Unit = {}
 ) {
-    val linkedCount = remember(driveSlots) {
-        driveSlots.count { it.status == DriveSlotStatus.Linked }
+    val driveAccounts = remember(composioAccounts) {
+        composioAccounts.filter { it.toolkitSlug.equals("googledrive", ignoreCase = true) }
     }
-    var brokerDialogSlot by remember { mutableStateOf<Int?>(null) }
-    var scopePickerSlot by remember { mutableStateOf<Int?>(null) }
-    var disconnectConfirmSlot by remember { mutableStateOf<DriveAccountSlot?>(null) }
+    val connectedDriveAccounts = remember(driveAccounts) {
+        driveAccounts.filter {
+            it.status.equals("connected", ignoreCase = true) || it.status.equals("active", ignoreCase = true)
+        }
+    }
+    var disconnectComposioAccountId by remember { mutableStateOf<String?>(null) }
     var githubKnowledgePath by remember { mutableStateOf("notes/aci-knowledge.md") }
     var githubKnowledgeContent by remember { mutableStateOf("") }
     var editingSha by remember { mutableStateOf<String?>(null) }
     var editingPath by remember { mutableStateOf<String?>(null) }
-
-    val activeSlot = remember(driveSlots, browserState.activeSlotIndex) {
-        driveSlots.firstOrNull { it.slotIndex == browserState.activeSlotIndex }
-    }
 
     Box(
         modifier = modifier.fillMaxSize(),
